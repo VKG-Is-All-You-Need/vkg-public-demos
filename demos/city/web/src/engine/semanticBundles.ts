@@ -1,0 +1,385 @@
+/**
+ * Declarative Semantic Version Bundles (v1.0 & v1.1) for `demos/city`.
+ *
+ * Imports verbatim OWL/Turtle, R2RML, and W3C SHACL files via Vite `?raw`,
+ * computes cryptographic SHA-256 digests with `vkg-browser-runtime`, and holds
+ * capability gating + ontology class metadata for LLM Wiki YAML Frontmatter
+ * and the 4-layer VKG inspector.
+ */
+import { sha256Hex } from 'vkg-browser-runtime/provChain';
+
+import v10OntologyTurtle from '../../../semantic/v1.0/ontology.ttl?raw';
+import v10MappingTurtle from '../../../semantic/v1.0/mapping.r2rml.ttl?raw';
+import v10ShaclTurtle from '../../../semantic/v1.0/shapes.ttl?raw';
+
+import v11OntologyTurtle from '../../../semantic/v1.1/ontology.ttl?raw';
+import v11MappingTurtle from '../../../semantic/v1.1/mapping.r2rml.ttl?raw';
+import v11ShaclTurtle from '../../../semantic/v1.1/shapes.ttl?raw';
+
+export type SemanticVersionId = 'v1.0' | 'v1.1';
+
+export type CityQueryId =
+  | 'queues'
+  | 'trails'
+  | 'sensorAnomaly'
+  | 'rainFootfall'
+  | 'weatherSpeed'
+  | 'heatIsland'
+  | 'persona'
+  | 'afterwork'
+  | 'commuteCars'
+  | 'weatherTaxi'
+  | 'busShopping'
+  | 'floodRiskCorridors';
+
+export type CityToolId =
+  | 'read_entity_wiki'
+  | 'query_timeseries'
+  | 'search_entities'
+  | 'computeCongestionCascade'
+  | 'predictBypassETA'
+  | 'estimateFloodImpact'
+  | 'evaluateFloodSensorGrid'
+  | 'adjust_signal_timing'
+  | 'activate_emergency_corridor'
+  | 'dispatch_drainage_pump'
+  | 'dispatch_flood_sensor_pump'
+  | 'close_road_corridor';
+
+export interface ClassCatalogEntry {
+  iri: string;
+  labelZh: string;
+  labelEn: string;
+  superClasses: string[];
+  sourceSchema: string;
+  sourceTables: string[];
+  r2rmlTemplate: string;
+  guardrailRulesZh: string[];
+  guardrailRulesEn: string[];
+  minVersion: SemanticVersionId;
+}
+
+export interface CitySemanticBundle {
+  version: SemanticVersionId;
+  labelZh: string;
+  labelEn: string;
+  ontologyTurtle: string;
+  mappingTurtle: string;
+  shaclTurtle: string;
+  ontologySha256: string;
+  mappingSha256: string;
+  shaclSha256: string;
+  allowedQueryIds: readonly CityQueryId[];
+  allowedToolIds: readonly CityToolId[];
+  classCatalog: Record<string, ClassCatalogEntry>;
+}
+
+const V10_CLASS_CATALOG: Record<string, ClassCatalogEntry> = {
+  ':Hospital': {
+    iri: 'city:Hospital',
+    labelZh: '市立医院（关键生命线设施）',
+    labelEn: 'Hospital (Critical Lifeline Facility)',
+    superClasses: ['city:PublicFacility', 'city:Building', 'geo:Feature'],
+    sourceSchema: 'gis + ops + hr',
+    sourceTables: ['gis.buildings', 'gis.roads', 'ops.emergency_vehicles', 'hr.companies'],
+    r2rmlTemplate: 'https://vkg.city/entity/building/{id}',
+    guardrailRulesZh: [
+      'HospitalLifelineAccessShape: openAmbulanceRoutes >= 1（严禁封闭唯一急救通道）',
+    ],
+    guardrailRulesEn: [
+      'HospitalLifelineAccessShape: openAmbulanceRoutes >= 1 (cannot isolate City Hospital)',
+    ],
+    minVersion: 'v1.0',
+  },
+  ':Building': {
+    iri: 'city:Building',
+    labelZh: '城市建筑',
+    labelEn: 'Building',
+    superClasses: ['geo:Feature'],
+    sourceSchema: 'gis + commerce + community + hr',
+    sourceTables: ['gis.buildings', 'commerce.shops', 'community.residents'],
+    r2rmlTemplate: 'https://vkg.city/entity/building/{id}',
+    guardrailRulesZh: ['空间几何不可重叠，关键设施受生命线约束保护'],
+    guardrailRulesEn: ['Non-overlapping geometry; critical facilities protected by lifeline shapes'],
+    minVersion: 'v1.0',
+  },
+  ':Shop': {
+    iri: 'city:Shop',
+    labelZh: '临街商铺',
+    labelEn: 'Shop',
+    superClasses: ['city:Building', 'geo:Feature'],
+    sourceSchema: 'commerce + iot + gis',
+    sourceTables: ['commerce.shops', 'iot.footfall_hourly', 'gis.buildings'],
+    r2rmlTemplate: 'https://vkg.city/entity/shop/{id}',
+    guardrailRulesZh: ['营业时段与客流计数器绑定到 building_id'],
+    guardrailRulesEn: ['Opening hours and footfall counters fuse on building_id'],
+    minVersion: 'v1.0',
+  },
+  ':Cafe': {
+    iri: 'city:Cafe',
+    labelZh: '咖啡馆',
+    labelEn: 'Cafe',
+    superClasses: ['city:Shop', 'city:Building'],
+    sourceSchema: 'commerce + iot + gis',
+    sourceTables: ['commerce.shops', 'iot.footfall_hourly'],
+    r2rmlTemplate: 'https://vkg.city/entity/shop/{id}',
+    guardrailRulesZh: ['继承自 :Shop，受社区活动与天气敏感度关联'],
+    guardrailRulesEn: ['SubClass of :Shop, linked with community events and weather sensitivity'],
+    minVersion: 'v1.0',
+  },
+  ':Intersection': {
+    iri: 'city:Intersection',
+    labelZh: '信控路口',
+    labelEn: 'Signalized Intersection',
+    superClasses: ['city:TrafficSignal', 'geo:Feature'],
+    sourceSchema: 'gis + traffic + mobility',
+    sourceTables: ['gis.intersections', 'traffic.signal_phases'],
+    r2rmlTemplate: 'https://vkg.city/entity/node/{id}',
+    guardrailRulesZh: [
+      'SignalTimingSafetyShape: greenSeconds ∈ [15, 50], pedestrianClearanceSec >= 8',
+    ],
+    guardrailRulesEn: [
+      'SignalTimingSafetyShape: greenSeconds in [15, 50], pedestrianClearanceSec >= 8',
+    ],
+    minVersion: 'v1.0',
+  },
+  ':RoadSegment': {
+    iri: 'city:RoadSegment',
+    labelZh: '道路路段',
+    labelEn: 'Road Segment',
+    superClasses: ['geo:Feature'],
+    sourceSchema: 'gis + traffic + ops',
+    sourceTables: ['gis.roads', 'ops.drainage_pumps'],
+    r2rmlTemplate: 'https://vkg.city/entity/edge/{id}',
+    guardrailRulesZh: [
+      'EmergencyCorridorShape: 应急通道需保持通畅且有效通行能力 >= 40%',
+      '若为医院生命线通道，封闭操作将被 HospitalLifelineAccessShape 阻断',
+    ],
+    guardrailRulesEn: [
+      'EmergencyCorridorShape: bypass clearance ok & effective capacity >= 40%',
+      'Hospital lifeline segments cannot be closed if doing so leaves < 1 route open',
+    ],
+    minVersion: 'v1.0',
+  },
+  ':Vehicle': {
+    iri: 'city:Vehicle',
+    labelZh: '城市车辆',
+    labelEn: 'Vehicle',
+    superClasses: ['owl:Thing'],
+    sourceSchema: 'traffic + hr',
+    sourceTables: ['traffic.vehicles', 'hr.parking_permits'],
+    r2rmlTemplate: 'https://vkg.city/entity/vehicle/{id}',
+    guardrailRulesZh: ['车牌同时连接交通 GPS 轨迹与企业停车许可'],
+    guardrailRulesEn: ['License plate links traffic GPS traces with HR parking permits'],
+    minVersion: 'v1.0',
+  },
+  ':Bus': {
+    iri: 'city:Bus',
+    labelZh: '公交车',
+    labelEn: 'Bus',
+    superClasses: ['city:ServiceVehicle', 'city:Vehicle'],
+    sourceSchema: 'traffic + mobility',
+    sourceTables: ['traffic.vehicles', 'mobility.transit_taps'],
+    r2rmlTemplate: 'https://vkg.city/entity/vehicle/{id}',
+    guardrailRulesZh: ['沿环线固定设站运行，刷卡人数与客舱载客一致'],
+    guardrailRulesEn: ['Runs fixed loop route; boarding taps match on-board passenger count'],
+    minVersion: 'v1.0',
+  },
+  ':Taxi': {
+    iri: 'city:Taxi',
+    labelZh: '网约车',
+    labelEn: 'Ride-Hailing Car',
+    superClasses: ['city:ServiceVehicle', 'city:Vehicle'],
+    sourceSchema: 'traffic + mobility',
+    sourceTables: ['traffic.vehicles', 'mobility.ride_orders'],
+    r2rmlTemplate: 'https://vkg.city/entity/vehicle/{id}',
+    guardrailRulesZh: ['服务车辆子类，响应恶劣天气出行需求高峰'],
+    guardrailRulesEn: ['ServiceVehicle subclass responding to adverse weather order spikes'],
+    minVersion: 'v1.0',
+  },
+  ':EmergencyVehicle': {
+    iri: 'city:EmergencyVehicle',
+    labelZh: '应急救护车辆',
+    labelEn: 'Emergency Ambulance Unit',
+    superClasses: ['city:ServiceVehicle', 'city:Vehicle'],
+    sourceSchema: 'ops + gis + traffic',
+    sourceTables: ['ops.emergency_vehicles', 'gis.roads', 'gis.buildings'],
+    r2rmlTemplate: 'https://vkg.city/entity/emergency/{id}',
+    guardrailRulesZh: [
+      'EmergencyCorridorShape: 绕行走廊需无积水阻断且容量 >= 40%',
+    ],
+    guardrailRulesEn: [
+      'EmergencyCorridorShape: emergency bypass corridor must remain clear and >= 40% capacity',
+    ],
+    minVersion: 'v1.0',
+  },
+  ':DrainagePump': {
+    iri: 'city:DrainagePump',
+    labelZh: '市政排涝泵站',
+    labelEn: 'Stormwater Drainage Pump',
+    superClasses: ['sosa:Actuator'],
+    sourceSchema: 'ops + gis + weather',
+    sourceTables: ['ops.drainage_pumps', 'gis.roads', 'weather.observations'],
+    r2rmlTemplate: 'https://vkg.city/entity/pump/{id}',
+    guardrailRulesZh: [
+      'DrainagePumpLoadShape: pumpPowerPct ∈ [0, 100], gridHeadroomOk = true',
+    ],
+    guardrailRulesEn: [
+      'DrainagePumpLoadShape: pumpPowerPct in [0, 100], gridHeadroomOk = true',
+    ],
+    minVersion: 'v1.0',
+  },
+  ':EnvSensor': {
+    iri: 'city:EnvSensor',
+    labelZh: '环境温湿度传感器',
+    labelEn: 'Environment Sensor',
+    superClasses: ['sosa:Sensor'],
+    sourceSchema: 'iot + gis + weather',
+    sourceTables: ['iot.devices', 'iot.env_readings', 'weather.observations'],
+    r2rmlTemplate: 'https://vkg.city/entity/sensor/{id}',
+    guardrailRulesZh: ['与 340m 邻近传感器及气象站比对离线、卡死与漂移异常'],
+    guardrailRulesEn: ['Cross-checked against 340m neighbors & weather station for drift/offline'],
+    minVersion: 'v1.0',
+  },
+  ':Person': {
+    iri: 'city:Person',
+    labelZh: '社区居民（虚构）',
+    labelEn: 'Resident (Fictional)',
+    superClasses: ['owl:Thing'],
+    sourceSchema: 'community + mobility + commerce',
+    sourceTables: ['community.residents', 'mobility.transit_taps', 'commerce.member_purchases'],
+    r2rmlTemplate: 'https://vkg.city/entity/person/{id}',
+    guardrailRulesZh: ['默认聚合展示；明细模式下按统一居民 IRI 融合 5 源行程'],
+    guardrailRulesEn: ['Aggregated by default; detail mode fuses 5 sources under :person/{id}'],
+    minVersion: 'v1.0',
+  },
+  ':Employee': {
+    iri: 'city:Employee',
+    labelZh: '企业员工（虚构）',
+    labelEn: 'Employee (Fictional)',
+    superClasses: ['city:Person'],
+    sourceSchema: 'hr + community + traffic',
+    sourceTables: ['hr.employment', 'hr.work_sessions', 'hr.parking_permits'],
+    r2rmlTemplate: 'https://vkg.city/entity/person/{id}',
+    guardrailRulesZh: ['门禁汇总仅暴露在岗人数，个人明细受隐私开关约束'],
+    guardrailRulesEn: ['Access totals aggregated by default; personal traces gated by detail switch'],
+    minVersion: 'v1.0',
+  },
+};
+
+const V11_CLASS_CATALOG: Record<string, ClassCatalogEntry> = {
+  ...V10_CLASS_CATALOG,
+  ':FloodSensor': {
+    iri: 'city:FloodSensor',
+    labelZh: '积水监测传感节点 (v1.1)',
+    labelEn: 'Urban Flood Telemetry Sensor (v1.1)',
+    superClasses: ['sosa:Sensor'],
+    sourceSchema: 'hydro_ext + ops + gis',
+    sourceTables: ['hydro_ext.flood_sensors', 'hydro_ext.flood_readings', 'ops.drainage_pumps'],
+    r2rmlTemplate: 'https://vkg.city/entity/flood_sensor/{id}',
+    guardrailRulesZh: [
+      'FloodSensorTelemetryShape (v1.1): waterDepthCm ∈ [0.0, 250.0], sensorStatus ∈ {online, alert, maintenance}, linkedPumpOperational = true',
+    ],
+    guardrailRulesEn: [
+      'FloodSensorTelemetryShape (v1.1): waterDepthCm in [0.0, 250.0], valid status, linkedPumpOperational = true',
+    ],
+    minVersion: 'v1.1',
+  },
+};
+
+const V10_QUERIES: readonly CityQueryId[] = [
+  'queues',
+  'trails',
+  'sensorAnomaly',
+  'rainFootfall',
+  'weatherSpeed',
+  'heatIsland',
+  'persona',
+  'afterwork',
+  'commuteCars',
+  'weatherTaxi',
+  'busShopping',
+];
+
+const V11_QUERIES: readonly CityQueryId[] = [...V10_QUERIES, 'floodRiskCorridors'];
+
+const V10_TOOLS: readonly CityToolId[] = [
+  'read_entity_wiki',
+  'query_timeseries',
+  'search_entities',
+  'computeCongestionCascade',
+  'predictBypassETA',
+  'estimateFloodImpact',
+  'adjust_signal_timing',
+  'activate_emergency_corridor',
+  'dispatch_drainage_pump',
+  'close_road_corridor',
+];
+
+const V11_TOOLS: readonly CityToolId[] = [
+  ...V10_TOOLS,
+  'evaluateFloodSensorGrid',
+  'dispatch_flood_sensor_pump',
+];
+
+export const CITY_SEMANTIC_BUNDLES: Record<SemanticVersionId, CitySemanticBundle> = {
+  'v1.0': {
+    version: 'v1.0',
+    labelZh: 'v1.0 基线城市本体（8 源融合 + 交通/排涝/医院生命线护栏）',
+    labelEn: 'v1.0 Baseline City Ontology (8-Source Fusion + Lifeline Guardrails)',
+    ontologyTurtle: v10OntologyTurtle,
+    mappingTurtle: v10MappingTurtle,
+    shaclTurtle: v10ShaclTurtle,
+    ontologySha256: sha256Hex(v10OntologyTurtle),
+    mappingSha256: sha256Hex(v10MappingTurtle),
+    shaclSha256: sha256Hex(v10ShaclTurtle),
+    allowedQueryIds: V10_QUERIES,
+    allowedToolIds: V10_TOOLS,
+    classCatalog: V10_CLASS_CATALOG,
+  },
+  'v1.1': {
+    version: 'v1.1',
+    labelZh: 'v1.1 在线演进本体（新增 hydro_ext 内涝监测传感器 + 泵站联防动作）',
+    labelEn: 'v1.1 Evolved Ontology (+ hydro_ext Urban Flood Sensors & Smart Pump Dispatch)',
+    ontologyTurtle: v11OntologyTurtle,
+    mappingTurtle: v11MappingTurtle,
+    shaclTurtle: v11ShaclTurtle,
+    ontologySha256: sha256Hex(v11OntologyTurtle),
+    mappingSha256: sha256Hex(v11MappingTurtle),
+    shaclSha256: sha256Hex(v11ShaclTurtle),
+    allowedQueryIds: V11_QUERIES,
+    allowedToolIds: V11_TOOLS,
+    classCatalog: V11_CLASS_CATALOG,
+  },
+};
+
+/**
+ * Positive and negative RDF Turtle fixtures executed by `runShaclSelfTest`
+ * inside the single atomic `v1.0 -> v1.1` evolution transaction before commit.
+ */
+export const V11_SHACL_SELF_TEST_GRAPHS = {
+  positiveTurtle: `
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix city: <https://vkg.city/ontology#> .
+
+<https://vkg.city/entity/building/10> a city:Hospital ;
+    city:openAmbulanceRoutes "1"^^xsd:integer .
+
+<https://vkg.city/entity/flood_sensor/FS-01> a city:FloodSensor ;
+    city:waterDepthCm "38.5"^^xsd:double ;
+    city:sensorStatus "alert"^^xsd:string ;
+    city:linkedPumpOperational true .
+`,
+  negativeTurtle: `
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix city: <https://vkg.city/ontology#> .
+
+<https://vkg.city/entity/building/10> a city:Hospital ;
+    city:openAmbulanceRoutes "1"^^xsd:integer .
+
+<https://vkg.city/entity/flood_sensor/FS-INVALID> a city:FloodSensor ;
+    city:waterDepthCm "340.0"^^xsd:double ;
+    city:sensorStatus "offline_fault"^^xsd:string ;
+    city:linkedPumpOperational false .
+`,
+};

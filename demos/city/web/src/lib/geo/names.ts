@@ -194,15 +194,20 @@ function translate(zh: string): string | undefined {
 
 const cache = new Map<string, string>();
 
-/** 名称或类别在当前语言下的写法；英文中没有对应写法时原样返回。 */
-export function term(zh: string): string {
-  if (!isEnglish()) return zh;
+/** 名称或类别在指定语言下的写法；英文中没有对应写法时原样返回。 */
+export function termIn(zh: string, lang: 'zh' | 'en'): string {
+  if (lang === 'zh') return zh;
   let en = cache.get(zh);
   if (en === undefined) {
     en = translate(zh) ?? zh;
     cache.set(zh, en);
   }
   return en;
+}
+
+/** 名称或类别在当前语言下的写法；英文中没有对应写法时原样返回。 */
+export function term(zh: string): string {
+  return termIn(zh, isEnglish() ? 'en' : 'zh');
 }
 
 /** 首字母大写，用于句首的类别名，如 “cafe” → “Cafe”。 */

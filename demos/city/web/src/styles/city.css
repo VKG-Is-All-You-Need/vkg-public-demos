@@ -1934,3 +1934,1047 @@
     rotate: 90deg;
   }
 }
+
+/* ==========================================================================
+   Dynamic Ontology × LLM Wiki × Agent × Evolution UI Extensions
+   ========================================================================== */
+
+.xp .panel-queries {
+  width: 320px;
+  bottom: 88px;
+}
+
+.xp .panel-sources {
+  width: 272px;
+  bottom: 88px;
+}
+
+.detail-card {
+  bottom: 84px;
+  width: min(410px, calc(100% - 636px));
+  max-height: calc(100% - 222px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.detail-card.is-collapsed .wiki-body {
+  display: none;
+}
+
+.topbar-pill.is-ver {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--accent-ink);
+  font: 600 12px var(--font-mono);
+}
+
+.hud-db {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font: 500 11px var(--font-mono);
+  color: var(--muted);
+}
+
+.hud-db.is-ready {
+  border-color: color-mix(in srgb, #34d399 45%, transparent);
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  color: var(--ink);
+}
+
+.sql-mode-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font: 500 10.5px var(--font-mono);
+  color: var(--muted);
+}
+
+/* Workbench 3-Tab Switcher inside left panel */
+.workbench-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.workbench-tabs button {
+  padding: 6px 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background-color 0.2s, color 0.2s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workbench-tabs button:hover {
+  color: var(--ink);
+}
+
+.workbench-tabs button[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.workbench-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workbench-pane[hidden] {
+  display: none;
+}
+
+/* Right panel: Wiki Quick Search & Shortcuts */
+.wiki-finder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.wiki-search-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.wiki-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.wiki-search-results {
+  display: grid;
+  gap: 4px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.wiki-search-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--ink);
+}
+
+.wiki-search-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.wiki-search-item em {
+  font-style: normal;
+  font: 10.5px var(--font-mono);
+  color: var(--faint);
+}
+
+.wiki-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.wiki-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  transition: border-color 0.2s, color 0.2s;
+}
+
+.wiki-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.sources-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sources-count {
+  font: 600 11px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+/* LLM Wiki Entity Dossier inside .detail-card */
+.wiki-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.wiki-nav-history {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.wiki-nav-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.wiki-nav-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.wiki-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.wiki-ver-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  font: 600 10.5px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+.wiki-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.wiki-yaml {
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 6px 9px;
+  font-size: 11.5px;
+}
+
+.wiki-yaml summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.wiki-yaml-pre {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+  font: 11px/1.45 var(--font-mono);
+  color: var(--muted);
+}
+
+.wiki-section {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.wiki-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--faint);
+}
+
+.wiki-spark-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.wiki-spark-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+}
+
+.wiki-spark-metric {
+  font-family: var(--font-mono);
+  color: var(--muted);
+}
+
+.wiki-spark-val {
+  font: 600 12px var(--font-mono);
+  color: var(--ink);
+}
+
+.wiki-spark-val.is-alert {
+  color: #f43f5e;
+}
+
+.wiki-spark-val em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--faint);
+}
+
+.wiki-sparkline {
+  display: block;
+  width: 100%;
+  height: 58px;
+  color: var(--ink);
+}
+
+.wiki-spark-axis {
+  display: flex;
+  justify-content: space-between;
+  font: 10px var(--font-mono);
+  color: var(--faint);
+}
+
+.wiki-links-group {
+  display: grid;
+  gap: 4px;
+}
+
+.wiki-links-sub {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.wiki-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.wiki-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+.wiki-link-pill:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wiki-link-rel {
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.wiki-link-name {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.wiki-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wiki-tool-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: var(--accent-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.wiki-tool-btn:hover {
+  filter: brightness(1.08);
+}
+
+.wiki-tool-btn.is-danger {
+  border-color: color-mix(in srgb, #f43f5e 45%, transparent);
+  background: color-mix(in srgb, #f43f5e 12%, transparent);
+  color: #fb7185;
+}
+
+.wiki-notes {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.wiki-note {
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+}
+
+.wiki-note.is-rejected {
+  border-color: color-mix(in srgb, #f43f5e 45%, transparent);
+  background: color-mix(in srgb, #f43f5e 8%, var(--surface-2));
+}
+
+.wiki-note-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.wiki-note-time {
+  margin-left: auto;
+  font: 10.5px var(--font-mono);
+  color: var(--faint);
+}
+
+.wiki-note-body {
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.wiki-note-delta {
+  margin-top: 3px;
+  font: 11px var(--font-mono);
+  color: var(--muted);
+}
+
+.wiki-note-proof summary {
+  margin-top: 4px;
+  cursor: pointer;
+  font: 10.5px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+.wiki-proof-code {
+  margin-top: 4px;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: 10.5px/1.45 var(--font-mono);
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.wiki-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: 700 9.5px var(--font-mono);
+}
+
+.wiki-badge.is-committed {
+  background: color-mix(in srgb, #10b981 20%, transparent);
+  color: #34d399;
+}
+
+.wiki-badge.is-rejected {
+  background: color-mix(in srgb, #f43f5e 22%, transparent);
+  color: #fb7185;
+}
+
+.wiki-badge.is-evolved {
+  background: color-mix(in srgb, #38bdf8 22%, transparent);
+  color: #38bdf8;
+}
+
+.wiki-badge.is-agent {
+  background: color-mix(in srgb, #a855f7 22%, transparent);
+  color: #c084fc;
+}
+
+.wiki-empty {
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+/* Agent Tab: Playbooks, Proposals, Trace, BYOK & Direct Tools */
+.playbooks-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.playbook-btn {
+  display: grid;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  text-align: left;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.playbook-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.playbook-btn.is-negative {
+  border-color: color-mix(in srgb, #f43f5e 42%, var(--line));
+}
+
+.playbook-btn.is-negative:hover {
+  border-color: #f43f5e;
+  background: color-mix(in srgb, #f43f5e 12%, transparent);
+}
+
+.pb-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.pb-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.proposal-box {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.proposal-box.is-pass {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.proposal-box.is-committed {
+  border-color: color-mix(in srgb, #10b981 55%, transparent);
+  background: color-mix(in srgb, #10b981 10%, var(--surface-2));
+}
+
+.proposal-box.is-blocked {
+  border-color: color-mix(in srgb, #f43f5e 60%, transparent);
+  background: color-mix(in srgb, #f43f5e 10%, var(--surface-2));
+}
+
+.proposal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.proposal-head code {
+  font: 10.5px var(--font-mono);
+  color: var(--faint);
+}
+
+.proposal-verdict {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font: 700 10px var(--font-mono);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.proposal-box.is-blocked .proposal-verdict {
+  background: color-mix(in srgb, #f43f5e 22%, transparent);
+  color: #fb7185;
+}
+
+.proposal-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.proposal-desc,
+.proposal-delta,
+.proposal-audit-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.proposal-violations {
+  padding-left: 16px;
+  list-style: disc;
+  font-size: 11px;
+  color: #fb7185;
+}
+
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.btn-proposal-approve,
+.btn-proposal-block-test,
+.btn-proposal-dismiss {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.btn-proposal-approve {
+  background: var(--accent);
+  color: #041015;
+}
+
+.btn-proposal-block-test {
+  background: #f43f5e;
+  color: #ffffff;
+}
+
+.btn-proposal-dismiss {
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.agent-trace {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+}
+
+.trace-narrative {
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.trace-steps {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+}
+
+.trace-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.trace-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: 10px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+.byok-box,
+.direct-tools,
+.evo-box,
+.audit-box {
+  display: grid;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.byok-head,
+.evo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.byok-config-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.byok-config-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.byok-input-row {
+  display: flex;
+  gap: 5px;
+}
+
+.byok-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.byok-send-btn {
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.byok-output {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.direct-tools-grid {
+  display: grid;
+  gap: 5px;
+}
+
+.direct-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--ink);
+}
+
+.direct-tool-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.direct-tool-btn.is-danger {
+  border-color: color-mix(in srgb, #f43f5e 40%, var(--line));
+}
+
+.dt-kind {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  font: 700 9.5px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+/* Evolution & PROV-O Audit Tab */
+.evo-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.evo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.evo-btn-primary,
+.evo-btn-secondary {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.evo-btn-primary {
+  background: var(--accent);
+  color: #041015;
+}
+
+.evo-btn-secondary {
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.evo-steps {
+  display: grid;
+  gap: 5px;
+}
+
+.evo-msg {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.evo-step-list {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+}
+
+.evo-step-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.evo-step-list li > div {
+  display: grid;
+  gap: 2px;
+}
+
+.evo-step-list li code {
+  font: 10px var(--font-mono);
+  color: var(--faint);
+  word-break: break-all;
+}
+
+.evo-step-list li.is-pass > span {
+  font-weight: 700;
+  color: #34d399;
+}
+
+.evo-step-list li.is-fail > span {
+  font-weight: 700;
+  color: #fb7185;
+}
+
+.audit-chain-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 10px var(--font-mono);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.audit-chain-badge.is-valid {
+  background: color-mix(in srgb, #10b981 20%, transparent);
+  color: #34d399;
+}
+
+.audit-chain-badge.is-invalid {
+  background: color-mix(in srgb, #f43f5e 20%, transparent);
+  color: #fb7185;
+}
+
+.audit-list {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.audit-item {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 11px;
+}
+
+.audit-item-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.audit-summary {
+  margin-top: 3px;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+.audit-hash {
+  margin-top: 3px;
+  font: 10px var(--font-mono);
+  color: var(--faint);
+}
+
+/* BYOK Settings Dialog */
+.byok-dialog {
+  max-width: 460px;
+  width: calc(100vw - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.byok-dialog::backdrop {
+  background: rgba(5, 8, 13, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.byok-dialog-form {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+}
+
+.byok-dialog-form h3 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.byok-dialog-notice {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.byok-dialog-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.byok-dialog-form input {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: 13px var(--font-mono);
+}
+
+.byok-dialog-status {
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--accent-ink);
+}
+
+.byok-dialog-status.is-error {
+  color: #fb7185;
+}
+
+.byok-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.byok-dialog-actions button {
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.byok-dialog-actions .is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #041015;
+  font-weight: 600;
+}
+
+/* Collapsible Technical Evidence Drawer */
+.tech-evidence {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 16px 20px;
+}
+
+.tech-evidence-summary {
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+  list-style: none;
+}
+
+.tech-evidence-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tech-evidence-summary::before {
+  content: '▸ ';
+  color: var(--accent-ink);
+}
+
+.tech-evidence[open] .tech-evidence-summary::before {
+  content: '▾ ';
+}
+
+.tech-evidence-body {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 1080px) {
+  .xp .panel-queries,
+  .xp .panel-sources,
+  .detail-card {
+    width: auto;
+    max-height: none;
+    bottom: auto;
+  }
+}

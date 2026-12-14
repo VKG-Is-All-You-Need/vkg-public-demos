@@ -1,0 +1,74 @@
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix city: <https://vkg.city/ontology#> .
+
+# =============================================================================
+# SHACL Guardrails v1.0 - Urban Lifeline & Kinetic Action Constraints
+# =============================================================================
+
+# Rule 1: City Hospital must retain at least 1 open ambulance lifeline corridor
+city:HospitalLifelineAccessShape a sh:NodeShape ;
+    sh:targetClass city:Hospital ;
+    sh:severity sh:Violation ;
+    sh:property city:HospitalMinAmbulanceRoutesProp .
+
+city:HospitalMinAmbulanceRoutesProp a sh:PropertyShape ;
+    sh:path city:openAmbulanceRoutes ;
+    sh:datatype xsd:integer ;
+    sh:minCount 1 ;
+    sh:minInclusive 1 ;
+    sh:message "Hospital lifeline violation: at least 1 emergency ambulance access corridor must remain open (cannot isolate City Hospital)"@en .
+
+# Rule 2: Traffic signal green phase & pedestrian clearance safety bounds
+city:SignalTimingSafetyShape a sh:NodeShape ;
+    sh:targetClass city:TrafficSignal ;
+    sh:severity sh:Violation ;
+    sh:property city:SignalGreenRangeProp , city:SignalPedestrianMinProp .
+
+city:SignalGreenRangeProp a sh:PropertyShape ;
+    sh:path city:greenSeconds ;
+    sh:datatype xsd:integer ;
+    sh:minInclusive 15 ;
+    sh:maxInclusive 50 ;
+    sh:message "Signal safety violation: greenSeconds must remain between 15s and 50s to prevent perpendicular gridlock"@en .
+
+city:SignalPedestrianMinProp a sh:PropertyShape ;
+    sh:path city:pedestrianClearanceSec ;
+    sh:datatype xsd:integer ;
+    sh:minInclusive 8 ;
+    sh:message "Signal safety violation: pedestrianClearanceSec must be >= 8s"@en .
+
+# Rule 3: Emergency bypass corridor clearance & capacity
+city:EmergencyCorridorShape a sh:NodeShape ;
+    sh:targetClass city:EmergencyCorridor ;
+    sh:severity sh:Violation ;
+    sh:property city:CorridorClearanceProp , city:BypassCapacityProp .
+
+city:CorridorClearanceProp a sh:PropertyShape ;
+    sh:path city:corridorClearanceOk ;
+    sh:hasValue true ;
+    sh:message "Emergency corridor violation: selected bypass segment is blocked or flooded"@en .
+
+city:BypassCapacityProp a sh:PropertyShape ;
+    sh:path city:bypassCapacityPct ;
+    sh:datatype xsd:integer ;
+    sh:minInclusive 40 ;
+    sh:message "Emergency corridor violation: bypass corridor effective capacity must be >= 40%"@en .
+
+# Rule 4: Drainage pump safe power limits & electrical headroom
+city:DrainagePumpLoadShape a sh:NodeShape ;
+    sh:targetClass city:DrainagePump ;
+    sh:severity sh:Violation ;
+    sh:property city:PumpPowerRangeProp , city:PumpGridHeadroomProp .
+
+city:PumpPowerRangeProp a sh:PropertyShape ;
+    sh:path city:pumpPowerPct ;
+    sh:datatype xsd:integer ;
+    sh:minInclusive 0 ;
+    sh:maxInclusive 100 ;
+    sh:message "Pump safety violation: pumpPowerPct must stay within [0, 100]"@en .
+
+city:PumpGridHeadroomProp a sh:PropertyShape ;
+    sh:path city:gridHeadroomOk ;
+    sh:hasValue true ;
+    sh:message "Pump safety violation: substation grid headroom is insufficient for simultaneous peak pumping"@en .

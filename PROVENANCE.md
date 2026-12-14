@@ -10,7 +10,7 @@ This document records the origins of the shared engines, semantic artifacts, pre
 ## 2. Semantic Vocabularies & Precompiled OBDA Catalogs
 
 - **Ontologies (`demos/*/semantic/{v1.0,v1.1}/ontology.ttl`)**: Subset profiles aligned with open standards — **IEC 61970 / 61968 CIM** (`grid`), **NORIA-O + OpenTelemetry** (`netops`), **OGC GeoSPARQL + SAREF4WATR + NGSI-LD** (`water`), **IEC 63278 AAS v3 + W3C SOSA + Brick Schema** (`factory`), and **W3C PROV-O** + **W3C SHACL** across all demos.
-- **Precompiled SQL Catalogs (`demos/*/web/src/engine/compiledQueries.ts`)**: Captured offline from Ontop (`5.2.1` / `5.5.0`) `/ontop/reformulate` and `ontop` CLI against each demo's `ontology.ttl`, `mapping.ttl`, and PostgreSQL/PostGIS schemas, with cryptographic SHA-256 digests verified in unit tests.
+- **Precompiled SQL Catalogs (`demos/{grid,netops,water,factory}/web/src/engine/compiledQueries.ts`)**: Captured offline from Ontop (`5.2.1` / `5.5.0`) `/ontop/reformulate` and `ontop` CLI against each demo's `ontology.ttl`, `mapping.ttl`, and PostgreSQL/PostGIS schemas, with cryptographic SHA-256 digests verified in unit tests. `demos/city` instead executes parameterized PostgreSQL SQL reads directly against in-browser PGlite WASM paired with deterministic trajectory/microclimate computation (`executionMode: "browser-pglite-parameterized-sql"`), keeping illustrative Ontop R2RML/federated SQL references clearly separated inside its collapsible Technical Evidence drawer.
 
 ## 3. Benchmarks & Synthetic Datasets
 
@@ -21,14 +21,14 @@ This document records the origins of the shared engines, semantic artifacts, pre
 
 ## 4. `demos/city` — Upstream Port & Open-Source 3D Model Provenance
 
-### Upstream Code Port
+### Upstream Code Port & Browser-Native Dynamic Ontology Upgrade
 
 - **Source Repository**: [`VKG-Is-All-You-Need/vkg-is-all-you-need.github.io`](https://github.com/VKG-Is-All-You-Need/vkg-is-all-you-need.github.io)
 - **Pinned Upstream Commit SHA**: `35eae67b2d1cb9d98ed2db251075d2e0c17e7239` (repo owner authorized Apache-2.0 inclusion in `vkg-public-demos`).
 - **Ported Modules**:
   - Spatial & urban simulation core: `src/lib/geo/{spatial.ts,names.ts,city.ts}` and `src/lib/city/{calendar.ts,commerce.ts,mobility.ts,people.ts,plans.ts,queries.ts,records.ts,roads.ts,sensors.ts,sources.ts,time.ts,traffic.ts,vehicles.ts,walk.ts,weather.ts}`
   - UI runtime & bilingual localization: `src/i18n/{index.ts,runtime.ts}`, `src/lib/highlight.ts`, `src/city/{controller.ts,icons.ts,info.ts,lifecycle.ts}`, `src/styles/{global.css,explorer.css,city.css}`, and `public/art/hero-city.webp`
-  - Adapted to native Vite + TypeScript in `demos/city/web/` (`main.ts`, `appTemplate.ts`, `render/*`) while upgrading `src/city/{world.ts,scene.ts}` to batched Three.js `InstancedMesh` rendering over curated CC0 `.glb` assets.
+  - Adapted to native Vite + TypeScript in `demos/city/web/` (`main.ts`, `appTemplate.ts`, `render/*`, `src/city/{world.ts,scene.ts,wikiView.ts}`), upgraded to batched Three.js `InstancedMesh` rendering over curated CC0 `.glb` assets and integrated with `vkg-browser-runtime` (`src/engine/*`: PGlite multi-schema runtime, parameterized SQL queries, SHACL guardrails, PROV-O audit chain, LLM Wiki dossier generator, unified tool registry, built-in playbooks, memory-only BYOK client, and atomic `v1.0 ↔ v1.1` ontology evolution defined in `demos/city/semantic/{v1.0,v1.1}/`).
 
 ### Curated 3D Assets & Offline Optimization (`26` GLBs, `CC0-1.0`)
 

@@ -1,51 +1,52 @@
-# `demos/city` — VKG × Urban Data Fusion (城市多源数据融合 3D 孪生)
+# `demos/city` — VKG × 城市多源数据融合 & 动态本体 / Dynamic Ontology × LLM Wiki Showcase
 
-Ported from [`VKG-Is-All-You-Need` (`examples/city`)](https://vkg-is-all-you-need.github.io/examples/city/) as a standalone native **Vite + TypeScript + Three.js** scenario inside `vkg-public-demos`, with upgraded CC0 open-source 3D `.glb` architecture, vehicles, nature, street furniture, and characters.
+面向首次访问者的直观交互式三维数字孪生示范：保留全部 **26 个 Kenney CC0 开源 `.glb` 三维模型**、**World / Mapping / Graph / Ontology 四层 VKG 架构**与默认简体中文双语体验，并全面升级为浏览器原生的 **PGlite WASM 多 Schema 数据库 + LLM Wiki 实体档案 + 护栏动作执行 + 在线本体演进** 系统。
 
-> **Simulation & Execution Disclosure (Browser-Native Zero-Backend)**:
-> - All **8 urban data sources** (`gis`, `traffic`, `mobility`, `iot`, `weather`, `commerce`, `hr`, `community`) are **simulated deterministically in-browser** in TypeScript from fixed random seeds covering a 7-day urban schedule.
-> - All **11 cross-source queries** execute dynamically in the browser TypeScript engine against the simulated sources; toggling any data source immediately drops or degrades dependent results and 3D graph links.
-> - The **Federated SQL (Trino / Ontop R2RML) code blocks** displayed below the 3D viewport are **illustrative query rewrites** showing how the ontology queries correspond to federated catalog SQL in production deployments.
+Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preserving all **26 curated Kenney CC0 `.glb` 3D assets**, the **4-layer VKG stack**, and full Simplified Chinese / English UX, backed by real in-memory **PGlite WASM**, **W3C SHACL** guardrails, **PROV-O SHA-256** audit chaining, unified tool registry playbooks + BYOK, and single-transaction **`v1.0 ↔ v1.1`** evolution.
 
 ---
 
-## Quickstart
+## 核心特性 / Key Capabilities
 
-Run from the repository root (`vkg-public-demos`):
+1. **真实浏览器内多 Schema PostgreSQL（`PGlite 0.6.1 WASM`）**
+   - 通过共享包 [`packages/vkg-browser-runtime`](../../packages/vkg-browser-runtime/) 在浏览器内存运行 8 个独立城市源 Schema（`gis`, `traffic`, `mobility`, `iot`, `weather`, `commerce`, `hr`, `community`），加上 `ops`（实时信号相位、道路通行、应急车辆、泵站负荷、唯一性调度提案、实体笔记与 `(entity_id, metric, sim_time)` 索引时序）与 `audit`（PROV-O SHA-256 哈希链与语义版本元数据），演进后在单事务中新增 `hydro_ext`。
+   - **诚实执行溯源 (`browser-pglite-parameterized-sql`)**：所有内置查询均在 PGlite 中执行真实参数化 SQL 读取 + 确定性计算，可在页面底部折叠的 **“底层技术证据 / Technical Evidence”** 抽屉中实时查看实际 SQL、`information_schema` 内省、OWL、R2RML 与 SHACL 规则（不伪称为离线预编译 Ontop 改写）。
+
+2. **LLM Wiki 风格实体档案（Entity Dossier）**
+   - 点击 3D 建筑、道路、路口、急救车、排水泵或 `v1.1` 水位计（或通过右侧搜索框与快捷入口）即可打开实时维基卡片：
+     - **YAML Frontmatter 本体身份**：类名、父类、`v1.0`/`v1.1` 语义版本、R2RML 源映射与适用的 SHACL 护栏；
+     - **实时数据与时序微折线图（Sparkline）**：随一周时间轴拖动或执行动作实时刷新；
+     - **双向 `[[WikiLinks]]` 跳转与历史栈**：点击关联或反向引用链接即可跳转目标实体 Wiki、同步飞行聚焦 3D 视角并支持前进/后退；
+     - **操作笔记与不可篡改审计追溯**：自动追加已提交、被拦截回滚及演进操作笔记，并可展开 SQL 与 SHA-256 hash 证明。
+
+3. **统一本体工具注册表、护栏审批门与双模式智能体（内置剧本 + BYOK）**
+   - **4 套零密钥内置剧本（Playbooks）**：
+     1. 晚高峰医院周边信号配时优化 (`adjust_signal_timing`)
+     2. 主干道拥堵急救绿色通道绕行 (`activate_emergency_corridor`)
+     3. 暴雨积水应急启泵排涝 (`dispatch_drainage_pump` / `v1.1 dispatch_flood_sensor_pump`)
+     4. 高危越权拦截负例 (`close_road_corridor` 封闭医院唯一急救生命线 `edge:14` → 触发 `HospitalLifelineAccessShape` SHACL 拦截，事务完整回滚、业务表零修改，并在新事务中写入 `rejected` PROV-O 审计与 Wiki 警告)
+   - **BYOK（Bring Your Own Key）OpenAI 兼容接口安全保障**：
+     - API Key **仅保存在页面内存中**（绝不写入 `localStorage` / `sessionStorage`，不记录日志）；仅可持久化 `baseUrl` 与 `model`；
+     - 拒绝非 HTTPS 接口（除显式本地测试模式下的环回地址）、传递 `redirect: 'error'`、限制最多 6 轮工具调用与超时；
+     - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，提交门控严格保留在人工点击“批准”按钮。
+
+4. **单事务在线本体演进（`v1.0 ↔ v1.1`）**
+   - 一键原子创建 `hydro_ext.flood_sensors` / `hydro_ext.flood_readings`（4 处内涝水位传感器 `city:FloodSensor`）、运行正/反双例 W3C SHACL 自检、写入 PROV-O 演进审计并热切换语义包；失败自动回滚并保持 `v1.0`；切回 `v1.0` 时保留 `hydro_ext` 数据与完整哈希链，仅按语义版本门控隐藏 `v1.1` 能力。
+
+---
+
+## Quickstart & Testing
+
+Run from repository root (`vkg-public-demos`):
 
 ```bash
-# Install unified workspace dependencies once at root
 npm install
-
-# Typecheck & run City unit tests
 npm run typecheck -w demos/city/web
 npm run test -w demos/city/web
-
-# Start Vite dev server (http://127.0.0.1:19500)
-npm run dev -w demos/city/web
-
-# Production build (outputs demos/city/web/dist/ with base: './')
-npm run build -w demos/city/web
+npm run dev -w demos/city/web       # http://127.0.0.1:19500
+npm run build -w demos/city/web     # outputs demos/city/web/dist/ (base: './')
 ```
 
-### Bilingual & Theme Controls
-
-- Switch cleanly between Simplified Chinese (`zh-CN`, default) and English (`en`) via the prominent **`中文 · EN`** / **`EN · 中文`** button in the header and 3D control bar, or via `?lang=zh` / `?lang=en` (`localStorage` persisted).
-- Switch between Dark and Light UI themes via the header theme button; toggle 3D night lighting independently via the moon button in the 3D timeline bar.
-
----
-
-## 3D Model Attribution Summary
-
-Curated, normalized, and offline-optimized `.glb` assets (**26 models**, `646,788` bytes total) in `demos/city/web/public/models/` are sourced from **Kenney** (<https://kenney.nl>) under **CC0 1.0 Universal (Public Domain)**:
-
-- `City Kit (Commercial)` — towers, skyscrapers, hospital, market hall, storefront shops, clinics, transit canopy
-- `City Kit (Suburban)` — lakeside pavilion, mid/low-rise residential villa variants
-- `City Kit (Industrial)` — weather station solar array panel
-- `City Kit (Roads)` — curved street lamps, traffic light housings
-- `Car Kit` — sedans, SUVs, taxis, delivery vans
-- `Train Kit` — transit shuttle/bus body
-- `Nature Kit` — oak trees, round pine trees, park bushes
-- `Mini Characters` — stylized pedestrian variants
-
-See root [PROVENANCE.md](../../PROVENANCE.md) and [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) for per-asset SHA-256 checksums, optimization parameters, and full license records.
+- **Bilingual UI**: Simplified Chinese (`zh-CN`) is default; switch via **`中文 · EN`** / **`EN · 中文`** in the top bar or timeline bar (or `?lang=zh` / `?lang=en`).
+- **Session Scope**: PGlite runs in-memory (`memory://`) per page load (clean reset on reload without IndexedDB cross-tab lock contention).
+- **3D Model Attribution**: See root [PROVENANCE.md](../../PROVENANCE.md) and [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) for full **Kenney CC0-1.0** asset checksums and WASM/RDF library notices.

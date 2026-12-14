@@ -1,0 +1,263 @@
+/**
+ * Renders the LLM Wiki Entity Dossier inside `[data-city-card]` for `demos/city`.
+ *
+ * Security: ALL dynamic strings (entity titles, YAML, notes, LLM text, SQL, hashes)
+ * pass through `escapeHtml` before insertion — zero unescaped HTML rendering.
+ */
+import { escapeHtml } from 'vkg-3d-layers';
+import type { EntityTimeSeriesResult } from '../engine/cityQueriesPg';
+import type { EntityWikiDossier, WikiLinkItem, WikiNoteEntry } from '../engine/cityWiki';
+import { getToolDescriptor } from '../engine/toolRegistry';
+import { tr } from '../i18n/runtime';
+import { sourceById } from '../lib/city/sources';
+import { DAY, DAY_END, DAY_START, dayOf, formatTime } from '../lib/city/time';
+
+const CHEVRON_DOWN =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const CHEVRON_UP =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
+const CLOSE_ICON =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+
+function sourceColor(source: string): string {
+  if (source === 'ops') return '#38bdf8';
+  if (source === 'hydro_ext') return '#06b6d4';
+  return sourceById.get(source as Parameters<typeof sourceById.get>[0])?.color ?? '#9fb0bd';
+}
+
+function sourceLabel(source: string): string {
+  if (source === 'ops') return tr('城市调度 ops', 'City Ops');
+  if (source === 'hydro_ext') return tr('内涝扩展 hydro_ext', 'Hydro Ext v1.1');
+  return sourceById.get(source as Parameters<typeof sourceById.get>[0])?.name ?? source;
+}
+
+function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string {
+  const pts = ts.points;
+  if (pts.length === 0) {
+    return `<p class="wiki-empty">${escapeHtml(tr('暂无当日时序采样点。', 'No time-series points for this day.'))}</p>`;
+  }
+
+  const w = 300;
+  const h = 68;
+  const padX = 8;
+  const padY = 8;
+  const dayStart = dayOf(simTime) * DAY + DAY_START;
+  const daySpan = DAY_END - DAY_START;
+
+  const vals = pts.map((p) => p.value);
+  if (ts.threshold !== null) vals.push(ts.threshold);
+  const rawMin = Math.min(...vals);
+  const rawMax = Math.max(...vals);
+  const span = Math.max(1, rawMax - rawMin);
+  const minVal = rawMin - span * 0.12;
+  const maxVal = rawMax + span * 0.12;
+
+  const xOf = (t: number) =>
+    padX + Math.max(0, Math.min(1, (t - dayStart) / daySpan)) * (w - padX * 2);
+  const yOf = (v: number) =>
+    h - padY - ((v - minVal) / (maxVal - minVal)) * (h - padY * 2);
+
+  const coords = pts.map((p) => `${xOf(p.simTime).toFixed(1)},${yOf(p.value).toFixed(1)}`);
+  const areaCoords = [
+    `${xOf(pts[0].simTime).toFixed(1)},${h - padY}`,
+    ...coords,
+    `${xOf(pts[pts.length - 1].simTime).toFixed(1)},${h - padY}`,
+  ].join(' ');
+
+  const thresholdY = ts.threshold !== null ? yOf(ts.threshold) : null;
+  const curX = xOf(simTime);
+  const curVal = ts.currentValue ?? pts[pts.length - 1].value;
+  const curY = yOf(curVal);
+  const exceeds =
+    ts.threshold !== null &&
+    (ts.metric === 'avg_speed_kmh' ? curVal < ts.threshold : curVal >= ts.threshold);
+  const strokeColor = exceeds ? '#f43f5e' : '#49bbdd';
+
+  return `
+    <div class="wiki-spark-box">
+      <div class="wiki-spark-head">
+        <span class="wiki-spark-metric">${escapeHtml(ts.metric)}</span>
+        <span class="wiki-spark-val ${exceeds ? 'is-alert' : ''}">
+          ${curVal.toFixed(1)} ${escapeHtml(ts.unit)}
+          ${ts.threshold !== null ? `<em>(${escapeHtml(tr('阈值', 'limit'))} ${ts.threshold})</em>` : ''}
+        </span>
+      </div>
+      <svg class="wiki-sparkline" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(ts.metric)}">
+        ${
+          thresholdY !== null
+            ? `<line x1="${padX}" y1="${thresholdY.toFixed(1)}" x2="${w - padX}" y2="${thresholdY.toFixed(1)}" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 3" opacity="0.75" />`
+            : ''
+        }
+        <polygon points="${areaCoords}" fill="${strokeColor}" opacity="0.16" />
+        <polyline points="${coords.join(' ')}" fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linejoin="round" />
+        <line x1="${curX.toFixed(1)}" y1="4" x2="${curX.toFixed(1)}" y2="${h - 4}" stroke="currentColor" stroke-opacity="0.25" stroke-width="1" />
+        <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.6" fill="${strokeColor}" stroke="#ffffff" stroke-width="1.3" />
+      </svg>
+      <div class="wiki-spark-axis">
+        <span>06:00</span>
+        <span>${escapeHtml(formatTime(simTime))}</span>
+        <span>24:00</span>
+      </div>
+    </div>`;
+}
+
+function renderLinkPills(links: readonly WikiLinkItem[], emptyMsg: string): string {
+  if (links.length === 0) {
+    return `<p class="wiki-empty">${escapeHtml(emptyMsg)}</p>`;
+  }
+  return `<div class="wiki-links">${links
+    .map(
+      (link) => `
+      <button type="button" class="wiki-link-pill" data-wiki-link="${escapeHtml(link.targetKey)}">
+        <span class="wiki-link-rel">${escapeHtml(tr(link.relationZh, link.relationEn))}</span>
+        <span class="wiki-link-name">[[${escapeHtml(tr(link.labelZh, link.labelEn))}]]</span>
+      </button>`,
+    )
+    .join('')}</div>`;
+}
+
+function renderNoteItem(note: WikiNoteEntry): string {
+  const statusBadge =
+    note.status === 'rejected'
+      ? `<span class="wiki-badge is-rejected">${escapeHtml(tr('护栏拦截', 'BLOCKED'))}</span>`
+      : note.status === 'evolved'
+        ? `<span class="wiki-badge is-evolved">${escapeHtml(tr('本体演进', 'EVOLVED'))}</span>`
+        : note.status === 'agent_note'
+          ? `<span class="wiki-badge is-agent">${escapeHtml(tr('智能体笔记', 'AGENT'))}</span>`
+          : `<span class="wiki-badge is-committed">${escapeHtml(tr('已提交', 'COMMITTED'))}</span>`;
+  const delta = tr(note.deltaSummaryZh, note.deltaSummaryEn);
+
+  return `
+    <li class="wiki-note is-${escapeHtml(note.status)}">
+      <div class="wiki-note-head">
+        ${statusBadge}
+        <strong>${escapeHtml(tr(note.titleZh, note.titleEn))}</strong>
+        <span class="wiki-note-time">${escapeHtml(formatTime(note.simTime))} · ${escapeHtml(note.semanticVersion)}</span>
+      </div>
+      <p class="wiki-note-body">${escapeHtml(tr(note.bodyZh, note.bodyEn))}</p>
+      ${delta ? `<p class="wiki-note-delta">${escapeHtml(delta)}</p>` : ''}
+      ${
+        note.entryHash
+          ? `<details class="wiki-note-proof">
+              <summary>${escapeHtml(tr(`PROV-O 证据 (${note.auditId ?? ''})`, `PROV-O Proof (${note.auditId ?? ''})`))}</summary>
+              <div class="wiki-proof-code">
+                <div><span>author:</span> ${escapeHtml(note.authorLabel)}</div>
+                <div><span>hash:</span> <code>${escapeHtml(note.entryHash.slice(0, 20))}…</code></div>
+                ${note.executedSql ? `<div><span>sql:</span> <code>${escapeHtml(note.executedSql)}</code></div>` : ''}
+              </div>
+            </details>`
+          : ''
+      }
+    </li>`;
+}
+
+export function renderWikiDossierHtml(
+  wiki: EntityWikiDossier,
+  options: {
+    simTime: number;
+    collapsed: boolean;
+    canBack: boolean;
+    canForward: boolean;
+  },
+): string {
+  const title = tr(wiki.titleZh, wiki.titleEn);
+  const kind = tr(wiki.kindZh, wiki.kindEn);
+  const outgoingHtml = renderLinkPills(wiki.outgoingLinks, tr('无出向关联', 'No outgoing links'));
+  const backlinksHtml = renderLinkPills(wiki.backlinks, tr('无反向引用', 'No backlinks'));
+
+  const factsHtml = wiki.facts
+    .map(
+      (f) => `
+      <li class="${f.connected ? '' : 'is-off'}" style="--source:${sourceColor(f.source)}">
+        <span class="card-source">${escapeHtml(sourceLabel(f.source))}</span>
+        <span class="card-text"><strong>${escapeHtml(tr(f.labelZh, f.labelEn))}：</strong>${f.connected ? escapeHtml(tr(f.valueZh, f.valueEn)) : escapeHtml(tr('数据源未接入', 'Source disconnected'))}</span>
+      </li>`,
+    )
+    .join('');
+
+  const quickToolsHtml = wiki.quickTools
+    .map((ref) => {
+      const desc = getToolDescriptor(ref.toolId);
+      if (!desc) return '';
+      const isDanger = ref.toolId === 'close_road_corridor';
+      return `<button
+        type="button"
+        class="wiki-tool-btn${isDanger ? ' is-danger' : ''}"
+        data-wiki-tool="${escapeHtml(ref.toolId)}"
+        data-wiki-tool-args="${escapeHtml(JSON.stringify(ref.defaultArgs))}"
+      >${escapeHtml(tr(desc.labelZh, desc.labelEn))}</button>`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  const notesHtml =
+    wiki.notes.length > 0
+      ? `<ul class="wiki-notes" role="list">${wiki.notes.map(renderNoteItem).join('')}</ul>`
+      : `<p class="wiki-empty">${escapeHtml(tr('暂无操作审计记录；运行智能体剧本或动作后将自动追加到此处。', 'No operational notes yet; Agent runs and Actions append automatically.'))}</p>`;
+
+  return `
+    <div class="wiki-nav-row">
+      <div class="wiki-nav-history">
+        <button type="button" class="wiki-nav-btn" data-wiki-back ${options.canBack ? '' : 'disabled'} title="${escapeHtml(tr('后退', 'Back'))}">← ${escapeHtml(tr('后退', 'Back'))}</button>
+        <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Fwd'))} →</button>
+      </div>
+      <div class="card-actions">
+        <button type="button" class="card-close" data-wiki-fly title="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}">◎</button>
+        <button type="button" class="card-close" data-card-collapse aria-expanded="${!options.collapsed}" aria-label="${escapeHtml(options.collapsed ? tr('展开档案', 'Expand Wiki') : tr('收起档案', 'Collapse Wiki'))}">${options.collapsed ? CHEVRON_UP : CHEVRON_DOWN}</button>
+        <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(tr('关闭档案', 'Close Wiki'))}">${CLOSE_ICON}</button>
+      </div>
+    </div>
+
+    <div class="card-head">
+      <div>
+        <p class="card-kind">${escapeHtml(kind)} · <span class="wiki-ver-pill">${escapeHtml(wiki.semanticVersion)}</span></p>
+        <h3 class="card-title">${escapeHtml(title)}</h3>
+      </div>
+    </div>
+
+    <p class="card-iri"><code>${escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
+
+    <div class="wiki-body">
+      <details class="wiki-yaml" data-wiki-frontmatter>
+        <summary>${escapeHtml(tr('本体元数据 YAML Frontmatter', 'Ontology YAML Frontmatter'))}</summary>
+        <pre class="wiki-yaml-pre"><code>${escapeHtml(wiki.yamlFrontmatter)}</code></pre>
+      </details>
+
+      <section class="wiki-section">
+        <p class="wiki-section-title">${escapeHtml(tr('实时数据与时序趋势', 'Live PGlite Data & Sparkline'))}</p>
+        ${renderSparklineSvg(wiki.timeSeries, options.simTime)}
+        <ul class="card-rows" role="list">${factsHtml}</ul>
+      </section>
+
+      <section class="wiki-section">
+        <p class="wiki-section-title">${escapeHtml(tr('双向 [[WikiLinks]] 关系网', 'Bidirectional [[WikiLinks]]'))}</p>
+        <div class="wiki-links-group">
+          <span class="wiki-links-sub">${escapeHtml(tr('关联对象', 'Linked'))}</span>
+          ${outgoingHtml}
+        </div>
+        <div class="wiki-links-group">
+          <span class="wiki-links-sub">${escapeHtml(tr('反向引用', 'Backlinks'))}</span>
+          ${backlinksHtml}
+        </div>
+      </section>
+
+      ${
+        quickToolsHtml
+          ? `<section class="wiki-section">
+              <p class="wiki-section-title">${escapeHtml(tr('可执行本体函数与动作', 'Dynamic Ontology Tools'))}</p>
+              <div class="wiki-tools-row">${quickToolsHtml}</div>
+            </section>`
+          : ''
+      }
+
+      <section class="wiki-section">
+        <p class="wiki-section-title">${escapeHtml(tr(`操作笔记与审计追溯 (${wiki.notes.length})`, `Operational Notes & Audit (${wiki.notes.length})`))}</p>
+        ${notesHtml}
+      </section>
+
+      <p class="card-foot">
+        <button type="button" class="to-layers" data-city-to-layers>${escapeHtml(tr('在四层 VKG 架构中查看', 'Inspect in 4-Layer VKG'))}</button>
+      </p>
+    </div>
+  `;
+}

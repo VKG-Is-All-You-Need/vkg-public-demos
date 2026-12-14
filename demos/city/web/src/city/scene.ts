@@ -47,6 +47,7 @@ import { queuesAt, statesAt, tripsOf, type VehicleState } from '../lib/city/traf
 import { vehicles, type Vehicle } from '../lib/city/vehicles';
 import { crosswalks } from '../lib/city/walk';
 import { cloudAt, fogAt, observationAt, rainAt, stormAt, windAt } from '../lib/city/weather';
+import type { OperationalSnapshotOverlay } from '../engine/cityQueriesPg';
 import { BLOCK_HEIGHT, createWorld, heightOf, toWorld, type Mode } from './world';
 
 export type { Mode } from './world';
@@ -58,7 +59,10 @@ export type Selection =
   | { type: 'person'; id: string }
   | { type: 'sensor'; id: string }
   | { type: 'node'; id: number }
-  | { type: 'edge'; id: number };
+  | { type: 'edge'; id: number }
+  | { type: 'pump'; id: string }
+  | { type: 'emergency'; id: string }
+  | { type: 'flood_sensor'; id: string };
 
 export interface SelectionInfo {
   selection: Selection;
@@ -74,6 +78,9 @@ export type FocusTarget =
   | { type: 'vehicle'; id: string }
   | { type: 'persona'; id: string }
   | { type: 'sensor'; id: string }
+  | { type: 'pump'; id: string }
+  | { type: 'emergency'; id: string }
+  | { type: 'flood_sensor'; id: string }
   | { type: 'point'; at: Point };
 
 export type InfoTarget =
@@ -110,6 +117,7 @@ export interface CityScene {
   setSources(sources: ReadonlySet<SourceId>): void;
   setDetail(detail: boolean): void;
   setNightView(night: boolean): void;
+  setOperationalOverlay(overlay: OperationalSnapshotOverlay): void;
   showResult(result: CityResult, fresh: boolean): void;
   select(info: SelectionInfo | null): void;
   focus(target: FocusTarget): void;
@@ -118,6 +126,7 @@ export interface CityScene {
   tour(step: CityTourStep | null): void;
   setInsets(insets: Insets): void;
   setCameraPose(pos: [number, number, number], target: [number, number, number]): void;
+  getCameraPose(): { position: [number, number, number]; target: [number, number, number] };
   getPickScreenPoint(sel: Selection): { x: number; y: number } | null;
   getMetrics(): SceneMetrics;
   dispose(): void;
@@ -1008,6 +1017,8 @@ export async function createCityScene(
         return `buffer:${h.center.x},${h.center.y}`;
       case 'sensor':
         return `sensor:${h.id}`;
+      case 'flood_sensor':
+        return `flood_sensor:${h.id}`;
       case 'station':
       case 'heat':
         return h.type;
@@ -1029,6 +1040,7 @@ export async function createCityScene(
       case 'buffer':
         return `${h.radius}`;
       case 'sensor':
+      case 'flood_sensor':
         return `${h.hit}`;
       case 'station':
       case 'heat':
@@ -1187,6 +1199,20 @@ export async function createCityScene(
         mark.group.add(ring, pulse);
         mark.pulse = pulse;
         addMarkPin(mark, labelHtml(h.label), new THREE.Vector3(), h.hit ? 'pin-hit' : 'pin-shop');
+        break;
+      }
+      case 'flood_sensor': {
+        const fs = operationalOverlay?.floodSensors.find((item) => item.id === h.id);
+        const atPt = fs ? { x: fs.x, y: fs.y } : { x: 320, y: 265 };
+        const tint = h.hit ? 0xef4444 : 0x38bdf8;
+        const ring = flatRing(7, 9.5, tint, 0.95);
+        const pulse = flatRing(8, 9.8, tint, 0.65);
+        const p = toWorld(atPt, BLOCK_HEIGHT + 0.6);
+        ring.position.copy(p);
+        pulse.position.copy(p);
+        mark.group.add(ring, pulse);
+        mark.pulse = pulse;
+        addMarkPin(mark, labelHtml(h.label), p.clone().setY(16), h.hit ? 'pin-hit' : 'pin-shop');
         break;
       }
       case 'station': {
@@ -1501,6 +1527,18 @@ export async function createCityScene(
       }
       case 'stop':
         return nodeById.get(entity.ref as number)!;
+      case 'pump': {
+        const p = operationalOverlay?.drainagePumps.find((x) => x.id === entity.ref);
+        return p ? { x: p.x, y: p.y } : { x: 328, y: 290 };
+      }
+      case 'emergency': {
+        const e = operationalOverlay?.emergencyVehicles.find((x) => x.id === entity.ref);
+        return e ? { x: e.x, y: e.y } : { x: 355, y: 245 };
+      }
+      case 'flood_sensor': {
+        const fs = operationalOverlay?.floodSensors.find((x) => x.id === entity.ref);
+        return fs ? { x: fs.x, y: fs.y } : { x: 320, y: 265 };
+      }
     }
   };
 
@@ -1946,6 +1984,240 @@ export async function createCityScene(
     stage.flyTo(toWorld(center), near(THREE.MathUtils.clamp(extent * 1.4, 380, 1000)));
   };
 
+  // Dynamic Ontology Operational Overlays (Emergency Ambulances, Drainage Pumps,
+  // v1.1 Flood Sensors, Green-Wave Corridors, Guardrail Flash, Signal Overrides)
+  let operationalOverlay: OperationalSnapshotOverlay | null = null;
+  const opsGroup = new THREE.Group();
+  scene.add(opsGroup);
+
+  const opsEmergencyPickables: THREE.Object3D[] = [];
+  const opsPumpPickables: THREE.Object3D[] = [];
+  const opsFloodPickables: THREE.Object3D[] = [];
+
+  const opsEmergencyViews = new Map<
+    string,
+    { group: THREE.Group; mesh: THREE.Mesh; beacon: THREE.Mesh; ring: THREE.Mesh; pin: Pin; x: number; y: number }
+  >();
+  const opsPumpViews = new Map<
+    string,
+    { group: THREE.Group; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; ring: THREE.Mesh; pin: Pin; x: number; y: number }
+  >();
+  const opsFloodViews = new Map<
+    string,
+    { group: THREE.Group; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; ring: THREE.Mesh; pin: Pin; x: number; y: number }
+  >();
+  const opsCorridorLines: Line2[] = [];
+  const opsGuardrailLines: Line2[] = [];
+  const opsSignalHalos: THREE.Mesh[] = [];
+  let opsVersionPin: Pin | null = null;
+
+  const vanAsset = assets.get('van');
+  const ambBodyGeom = vanAsset ? vanAsset.geometry : new THREE.BoxGeometry(7.2, 3.2, 3.2);
+  const ambScale = vanAsset ? 7.6 / Math.max(0.05, vanAsset.size.x) : 1;
+  const pumpGeom = new THREE.CylinderGeometry(3.2, 3.8, 4.4, 16);
+  const floodSensorGeom = new THREE.SphereGeometry(2.8, 16, 12);
+  stage.markShared(pumpGeom);
+  stage.markShared(floodSensorGeom);
+
+  const syncOperationalMeshes = (overlay: OperationalSnapshotOverlay) => {
+    // Clear dynamic corridor/guardrail lines & signal halos
+    for (const line of opsCorridorLines) {
+      line.geometry.dispose();
+      line.material.dispose();
+      line.removeFromParent();
+    }
+    opsCorridorLines.length = 0;
+    for (const line of opsGuardrailLines) {
+      line.geometry.dispose();
+      line.material.dispose();
+      line.removeFromParent();
+    }
+    opsGuardrailLines.length = 0;
+    for (const h of opsSignalHalos) {
+      h.geometry.dispose();
+      (h.material as THREE.Material).dispose();
+      h.removeFromParent();
+    }
+    opsSignalHalos.length = 0;
+
+    // 1. Emergency vehicles
+    for (const ev of overlay.emergencyVehicles) {
+      let entry = opsEmergencyViews.get(ev.id);
+      if (!entry) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: vanAsset?.material.map ?? null,
+          emissive: new THREE.Color(0x0ea5e9),
+          emissiveIntensity: 0.35,
+          roughness: 0.4,
+        });
+        const mesh = new THREE.Mesh(ambBodyGeom, mat);
+        mesh.scale.setScalar(ambScale);
+        mesh.castShadow = true;
+        mesh.userData.emergencyId = ev.id;
+        const beacon = new THREE.Mesh(
+          new THREE.SphereGeometry(1.1, 10, 8),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+        );
+        beacon.position.y = 4.4;
+        const ring = flatRing(5.5, 7.2, 0x38bdf8, 0.85);
+        ring.position.y = 0.5;
+        group.add(mesh, beacon, ring);
+        opsGroup.add(group);
+        opsEmergencyPickables.push(mesh);
+        pickRegistry.register(mesh, () => ({ type: 'emergency', id: ev.id }));
+        const pin = stage.addPin('', toWorld({ x: ev.x, y: ev.y }, 10), 'pin-hit', 'city');
+        entry = { group, mesh, beacon, ring, pin, x: ev.x, y: ev.y };
+        opsEmergencyViews.set(ev.id, entry);
+      }
+      entry.x = ev.x;
+      entry.y = ev.y;
+      const worldPos = toWorld({ x: ev.x, y: ev.y }, 0.35);
+      entry.group.position.copy(worldPos);
+      const isEnRoute = ev.status === 'en_route';
+      (entry.beacon.material as THREE.MeshBasicMaterial).color.setHex(isEnRoute ? 0x10b981 : 0x38bdf8);
+      (entry.ring.material as THREE.MeshBasicMaterial).color.setHex(isEnRoute ? 0x10b981 : 0x38bdf8);
+      entry.pin.anchor.copy(worldPos).setY(10);
+      entry.pin.element.innerHTML = `<b>${escapeHtml(ev.id)}</b><span>${escapeHtml(isEnRoute ? `ETA ${ev.etaMinutes}m` : tr('待命', 'standby'))}</span>`;
+      entry.pin.shown = stage.mix < 0.5;
+    }
+
+    // 2. Drainage pumps
+    for (const pump of overlay.drainagePumps) {
+      let entry = opsPumpViews.get(pump.id);
+      if (!entry) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.4,
+          roughness: 0.45,
+        });
+        const mesh = new THREE.Mesh(pumpGeom, mat);
+        mesh.position.y = 2.2;
+        mesh.castShadow = true;
+        mesh.userData.pumpId = pump.id;
+        const ring = flatRing(4.8, 6.4, 0x38bdf8, 0.85);
+        ring.position.y = 0.4;
+        group.add(mesh, ring);
+        opsGroup.add(group);
+        opsPumpPickables.push(mesh);
+        pickRegistry.register(mesh, () => ({ type: 'pump', id: pump.id }));
+        const pin = stage.addPin('', toWorld({ x: pump.x, y: pump.y }, 11), 'pin-shop', 'city');
+        entry = { group, mesh, ring, pin, x: pump.x, y: pump.y };
+        opsPumpViews.set(pump.id, entry);
+      }
+      entry.x = pump.x;
+      entry.y = pump.y;
+      const worldPos = toWorld({ x: pump.x, y: pump.y }, BLOCK_HEIGHT);
+      entry.group.position.copy(worldPos);
+      const active = pump.status === 'active';
+      entry.mesh.material.color.setHex(active ? 0x10b981 : 0x38bdf8);
+      entry.mesh.material.emissive.setHex(active ? 0x059669 : 0x0284c7);
+      (entry.ring.material as THREE.MeshBasicMaterial).color.setHex(active ? 0x10b981 : 0x38bdf8);
+      entry.pin.anchor.copy(worldPos).setY(BLOCK_HEIGHT + 9);
+      entry.pin.element.innerHTML = `<b>${escapeHtml(pump.id)}</b><span>${pump.powerPct}%</span>`;
+      entry.pin.shown = stage.mix < 0.5;
+    }
+
+    // 3. v1.1 Flood Sensors (visible ONLY when activeVersion === 'v1.1')
+    const showV11 = overlay.activeVersion === 'v1.1';
+    for (const fs of overlay.floodSensors) {
+      let entry = opsFloodViews.get(fs.id);
+      if (!entry) {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0x06b6d4,
+          emissive: 0x0891b2,
+          emissiveIntensity: 0.8,
+          roughness: 0.35,
+        });
+        const mesh = new THREE.Mesh(floodSensorGeom, mat);
+        mesh.position.y = 7.5;
+        mesh.userData.floodSensorId = fs.id;
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.45, 0.55, 7.5, 8).translate(0, 3.75, 0),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8 }),
+        );
+        const ring = flatRing(5.5, 7.8, 0x06b6d4, 0.9);
+        ring.position.y = 0.4;
+        group.add(pole, mesh, ring);
+        opsGroup.add(group);
+        opsFloodPickables.push(mesh);
+        pickRegistry.register(mesh, () => ({ type: 'flood_sensor', id: fs.id }));
+        const pin = stage.addPin('', toWorld({ x: fs.x, y: fs.y }, 14), 'pin-hit', 'city');
+        entry = { group, mesh, ring, pin, x: fs.x, y: fs.y };
+        opsFloodViews.set(fs.id, entry);
+      }
+      entry.x = fs.x;
+      entry.y = fs.y;
+      const worldPos = toWorld({ x: fs.x, y: fs.y }, BLOCK_HEIGHT);
+      entry.group.position.copy(worldPos);
+      entry.group.visible = showV11 && stage.mix < 0.5;
+      const isAlert = fs.latestDepthCm >= fs.alertThresholdCm;
+      entry.mesh.material.color.setHex(isAlert ? 0xf43f5e : 0x06b6d4);
+      entry.mesh.material.emissive.setHex(isAlert ? 0xe11d48 : 0x0891b2);
+      (entry.ring.material as THREE.MeshBasicMaterial).color.setHex(isAlert ? 0xf43f5e : 0x06b6d4);
+      entry.pin.anchor.copy(worldPos).setY(BLOCK_HEIGHT + 13);
+      entry.pin.element.innerHTML = `<b>${escapeHtml(fs.id)}</b><span>${fs.latestDepthCm.toFixed(1)}cm</span>`;
+      entry.pin.shown = showV11 && stage.mix < 0.5;
+    }
+    if (!showV11) {
+      for (const entry of opsFloodViews.values()) {
+        entry.group.visible = false;
+        entry.pin.shown = false;
+      }
+    }
+
+    // 4. Green-Wave Emergency Corridor lines
+    for (const rid of overlay.activeCorridorRoads) {
+      const edge = edgeById.get(rid);
+      if (!edge) continue;
+      const a = nodeById.get(edge.a)!;
+      const b = nodeById.get(edge.b)!;
+      const line = stage.makeLine([toWorld(a, 1.5), toWorld(b, 1.5)], 0x10b981, 8, 0.95);
+      opsGroup.add(line);
+      opsCorridorLines.push(line);
+    }
+
+    // 5. Guardrail Protected Corridor Flash (e.g. edge:14 Hospital Lifeline)
+    if (overlay.guardrailFlashRoadId !== null) {
+      const edge = edgeById.get(overlay.guardrailFlashRoadId);
+      if (edge) {
+        const a = nodeById.get(edge.a)!;
+        const b = nodeById.get(edge.b)!;
+        const line = stage.makeLine([toWorld(a, 2.2), toWorld(b, 2.2)], 0xef4444, 9.5, 0.95);
+        opsGroup.add(line);
+        opsGuardrailLines.push(line);
+      }
+    }
+
+    // 6. Optimized Signal Intersection Halos
+    for (const sig of overlay.signalOverrides) {
+      const node = nodeById.get(sig.intersectionId);
+      if (!node) continue;
+      const halo = flatRing(13, 16, 0x10b981, 0.9);
+      halo.position.copy(toWorld(node, 0.45));
+      opsGroup.add(halo);
+      opsSignalHalos.push(halo);
+    }
+
+    // 7. 4-layer VKG stack v1.1 indicator pin
+    if (opsVersionPin) {
+      stage.removePins('pin-v11-layer');
+      opsVersionPin = null;
+    }
+    if (showV11) {
+      opsVersionPin = stage.addPin(
+        `<b>hydro_ext (v1.1)</b><span>4 ${tr('内涝节点', 'flood sensors')}</span>`,
+        new THREE.Vector3(HALF_W * 0.65, LAYER.graph + 18, HALF_D * 0.45),
+        'pin-entity pin-v11-layer',
+        'layers',
+      );
+    }
+  };
+
   // Picking
   const pickPerson = (event: PointerEvent): { id: string; distance: number } | null => {
     if (stage.mix >= 0.5) return null;
@@ -1971,7 +2243,12 @@ export async function createCityScene(
   };
 
   const pickAt = (event: PointerEvent): Selection | null => {
-    const targets: THREE.Object3D[] = [...world.buildingPickObjects];
+    const targets: THREE.Object3D[] = [
+      ...world.buildingPickObjects,
+      ...opsEmergencyPickables,
+      ...opsPumpPickables,
+      ...(operationalOverlay?.activeVersion === 'v1.1' ? opsFloodPickables : []),
+    ];
     if (fade.traffic > 0.5 && stage.mix < 0.5) {
       for (const batch of vehicleBatches.values()) targets.push(batch.mesh);
     }
@@ -2106,10 +2383,22 @@ export async function createCityScene(
     const traffic = fade.traffic;
     const blurred = playing && speed > 30;
     const glow = 1 + 1.8 * blend;
+    const overrides = new Map(
+      (operationalOverlay?.signalOverrides ?? []).map((s) => [s.intersectionId, s]),
+    );
     signalHeads.forEach((head, i) => {
       if (traffic < 0.5) color.copy(SIGNAL_UNKNOWN);
       else if (blurred) color.copy(SIGNAL_BLUR);
-      else color.copy(SIGNAL_COLOR[signalState(head.node, head.axis, simT)]).multiplyScalar(glow);
+      else {
+        const ov = overrides.get(head.node);
+        if (ov && head.axis === 'ns') {
+          const phase = (((simT + (nodeById.get(head.node)!.x / 160) * 13) % 60) + 60) % 60;
+          const st: SignalState = phase < ov.greenNsSec ? 'green' : phase < ov.greenNsSec + 3 ? 'yellow' : 'red';
+          color.copy(SIGNAL_COLOR[st]).multiplyScalar(glow);
+        } else {
+          color.copy(SIGNAL_COLOR[signalState(head.node, head.axis, simT)]).multiplyScalar(glow);
+        }
+      }
       signalLamps.setColorAt(i, color);
       stopBars.setColorAt(i, color);
     });
@@ -2534,6 +2823,18 @@ export async function createCityScene(
     updatePedestrians();
     updateBusPins();
     updateMarks(now);
+    opsGroup.visible = stage.mix < 0.5;
+    if (!reduced && opsGroup.visible) {
+      const pulse = 1 + 0.16 * Math.sin(now / 260);
+      for (const entry of opsEmergencyViews.values()) entry.ring.scale.setScalar(pulse);
+      for (const entry of opsPumpViews.values()) entry.ring.scale.setScalar(pulse);
+      for (const entry of opsFloodViews.values()) {
+        if (entry.group.visible) entry.ring.scale.setScalar(pulse);
+      }
+      for (const line of opsGuardrailLines) {
+        line.material.opacity = 0.55 + 0.45 * Math.abs(Math.sin(now / 180));
+      }
+    }
     if (mix > 0.01) updateGraph(now, dt);
 
     if (selection?.type === 'vehicle') {
@@ -2611,6 +2912,10 @@ export async function createCityScene(
     setNightView(value) {
       nightView = value;
     },
+    setOperationalOverlay(overlay) {
+      operationalOverlay = overlay;
+      syncOperationalMeshes(overlay);
+    },
     showResult(result, fresh) {
       const now = performance.now();
       currentEntities = result.entities;
@@ -2685,6 +2990,24 @@ export async function createCityScene(
         if (p && changed && camera.position.distanceTo(controls.target) > 420) {
           stage.flyTo(p, near(260));
         }
+      } else if (info?.selection.type === 'pump' && view === 'city') {
+        const pump = operationalOverlay?.drainagePumps.find((p) => p.id === info.selection.id);
+        if (pump) {
+          follow = null;
+          stage.flyTo(toWorld({ x: pump.x, y: pump.y }), near(320));
+        }
+      } else if (info?.selection.type === 'emergency' && view === 'city') {
+        const ev = operationalOverlay?.emergencyVehicles.find((e) => e.id === info.selection.id);
+        if (ev) {
+          follow = null;
+          stage.flyTo(toWorld({ x: ev.x, y: ev.y }), near(320));
+        }
+      } else if (info?.selection.type === 'flood_sensor' && view === 'city') {
+        const fs = operationalOverlay?.floodSensors.find((f) => f.id === info.selection.id);
+        if (fs) {
+          follow = null;
+          stage.flyTo(toWorld({ x: fs.x, y: fs.y }), near(320));
+        }
       } else if (!info) {
         follow = null;
       }
@@ -2716,6 +3039,21 @@ export async function createCityScene(
         case 'sensor':
           stage.flyTo(toWorld(sensorById.get(target.id)!.at), near(340));
           break;
+        case 'pump': {
+          const p = operationalOverlay?.drainagePumps.find((x) => x.id === target.id);
+          if (p) stage.flyTo(toWorld({ x: p.x, y: p.y }), near(320));
+          break;
+        }
+        case 'emergency': {
+          const e = operationalOverlay?.emergencyVehicles.find((x) => x.id === target.id);
+          if (e) stage.flyTo(toWorld({ x: e.x, y: e.y }), near(320));
+          break;
+        }
+        case 'flood_sensor': {
+          const fs = operationalOverlay?.floodSensors.find((x) => x.id === target.id);
+          if (fs) stage.flyTo(toWorld({ x: fs.x, y: fs.y }), near(320));
+          break;
+        }
         case 'vehicle':
         case 'persona': {
           follow = { type: target.type === 'vehicle' ? 'vehicle' : 'person', id: target.id };
@@ -2807,6 +3145,20 @@ export async function createCityScene(
       controls.target.set(target[0], target[1], target[2]);
       controls.update();
     },
+    getCameraPose() {
+      return {
+        position: [
+          Math.round(camera.position.x * 100) / 100,
+          Math.round(camera.position.y * 100) / 100,
+          Math.round(camera.position.z * 100) / 100,
+        ],
+        target: [
+          Math.round(controls.target.x * 100) / 100,
+          Math.round(controls.target.y * 100) / 100,
+          Math.round(controls.target.z * 100) / 100,
+        ],
+      };
+    },
     getPickScreenPoint(sel) {
       let worldPoint: THREE.Vector3 | null = null;
       if (sel.type === 'building') {
@@ -2820,6 +3172,25 @@ export async function createCityScene(
       } else if (sel.type === 'person') {
         const p = personPoint(sel.id);
         if (p) worldPoint = p.clone().setY(p.y + 2);
+      } else if (sel.type === 'node') {
+        const n = nodeById.get(sel.id);
+        if (n) worldPoint = toWorld(n, 2);
+      } else if (sel.type === 'edge') {
+        const e = edgeById.get(sel.id);
+        if (e) {
+          const a = nodeById.get(e.a)!;
+          const b = nodeById.get(e.b)!;
+          worldPoint = toWorld({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 2);
+        }
+      } else if (sel.type === 'pump') {
+        const p = operationalOverlay?.drainagePumps.find((x) => x.id === sel.id);
+        if (p) worldPoint = toWorld({ x: p.x, y: p.y }, BLOCK_HEIGHT + 2);
+      } else if (sel.type === 'emergency') {
+        const ev = operationalOverlay?.emergencyVehicles.find((x) => x.id === sel.id);
+        if (ev) worldPoint = toWorld({ x: ev.x, y: ev.y }, 2);
+      } else if (sel.type === 'flood_sensor') {
+        const fs = operationalOverlay?.floodSensors.find((x) => x.id === sel.id);
+        if (fs) worldPoint = toWorld({ x: fs.x, y: fs.y }, BLOCK_HEIGHT + 6);
       }
       if (!worldPoint) return null;
       const rect = stage.canvas.getBoundingClientRect();

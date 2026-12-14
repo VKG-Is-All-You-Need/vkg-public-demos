@@ -1,0 +1,97 @@
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:   <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+@prefix sosa:  <http://www.w3.org/ns/sosa/> .
+@prefix geo:   <http://www.opengis.net/ont/geosparql#> .
+@prefix time:  <http://www.w3.org/2006/time#> .
+@prefix prov:  <http://www.w3.org/ns/prov#> .
+@prefix city:  <https://vkg.city/ontology#> .
+
+<https://vkg.city/ontology/v1.1> a owl:Ontology ;
+    rdfs:label "VKG Smart City Dynamic Ontology v1.1 (Stormwater Flood Telemetry Extension)"@en ;
+    rdfs:label "VKG 智慧城市动态本体 v1.1（内涝积水监测扩展）"@zh ;
+    owl:versionInfo "v1.1" .
+
+city:Building a owl:Class ; rdfs:subClassOf geo:Feature .
+city:PublicFacility a owl:Class ; rdfs:subClassOf city:Building .
+city:Hospital a owl:Class ; rdfs:subClassOf city:PublicFacility .
+city:School a owl:Class ; rdfs:subClassOf city:PublicFacility .
+city:Library a owl:Class ; rdfs:subClassOf city:PublicFacility .
+city:Museum a owl:Class ; rdfs:subClassOf city:PublicFacility .
+city:Shop a owl:Class ; rdfs:subClassOf city:Building .
+city:Cafe a owl:Class ; rdfs:subClassOf city:Shop .
+city:Intersection a owl:Class ; rdfs:subClassOf geo:Feature .
+city:RoadSegment a owl:Class ; rdfs:subClassOf geo:Feature .
+city:EmergencyCorridor a owl:Class ; rdfs:subClassOf city:RoadSegment .
+city:Station a owl:Class ; rdfs:subClassOf geo:Feature .
+city:BusStop a owl:Class ; rdfs:subClassOf geo:Feature .
+
+city:TrafficSignal a owl:Class .
+city:TrafficLight a owl:Class ; rdfs:subClassOf city:TrafficSignal .
+city:Vehicle a owl:Class .
+city:ServiceVehicle a owl:Class ; rdfs:subClassOf city:Vehicle .
+city:Bus a owl:Class ; rdfs:subClassOf city:ServiceVehicle .
+city:Taxi a owl:Class ; rdfs:subClassOf city:ServiceVehicle .
+city:EmergencyVehicle a owl:Class ; rdfs:subClassOf city:ServiceVehicle .
+city:DrainagePump a owl:Class ; rdfs:subClassOf sosa:Actuator .
+
+city:EnvSensor a owl:Class ; rdfs:subClassOf sosa:Sensor .
+city:TemperatureObservation a owl:Class ; rdfs:subClassOf sosa:Observation .
+city:WeatherObservation a owl:Class ; rdfs:subClassOf sosa:Observation .
+city:FootfallCount a owl:Class ; rdfs:subClassOf sosa:Observation .
+city:Person a owl:Class .
+city:Employee a owl:Class ; rdfs:subClassOf city:Person .
+city:Company a owl:Class .
+city:ParkingPermit a owl:Class .
+city:SocialEvent a owl:Class .
+city:TravelRecord a owl:Class .
+city:TransitTap a owl:Class ; rdfs:subClassOf city:TravelRecord .
+city:RideOrder a owl:Class ; rdfs:subClassOf city:TravelRecord .
+city:Purchase a owl:Class .
+
+# =============================================================================
+# v1.1 Online Evolution Extension: Urban Flood / Stormwater Telemetry Sensors
+# =============================================================================
+city:FloodSensor a owl:Class ;
+    rdfs:subClassOf sosa:Sensor .
+
+city:WaterDepthObservation a owl:Class ;
+    rdfs:subClassOf sosa:Observation .
+
+city:monitorsRoad a owl:ObjectProperty ;
+    rdfs:domain city:FloodSensor ;
+    rdfs:range city:RoadSegment .
+
+city:linkedPump a owl:ObjectProperty ;
+    rdfs:domain city:FloodSensor ;
+    rdfs:range city:DrainagePump .
+
+city:waterDepthCm a owl:DatatypeProperty ;
+    rdfs:domain city:FloodSensor ;
+    rdfs:range xsd:double .
+
+city:alertThresholdCm a owl:DatatypeProperty ;
+    rdfs:domain city:FloodSensor ;
+    rdfs:range xsd:double .
+
+city:sensorStatus a owl:DatatypeProperty ;
+    rdfs:domain city:FloodSensor ;
+    rdfs:range xsd:string .
+
+city:linkedPumpOperational a owl:DatatypeProperty ;
+    rdfs:domain city:FloodSensor ;
+    rdfs:range xsd:boolean .
+
+city:worksFor a owl:ObjectProperty ; rdfs:domain city:Employee ; rdfs:range city:Company .
+city:hasParkingPermit a owl:ObjectProperty ; rdfs:domain city:Employee ; rdfs:range city:ParkingPermit .
+city:servesFacility a owl:ObjectProperty ; rdfs:domain city:RoadSegment ; rdfs:range city:PublicFacility .
+city:protectsRoad a owl:ObjectProperty ; rdfs:domain city:DrainagePump ; rdfs:range city:RoadSegment .
+city:openAmbulanceRoutes a owl:DatatypeProperty ; rdfs:domain city:Hospital ; rdfs:range xsd:integer .
+city:greenSeconds a owl:DatatypeProperty ; rdfs:domain city:TrafficSignal ; rdfs:range xsd:integer .
+city:pedestrianClearanceSec a owl:DatatypeProperty ; rdfs:domain city:TrafficSignal ; rdfs:range xsd:integer .
+city:corridorClearanceOk a owl:DatatypeProperty ; rdfs:domain city:EmergencyCorridor ; rdfs:range xsd:boolean .
+city:bypassCapacityPct a owl:DatatypeProperty ; rdfs:domain city:EmergencyCorridor ; rdfs:range xsd:integer .
+city:pumpPowerPct a owl:DatatypeProperty ; rdfs:domain city:DrainagePump ; rdfs:range xsd:integer .
+city:gridHeadroomOk a owl:DatatypeProperty ; rdfs:domain city:DrainagePump ; rdfs:range xsd:boolean .
+city:floodDepthCm a owl:DatatypeProperty ; rdfs:domain city:RoadSegment ; rdfs:range xsd:double .

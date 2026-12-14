@@ -1,26 +1,28 @@
 {
   "slug": "city",
-  "title": "Urban Data Fusion & 8-Source Federated VKG",
-  "subtitle": "VKG × 城市数据融合 — 八源联邦虚拟知识图谱与实时交通/物联网三维数字孪生",
-  "domain": "Smart City & Urban Digital Twin · 智慧城市",
-  "description": "融合城市基础数据、交通时序、出行服务、物联网平台、气象观测、商户系统、企业门禁与社区应用八个独立数据源，用统一本体与 Ontop 映射实时回答跨源查询，支持一周七天昼夜天气演化与 CC0 开源 3D 城市数字孪生交互。 Browser-native Virtual Knowledge Graph fusing 8 independent urban systems over a 7-day district simulation with Ontop SPARQL-to-SQL rewrites, live weather/day-night 3D GLB twin, and 4-layer VKG inspection.",
+  "title": "Dynamic Ontology × 8-Source Urban Twin & LLM Wiki",
+  "subtitle": "VKG × 城市数据融合 — PGlite 多源联邦 VKG、实体维基 (LLM Wiki)、SHACL 护栏与在线本体演进",
+  "domain": "Smart City & Dynamic Ontology · 智慧城市与动态本体",
+  "description": "在浏览器内运行真实多 Schema PGlite WASM（8 个业务源 + ops/audit + v1.1 hydro_ext），点击任意 3D 对象即打开实时实体维基 (LLM Wiki)（YAML 本体档案、时序微折线图、双向 [[WikiLinks]] 与操作审计），支持 4 套内置智能体剧本 + BYOK、W3C SHACL 护栏防呆回滚与 v1.0 → v1.1 单事务在线本体演进。 Browser-native PGlite WASM multi-schema urban twin with live LLM Wiki entity dossiers, 4 zero-key Agent playbooks + BYOK, transactional W3C SHACL guardrails, PROV-O SHA-256 audit chain, and atomic v1.0 → v1.1 ontology evolution over 26 CC0 3D GLB assets.",
   "tags": [
-    "W3C SOSA/SSN",
-    "OGC GeoSPARQL",
-    "W3C OWL-Time",
-    "Ontop R2RML",
-    "Federated SQL"
+    "Dynamic Ontology",
+    "LLM Wiki",
+    "PGlite WASM",
+    "W3C SHACL",
+    "W3C PROV-O",
+    "BYOK Agent"
   ],
   "engines": [
-    "TypeScript VKG Engine",
-    "8-Source Urban Sim",
+    "PGlite 0.6.1 WASM",
+    "W3C SHACL Engine",
+    "PROV-O Hash Chain",
     "Three.js + Instanced GLB"
   ],
   "highlights": [
-    "8 independent simulated data sources toggled live to compare fused vs. fragmented answers",
-    "11 cross-source VKG queries across traffic, IoT microclimate, footfall, mobility, and HR",
-    "7-day dynamic simulation with diurnal cycle, weather physics (rain/fog/storm), and entity picking",
-    "Upgraded open-source CC0 3D GLB urban architecture, vehicles, nature, and characters with 4-layer VKG stack"
+    "Real in-memory multi-schema PostgreSQL (8 source schemas + ops + audit + v1.1 hydro_ext) via vkg-browser-runtime",
+    "LLM Wiki Entity Dossiers with YAML frontmatter, sparklines, bidirectional [[WikiLinks]] 3D fly-to, and audit notes",
+    "Unified Ontology Tool Registry: 4 zero-key playbooks + secure memory-only BYOK client with human Approve gate & SHACL rollback",
+    "Single-transaction v1.0 → v1.1 online ontology evolution onboarding hydro_ext Flood Sensors live into 3D, Wiki & Agent tools"
   ],
   "order": 5,
   "hasBackend": false,

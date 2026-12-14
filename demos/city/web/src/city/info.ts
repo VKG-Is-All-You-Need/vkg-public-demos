@@ -3,6 +3,7 @@
  * Descriptions for data sources, VKG layers, and ontology classes shown in the detail card.
  */
 import { tr } from '../i18n/runtime';
+import { CITY_SEMANTIC_BUNDLES, type SemanticVersionId } from '../engine/semanticBundles';
 import { CITY_MAPPING, CITY_ONTOLOGY, type CityResult } from '../lib/city/queries';
 import { SOURCES, sourceById, type SourceId } from '../lib/city/sources';
 import type { InfoTarget, LayerKey } from './scene';
@@ -212,6 +213,18 @@ const CLASS_INFO = (): Record<string, ClassInfo> => ({
   },
   ':TransitTap': { text: tr('一次公交刷卡。', 'One transit card tap.'), sources: ['mobility'] },
   ':RideOrder': { text: tr('一笔网约车订单。', 'One ride-hailing order.'), sources: ['mobility'] },
+  ':EmergencyVehicle': {
+    text: tr('驻防市立医院与交通枢纽的 120 急救与应急保障车辆。', 'Emergency ambulance & response unit protecting hospital lifelines.'),
+    sources: ['traffic', 'gis'],
+  },
+  ':DrainagePump': {
+    text: tr('城市道路涵洞市政排涝泵站，受负荷与电网余量 SHACL 护栏约束。', 'Municipal stormwater drainage pump guarded by load & grid SHACL shapes.'),
+    sources: ['gis', 'weather'],
+  },
+  ':FloodSensor': {
+    text: tr('v1.1 在线演进新增的积水监测节点，联动泵站执行防涝排险。', 'v1.1 flood depth telemetry sensor linked to drainage pumps.'),
+    sources: ['iot', 'weather'],
+  },
 });
 
 const SUBCLASS: [string, string][] = [
@@ -337,7 +350,11 @@ function layerCard(
   on: ReadonlySet<SourceId>,
   result: CityResult | null,
   usage: ClassUsage,
+  activeVersion: SemanticVersionId = 'v1.0',
 ): string {
+  const bundle = CITY_SEMANTIC_BUNDLES[activeVersion];
+  const mappingExcerpt = activeVersion === 'v1.1' ? bundle.mappingTurtle : CITY_MAPPING;
+  const ontologyExcerpt = activeVersion === 'v1.1' ? bundle.ontologyTurtle : CITY_ONTOLOGY;
   if (id === 'data') {
     return `
       ${head(tr('分层视图', 'Layered view'), tr('数据源层', 'Source layer'))}
@@ -364,8 +381,8 @@ function layerCard(
       )}</p>
       ${label(tr('节选中各数据源的映射条数', 'Mappings per source in the excerpt'))}
       <div class="card-chips">${counts.map(([s, n]) => `<button type="button" class="card-chip" data-info-source="${s.id}"><i style="--c:${s.color}"></i>${escape(s.name)}<em>${n}</em></button>`).join('')}</div>
-      ${label(tr('Ontop 映射（节选）', 'Ontop mappings (excerpt)'))}
-      <pre class="card-code">${escape(CITY_MAPPING)}</pre>
+      ${label(tr('Ontop / R2RML 映射', 'R2RML / OBDA Mappings'))}
+      <pre class="card-code">${escape(mappingExcerpt)}</pre>
       ${label(tr('其他层', 'Other layers'))}
       <div class="card-chips">${layerChips('mapping')}</div>`;
   }
@@ -409,8 +426,8 @@ function layerCard(
     )}</p>
     ${label(tr(`类（${classes.length} 个，点击查看）`, `Classes (${classes.length}, click to inspect)`))}
     <div class="card-chips">${classes.map(classChip).join('')}</div>
-    ${label(tr('本体（Turtle，节选）', 'Ontology (Turtle, excerpt)'))}
-    <pre class="card-code">${escape(CITY_ONTOLOGY)}</pre>
+    ${label(tr(`本体（${activeVersion} Turtle）`, `Ontology (${activeVersion} Turtle)`))}
+    <pre class="card-code">${escape(ontologyExcerpt)}</pre>
     ${label(tr('其他层', 'Other layers'))}
     <div class="card-chips">${layerChips('ontology')}</div>`;
 }
@@ -421,8 +438,9 @@ export function infoCard(
   queries: QueryRef[],
   result: CityResult | null,
   usage: ClassUsage,
+  activeVersion: SemanticVersionId = 'v1.0',
 ): string {
   if (target.type === 'source') return sourceCard(target.id, on, queries);
   if (target.type === 'class') return classCard(target.name, on, queries, usage);
-  return layerCard(target.id, on, result, usage);
+  return layerCard(target.id, on, result, usage, activeVersion);
 }

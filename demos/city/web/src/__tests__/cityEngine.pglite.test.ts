@@ -1,0 +1,265 @@
+/**
+ * Integration suite backed by REAL in-memory PGlite WASM for `demos/city`.
+ *
+ * Covers:
+ * - All 8 domain schemas + `ops` + `audit` schema introspection & startup SHACL check
+ * - All 11 migrated v1.0 queries (zh + en), time-window variance, missing-source degradation,
+ *   and honest `browser-pglite-parameterized-sql` provenance
+ * - LLM Wiki Entity Dossier generation (YAML frontmatter, sparkline, bidirectional [[WikiLinks]])
+ * - Playbook #1 safe commit (state delta + Wiki note + valid PROV-O hash chain)
+ * - Playbook #4 / negative guardrail rejection (hospital lifeline isolation blocked,
+ *   business table rows identical before/after, rejected PROV-O record persisted & hash-chained)
+ * - Online evolution v1.0 <-> v1.1 (rollback on simulated failure, atomic commit, idempotent repeat,
+ *   switch back to v1.0 preserving `hydro_ext` rows & audit history)
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createCityEngine, type CityEngine } from '../engine/cityEngine';
+import { setLang } from '../i18n/runtime';
+import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
+import { at } from '../lib/city/time';
+
+describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
+  let engine: CityEngine;
+  const fullSources = new Set<SourceId>(ALL_SOURCES);
+
+  beforeAll(async () => {
+    setLang('zh');
+    engine = createCityEngine();
+    await engine.init();
+  }, 30_000);
+
+  afterAll(async () => {
+    await engine.close();
+  });
+
+  it('introspects all 8 urban schemas plus ops and audit with valid startup SHACL', async () => {
+    expect(engine.isReady()).toBe(true);
+    expect(engine.getActiveVersion()).toBe('v1.0');
+    expect(engine.getInitialShaclReport()?.conforms).toBe(true);
+
+    const schemas = await engine.introspectAllSchemas();
+    const schemaNames = schemas.map((s) => s.schema);
+    for (const expected of [
+      'gis',
+      'traffic',
+      'mobility',
+      'iot',
+      'weather',
+      'commerce',
+      'hr',
+      'community',
+      'ops',
+      'audit',
+    ]) {
+      expect(schemaNames).toContain(expected);
+    }
+    const auditSchema = schemas.find((s) => s.schema === 'audit');
+    expect(auditSchema?.tables.map((t) => t.name)).toContain('prov_operations');
+  });
+
+  it('runs all 11 v1.0 queries via parameterized PGlite SQL in zh/en and degrades on missing sources', async () => {
+    const queries = engine.listQueries();
+    expect(queries).toHaveLength(11);
+
+    for (const lang of ['zh', 'en'] as const) {
+      setLang(lang);
+      for (const q of queries) {
+        const res = await engine.runQuery(q.id, {
+          t: q.suggest,
+          sources: fullSources,
+          detail: true,
+        });
+        expect(res.provenance.executionMode).toBe('browser-pglite-parameterized-sql');
+        expect(res.provenance.executedSql.length).toBeGreaterThan(20);
+        expect(res.status).not.toBe('unavailable');
+      }
+    }
+    setLang('zh');
+
+    // Time-window comparison: rush hour vs night on queues query
+    const rushRes = await engine.runQuery('queues', {
+      t: at(0, 8, 30),
+      sources: fullSources,
+      detail: true,
+    });
+    const nightRes = await engine.runQuery('queues', {
+      t: at(0, 22, 0),
+      sources: fullSources,
+      detail: true,
+    });
+    expect(rushRes.summary).not.toBe(nightRes.summary);
+
+    // Missing required source degrades cleanly with explicit missing notice
+    const withoutTraffic = new Set<SourceId>(ALL_SOURCES.filter((s) => s !== 'traffic'));
+    const degraded = await engine.runQuery('queues', {
+      t: at(0, 8, 30),
+      sources: withoutTraffic,
+      detail: true,
+    });
+    expect(degraded.status).toBe('unavailable');
+    expect(degraded.missing).toContain('traffic');
+  }, 20_000);
+
+  it('generates Entity Wiki dossiers with YAML, sparkline, and bidirectional [[WikiLinks]]', async () => {
+    const rush = at(0, 18, 15);
+    const hospitalWiki = await engine.getEntityWiki('building:10', {
+      simTime: rush,
+      sources: fullSources,
+      detail: true,
+    });
+    expect(hospitalWiki.yamlFrontmatter).toContain('class: "city:Hospital"');
+    expect(hospitalWiki.yamlFrontmatter).toContain('semanticVersion: "v1.0"');
+    expect(hospitalWiki.timeSeries.points.length).toBeGreaterThan(4);
+
+    // Bidirectional check: building:10 links to edge:14, and edge:14 links back to building:10
+    expect(hospitalWiki.outgoingLinks.some((l) => l.targetKey === 'edge:14')).toBe(true);
+    const roadWiki = await engine.getEntityWiki('edge:14', {
+      simTime: rush,
+      sources: fullSources,
+      detail: true,
+    });
+    expect(
+      roadWiki.outgoingLinks.some((l) => l.targetKey === 'building:10') ||
+        roadWiki.backlinks.some((l) => l.targetKey === 'building:10'),
+    ).toBe(true);
+
+    const hits = await engine.searchEntities('医院');
+    expect(hits.some((h) => h.entityKey === 'building:10')).toBe(true);
+  });
+
+  it('commits Playbook #1 safe action atomically, updates DB/Wiki, and preserves valid PROV-O hash chain', async () => {
+    const rush = at(0, 18, 15);
+    const pg = engine.getPgRuntime();
+    const beforeSignal = await pg.query<{ ns_green_sec: number }>(
+      'SELECT ns_green_sec FROM traffic.signal_phases WHERE intersection_id = 7',
+    );
+    expect(beforeSignal.rows[0].ns_green_sec).toBeLessThan(36);
+
+    const pb1 = await engine.runPlaybook('hospital_signal_opt', {
+      simTime: rush,
+      sources: fullSources,
+      detail: true,
+    });
+    expect(pb1.proposal).not.toBeNull();
+    expect(pb1.proposal?.conforms).toBe(true);
+    expect(pb1.proposal?.status).toBe('pending');
+
+    // Dry-run alone MUST NOT mutate traffic.signal_phases
+    const midSignal = await pg.query<{ ns_green_sec: number }>(
+      'SELECT ns_green_sec FROM traffic.signal_phases WHERE intersection_id = 7',
+    );
+    expect(midSignal.rows[0].ns_green_sec).toBe(beforeSignal.rows[0].ns_green_sec);
+
+    const execRes = await engine.executeProposal(pb1.proposal!.proposalId, 'Test Operator');
+    expect(execRes.committed).toBe(true);
+    expect(execRes.rolledBack).toBe(false);
+    expect(execRes.chainVerification.valid).toBe(true);
+
+    const afterSignal = await pg.query<{ ns_green_sec: number }>(
+      'SELECT ns_green_sec FROM traffic.signal_phases WHERE intersection_id = 7',
+    );
+    expect(afterSignal.rows[0].ns_green_sec).toBe(Number(pb1.proposal!.args.greenNsSec));
+    expect(afterSignal.rows[0].ns_green_sec).toBeGreaterThan(beforeSignal.rows[0].ns_green_sec);
+
+    const wikiAfter = await engine.getEntityWiki('node:7', {
+      simTime: rush,
+      sources: fullSources,
+      detail: true,
+    });
+    expect(wikiAfter.notes.some((n) => n.status === 'committed')).toBe(true);
+  });
+
+  it('blocks closing sole hospital ambulance corridor edge:14, leaves business rows identical, and logs rejected PROV-O record', async () => {
+    const rush = at(0, 18, 15);
+    const pg = engine.getPgRuntime();
+
+    const beforeRoad = await pg.query<{ status: string; is_hospital_lifeline: boolean }>(
+      'SELECT status, is_hospital_lifeline FROM gis.roads WHERE id = 14',
+    );
+    expect(beforeRoad.rows[0].status).toBe('open');
+    expect(beforeRoad.rows[0].is_hospital_lifeline).toBe(true);
+
+    const pb4 = await engine.runPlaybook('guardrail_block_hospital', {
+      simTime: rush,
+      sources: fullSources,
+      detail: true,
+    });
+    expect(pb4.proposal).not.toBeNull();
+    expect(pb4.proposal?.conforms).toBe(false);
+    expect(pb4.proposal?.shaclReport.blocked).toBe(true);
+
+    const rejectedRes = await engine.executeProposal(pb4.proposal!.proposalId, 'Security Auditor');
+    expect(rejectedRes.committed).toBe(false);
+    expect(rejectedRes.rolledBack).toBe(true);
+    expect(rejectedRes.status).toBe('rejected');
+    expect(rejectedRes.chainVerification.valid).toBe(true);
+
+    // Business row in gis.roads MUST remain untouched after rollback
+    const afterRoad = await pg.query<{ status: string; is_hospital_lifeline: boolean }>(
+      'SELECT status, is_hospital_lifeline FROM gis.roads WHERE id = 14',
+    );
+    expect(afterRoad.rows[0]).toEqual(beforeRoad.rows[0]);
+
+    const { records, verification } = await engine.listAudit(20);
+    expect(verification.valid).toBe(true);
+    expect(records.some((r) => r.status === 'rejected' && r.actionType === 'close_road_corridor')).toBe(
+      true,
+    );
+  });
+
+  it('handles v1.0 -> v1.1 failure rollback, atomic commit, idempotent repeat, and safe v1.1 -> v1.0 switch back', async () => {
+    const storm = at(4, 15, 0);
+    const pg = engine.getPgRuntime();
+
+    // 1. Simulated failure rolls back completely and never creates hydro_ext
+    const failRes = await engine.evolveToV11(storm, { simulateFailure: true });
+    expect(failRes.rolledBack).toBe(true);
+    expect(failRes.activeVersion).toBe('v1.0');
+    expect(engine.getActiveVersion()).toBe('v1.0');
+    const missingHydro = await pg.introspectSchema('hydro_ext');
+    expect(missingHydro.tables).toHaveLength(0);
+
+    // 2. Real evolution v1.0 -> v1.1 succeeds atomically
+    const okRes = await engine.evolveToV11(storm);
+    expect(okRes.rolledBack).toBe(false);
+    expect(okRes.activeVersion).toBe('v1.1');
+    expect(okRes.shaclSelfTest?.passed).toBe(true);
+    expect(okRes.chainVerification.valid).toBe(true);
+    expect(engine.getActiveVersion()).toBe('v1.1');
+
+    // v1.1 capabilities are now live: 12 queries, FS-01 Wiki, new Action
+    expect(engine.listQueries()).toHaveLength(12);
+    const sensorWiki = await engine.getEntityWiki('flood_sensor:FS-01', {
+      simTime: storm,
+      sources: fullSources,
+      detail: true,
+    });
+    expect(sensorWiki.semanticVersion).toBe('v1.1');
+    expect(sensorWiki.yamlFrontmatter).toContain('city:FloodSensor');
+    expect(sensorWiki.quickTools.some((t) => t.toolId === 'dispatch_flood_sensor_pump')).toBe(true);
+
+    // 3. Idempotent re-enable keeps exactly 4 sensors
+    const repeatRes = await engine.evolveToV11(storm);
+    expect(repeatRes.rolledBack).toBe(false);
+    const sensorCountRes = await pg.query<{ cnt: number }>(
+      'SELECT COUNT(*)::INTEGER AS cnt FROM hydro_ext.flood_sensors',
+    );
+    expect(sensorCountRes.rows[0].cnt).toBe(4);
+
+    // 4. Switch back to v1.0 hides v1.1 views/tools while preserving hydro_ext data & audit history
+    const backRes = await engine.switchVersion('v1.0', storm);
+    expect(backRes.activeVersion).toBe('v1.0');
+    expect(backRes.chainVerification.valid).toBe(true);
+    expect(engine.listQueries()).toHaveLength(11);
+    expect(engine.listTools().some((t) => t.minVersion === 'v1.1')).toBe(false);
+
+    const preservedSensors = await pg.query<{ cnt: number }>(
+      'SELECT COUNT(*)::INTEGER AS cnt FROM hydro_ext.flood_sensors',
+    );
+    expect(preservedSensors.rows[0].cnt).toBe(4);
+    const { records, verification } = await engine.listAudit(30);
+    expect(verification.valid).toBe(true);
+    expect(records.some((r) => r.actionType === 'evolve_ontology_v1_1')).toBe(true);
+    expect(records.some((r) => r.actionType === 'switch_semantic_version')).toBe(true);
+  }, 20_000);
+});

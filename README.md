@@ -4,7 +4,7 @@
 
 Browser-native **Virtual Knowledge Graph (VKG / OBDA)** and **Dynamic Ontology** industrial twins powered by in-browser PostgreSQL (`@electric-sql/pglite` WASM), PostGIS 3.7 WASM, EPANET 2.2 WASM, W3C SHACL guardrails (`shacl-engine`), pure-JS SHA-256 PROV-O audit chains (`@noble/hashes`), precompiled Ontop SQL rewrites, and interactive Three.js 4-layer VKG visualization.
 
-All 5 scenarios run **100% client-side with zero backend or Docker required** out of the box (`demos/grid`, `demos/netops`, `demos/water`, `demos/factory` run `PGlite WASM` with optional `VITE_RUNTIME_MODE=http` Docker stacks; `demos/city` simulates 8 urban data sources directly in TypeScript with curated CC0 `.glb` 3D assets).
+All 5 scenarios run **100% client-side with zero backend or Docker required** out of the box (`demos/grid`, `demos/netops`, `demos/water`, `demos/factory`, and `demos/city` all run real in-browser **PGlite WASM** multi-schema PostgreSQL + W3C SHACL guardrails + SHA-256 PROV-O chains; the first four also offer optional `VITE_RUNTIME_MODE=http` Docker stacks).
 
 ---
 
@@ -16,7 +16,7 @@ All 5 scenarios run **100% client-side with zero backend or Docker required** ou
 | 2 | **[NetOps](demos/netops/)** | AI Data Center & Telecom (`NORIA-O`, `OpenTelemetry`, `RoCEv2 RDMA`, `W3C SHACL`, `PROV-O`) | `PGlite 0.6.1`, `shacl-engine`, `@noble/hashes`, `Three.js` | [Launch NetOps](https://vkg-is-all-you-need.github.io/vkg-public-demos/netops/) | `19200 / 19201 / 19202 / 19203` |
 | 3 | **[Water](demos/water/)** | Urban Lifeline Water (`OGC GeoSPARQL`, `SAREF4WATR`, `NGSI-LD`, `W3C SHACL`, `PROV-O`) | `PGlite 0.6.1` + `PostGIS 3.7 WASM`, `EPANET 2.2 WASM`, `shacl-engine`, `Three.js` | [Launch Water](https://vkg-is-all-you-need.github.io/vkg-public-demos/water/) | `19300 / 19301 / 19302 / 19303` |
 | 4 | **[Factory](demos/factory/)** | Smart Manufacturing (`IEC 63278 AAS v3`, `W3C SOSA`, `Brick Schema`, `W3C SHACL`, `PROV-O`) | `PGlite 0.6.1`, AAS v3 JSON Parser, `shacl-engine`, `Three.js` | [Launch Factory](https://vkg-is-all-you-need.github.io/vkg-public-demos/factory/) | `19400 / 19401 / 19402 / 19403` |
-| 5 | **[City](demos/city/)** | Smart City & Urban Fusion (`W3C SOSA/SSN`, `OGC GeoSPARQL`, `W3C OWL-Time`, `Ontop R2RML`) | TypeScript 8-Source Sim, `Three.js`, Instanced CC0 `.glb` Models | [Launch City](https://vkg-is-all-you-need.github.io/vkg-public-demos/city/) | `—` (100% browser-native) |
+| 5 | **[City](demos/city/)** | Smart City Dynamic Ontology × LLM Wiki (`W3C SOSA/SSN`, `GeoSPARQL`, `OWL-Time`, `SHACL`, `PROV-O`) | `PGlite 0.6.1` (8-Schema + `ops`/`audit`/`v1.1 hydro_ext`), `shacl-engine`, `@noble/hashes`, `Three.js` + CC0 `.glb` | [Launch City](https://vkg-is-all-you-need.github.io/vkg-public-demos/city/) | `—` (100% browser-native, zh/en + BYOK) |
 
 ---
 
@@ -75,7 +75,7 @@ vkg-public-demos/
 │   ├── netops/
 │   ├── water/
 │   ├── factory/
-│   └── city/                  # demo.json, README.md, web/ (8-source urban VKG sim + CC0 GLB 3D twin)
+│   └── city/                  # demo.json, README.md, semantic/, web/ (PGlite 8-schema, LLM Wiki, SHACL, evolution, CC0 GLBs)
 ├── scripts/
 │   ├── build-site.mjs         # Dynamically reads demos/*/demo.json and builds site-dist/
 │   ├── serve-site.mjs         # Subpath static preview server under /vkg-public-demos/

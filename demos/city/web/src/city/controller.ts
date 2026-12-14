@@ -1,23 +1,33 @@
 /**
- * Ported from VKG-Is-All-You-Need (35eae67b) src/scripts/city/controller.ts
- * Interactive controller: queries, 8 source switches, aggregate/detail view,
- * 7-day timeline, result list, detail card, guided tour, fullscreen, and debug hooks.
+ * Interactive City Dynamic Ontology Controller:
+ * - Staged async boot: immediate 3D GLB first-paint + background PGlite WASM init
+ * - Coalesced async PGlite snapshots (non-blocking 60fps Three.js loop)
+ * - LLM Wiki Entity Dossier with forward/back history, sparklines & [[WikiLinks]]
+ * - Unified Ontology Tool Registry + 4 Playbooks + Human Approval Gate + BYOK
+ * - Single-transaction v1.0 <-> v1.1 online ontology evolution + PROV-O audit chain
  */
-import { city } from '../lib/geo/city';
-import { capitalize, term } from '../lib/geo/names';
-import { tr } from '../i18n/runtime';
-import { shopById, shopByBuilding } from '../lib/city/commerce';
-import { isRide, pedestriansAt, peopleInside, personAt, type Leg } from '../lib/city/mobility';
-import { platformOf } from '../lib/city/plans';
+import { escapeHtml } from 'vkg-3d-layers';
 import {
-  carOwners,
-  companies,
-  companyById,
-  events,
-  people,
-  personById,
-  type Person,
-} from '../lib/city/people';
+  getByokApiKey,
+  isLocalhostTestAllowed,
+  loadByokConfig,
+  runByokAgentTurn,
+  saveByokConfig,
+  setByokApiKey,
+  testByokConnection,
+} from '../engine/byokClient';
+import type { ActionExecutionResult, ActionProposal } from '../engine/cityActions';
+import type { CityEngine } from '../engine/cityEngine';
+import type { CityEvolutionResult } from '../engine/cityEvolution';
+import type { OperationalSnapshotOverlay, PgCityQueryResult } from '../engine/cityQueriesPg';
+import type { EntityWikiDossier, WikiSelection } from '../engine/cityWiki';
+import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
+import type { PlaybookId, PlaybookStepLog } from '../engine/playbooks';
+import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
+import { currentLang, tr } from '../i18n/runtime';
+import { dayMarkers } from '../lib/city/calendar';
+import { shopById } from '../lib/city/commerce';
+import { companyById, events } from '../lib/city/people';
 import {
   cityQueries,
   type CityQuery,
@@ -25,19 +35,8 @@ import {
   type QueryGroup,
   type ResultRow,
 } from '../lib/city/queries';
-import { dayMarkers } from '../lib/city/calendar';
-import {
-  busLoad,
-  footfallCount,
-  occupantsAt,
-  presence,
-  purchasesOf,
-  sessionsOf,
-  tapsOf,
-} from '../lib/city/records';
-import { BUS_LOOP, edgeById, isGate, nodeById, signalState } from '../lib/city/roads';
-import { ENV_SENSORS, placeOf, readingAt, sensorById } from '../lib/city/sensors';
-import { ALL_SOURCES, SOURCES, sourceById, type SourceId } from '../lib/city/sources';
+import { edgeById, nodeById, signalState } from '../lib/city/roads';
+import { ALL_SOURCES, SOURCES, type SourceId } from '../lib/city/sources';
 import {
   DAY,
   DAY_COUNT,
@@ -46,19 +45,17 @@ import {
   dayOf,
   endOfDay,
   formatTime,
+  hours,
   startOfDay,
   timeOfDay,
 } from '../lib/city/time';
-import {
-  edgeSpeeds,
-  handoversOf,
-  statesAt,
-  stopVisits,
-  tripsOf,
-  vehicleAt,
-} from '../lib/city/traffic';
-import { busCrews, vehicleByDriver, vehicleById, vehicleByOwner } from '../lib/city/vehicles';
+import { tripsOf } from '../lib/city/traffic';
+import { vehicleByOwner } from '../lib/city/vehicles';
 import { observationAt } from '../lib/city/weather';
+import { city } from '../lib/geo/city';
+import { term } from '../lib/geo/names';
+import { highlight } from '../lib/highlight';
+import { infoCard, type ClassUsage } from './info';
 import { prefersReducedMotion } from './lifecycle';
 import type {
   CityScene,
@@ -71,20 +68,28 @@ import type {
   SelectionInfo,
   View,
 } from './scene';
-import { infoCard, type ClassUsage } from './info';
+import { renderWikiDossierHtml } from './wikiView';
 
 export interface CityDebugApi {
   ready: boolean;
+  dbReady: boolean;
   endTour(): void;
   setView(view: View): void;
   setNightView(night: boolean): void;
   setPlaying(playing: boolean): void;
   setDay(day: number): void;
   setTimeOfDay(seconds: number): void;
-  setQuery(id: CityQuery['id']): void;
+  setQuery(id: CityQueryId): void;
   setCameraPose(pos: [number, number, number], target: [number, number, number]): void;
+  getCameraPose(): { position: [number, number, number]; target: [number, number, number] } | null;
   getPickScreenPoint(sel: Selection): { x: number; y: number } | null;
   getMetrics(): SceneMetrics | null;
+  openWiki(entityKey: string): Promise<void>;
+  getVersion(): SemanticVersionId;
+  getStateRevision(): number;
+  getAuditChain(): Promise<unknown>;
+  evolveToV11(): Promise<CityEvolutionResult>;
+  switchVersion(version: SemanticVersionId): Promise<CityEvolutionResult>;
   getActiveState(): {
     t: number;
     day: number;
@@ -94,6 +99,8 @@ export interface CityDebugApi {
     queryId: string;
     sources: SourceId[];
     selection: Selection | null;
+    activeVersion: SemanticVersionId;
+    stateRevision: number;
   };
 }
 
@@ -111,18 +118,6 @@ const PRESETS: Record<string, SourceId[]> = {
 };
 
 const REFRESH_INTERVAL = 350;
-
-const CHEVRON_DOWN =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-const CHEVRON_UP =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
-
-const CLOSE_ICON =
-  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-
-const escapeHtml = (text: string) =>
-  text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-
 const NIGHT_KEY = 'city-night-view';
 
 function readNightView(): boolean {
@@ -142,782 +137,8 @@ function webglAvailable(): boolean {
   }
 }
 
-interface CardRow {
-  source: SourceId;
-  text: string;
-  refs?: Ref[];
-}
-
-interface Ref {
-  name: string;
-  target: Selection;
-}
-
-interface Card {
-  kind: string;
-  title: string;
-  iri: string;
-  cls: string;
-  rows: CardRow[];
-  truth?: string;
-  truthRefs?: Ref[];
-  empty?: string;
-}
-
-const buildingName = (id: number) => {
-  const building = city.buildings.find((b) => b.id === id);
-  return building ? term(building.name) : tr(`建筑 #${id}`, `Building #${id}`);
-};
-const plateOf = (id: string) => term(vehicleById.get(id)!.plate);
-const nodeName = (id: number) => term(nodeById.get(id)!.name);
-const edgeName = (id: number) => term(edgeById.get(id)!.name);
-const list = (items: string[]) => items.join(tr('、', ', '));
-const more = (shown: number, total: number) => (total > shown ? tr(' 等', ' and others') : '');
-
-function personLabel(id: string, detail: boolean): string {
-  const person = personById.get(id);
-  if (!person) return id;
-  if (detail && person.persona) return term(person.name!);
-  return person.kind === 'resident'
-    ? tr(`居民 ${id}`, `Resident ${id}`)
-    : tr(`外来人员 ${id}`, `Non-resident ${id}`);
-}
-
-const building = (id: number): Selection => ({ type: 'building', id });
-const vehicleRef = (id: string): Ref => ({
-  name: plateOf(id),
-  target: { type: 'vehicle', id },
-});
-const nodeRef = (id: number): Ref => ({
-  name: nodeName(id),
-  target: { type: 'node', id },
-});
-const edgeRef = (id: number): Ref => ({
-  name: edgeName(id),
-  target: { type: 'edge', id },
-});
-const personRef = (id: string, detail: boolean): Ref => ({
-  name: personLabel(id, detail),
-  target: { type: 'person', id },
-});
-
-function describeLeg(leg: Leg, person: Person, detail: boolean): { text: string; refs: Ref[] } {
-  const refs: Ref[] = [];
-  if (leg.vehicle) refs.push(vehicleRef(leg.vehicle));
-  const plate = leg.vehicle ? plateOf(leg.vehicle) : '';
-  const after = (verb: string) => leg.label.replace(new RegExp(`^${verb} `), '');
-  let text: string;
-  switch (leg.mode) {
-    case 'walk':
-      text = tr(`步行 · ${leg.label}`, `Walking · ${after('Walk')}`);
-      break;
-    case 'bus':
-      text = tr(`在${plate}上 · ${leg.label}`, `On ${plate} · ${after('Bus')}`);
-      break;
-    case 'drive':
-      text = tr(`驾驶 ${plate} · ${leg.label}`, `Driving ${plate} · ${after('Drive')}`);
-      break;
-    case 'ride':
-      text = tr(`乘坐 ${plate}`, `Riding in ${plate}`);
-      break;
-    case 'taxi':
-      text = tr(
-        `乘网约车 ${plate} · ${leg.label}`,
-        `In ride-hailing car ${plate} · ${after('Ride-hailing car')}`,
-      );
-      break;
-    default:
-      text = leg.label;
-  }
-  if (leg.building !== undefined && !(leg.mode === 'home' && !detail)) {
-    const name = buildingName(leg.building);
-    if (!text.includes(name)) text += ` · ${name}`;
-    refs.push({ name, target: building(leg.building) });
-  }
-  if (leg.destination !== undefined && (detail || leg.destination !== person.homeId)) {
-    const name = buildingName(leg.destination);
-    if (!text.includes(name)) text += ` → ${name}`;
-    refs.push({ name, target: building(leg.destination) });
-  }
-  return { text, refs };
-}
-
-function linkify(text: string, refs: Ref[] = []): string {
-  const spans: { start: number; end: number; ref: Ref }[] = [];
-  for (const ref of refs) {
-    for (let from = 0; ; ) {
-      const start = text.indexOf(ref.name, from);
-      if (start < 0) break;
-      const end = start + ref.name.length;
-      if (!spans.some((span) => start < span.end && end > span.start)) {
-        spans.push({ start, end, ref });
-        break;
-      }
-      from = start + 1;
-    }
-  }
-  spans.sort((a, b) => a.start - b.start);
-  let html = '';
-  let at = 0;
-  for (const { start, end, ref } of spans) {
-    const key = `${ref.target.type}:${ref.target.id}`;
-    html += `${escapeHtml(text.slice(at, start))}<button type="button" class="card-link" data-card-link="${escapeHtml(key)}">${escapeHtml(ref.name)}</button>`;
-    at = end;
-  }
-  return html + escapeHtml(text.slice(at));
-}
-
-function parseSelection(key: string): Selection {
-  const [type, id] = key.split(':') as [Selection['type'], string];
-  return type === 'building' || type === 'node' || type === 'edge'
-    ? { type, id: Number(id) }
-    : ({ type, id } as Selection);
-}
-
-const sameSelection = (a: Selection | null, b: Selection | null) =>
-  a?.type === b?.type && a?.id === b?.id;
-
-function selectionTitle(selection: Selection, detail: boolean): string {
-  switch (selection.type) {
-    case 'building':
-      return buildingName(selection.id);
-    case 'vehicle':
-      return plateOf(selection.id);
-    case 'person':
-      return personLabel(selection.id, detail);
-    case 'sensor':
-      return selection.id;
-    case 'node':
-      return nodeName(selection.id);
-    case 'edge':
-      return edgeName(selection.id);
-  }
-}
-
-function whereabouts(id: string, t: number): string {
-  const state = personAt(id, t);
-  if (!state) return tr('不在街区', ' outside the district');
-  const leg = state.leg;
-  if (leg.vehicle && isRide(leg.mode))
-    return tr(`在${plateOf(leg.vehicle)}上`, ` on ${plateOf(leg.vehicle)}`);
-  if (leg.building !== undefined)
-    return tr(`在${buildingName(leg.building)}`, ` at ${buildingName(leg.building)}`);
-  if (leg.mode === 'walk') return tr('步行中', ' walking');
-  return tr(leg.label, ` (${leg.label})`);
-}
-
-function buildingCard(id: number, t: number, on: ReadonlySet<SourceId>, detail: boolean): Card {
-  const bldg = city.buildings.find((b) => b.id === id)!;
-  const shop = shopByBuilding.get(id);
-  const company = companies.find((c) => c.buildingId === id);
-  const residents = people.filter((p) => p.homeId === id).map((p) => p.id);
-  const hosted = events.filter((e) => e.venue.kind === 'building' && e.venue.id === id);
-  const rows: CardRow[] = [
-    {
-      source: 'gis',
-      text: tr(
-        `${bldg.kind} · ${bldg.floors} 层`,
-        `${capitalize(term(bldg.kind))} · ${bldg.floors} floors`,
-      ),
-    },
-  ];
-  if (shop) {
-    rows.push({
-      source: 'commerce',
-      text: `${term(shop.name)} · ${capitalize(term(shop.category))} · ${formatTime(shop.open[0])}–${formatTime(shop.open[1])}`,
-    });
-    const hour = footfallCount(shop, t - 3600, t);
-    const today = footfallCount(shop, startOfDay(dayOf(t)), t);
-    rows.push({
-      source: 'iot',
-      text: tr(
-        `计数器 ${shop.sensor} · 近一小时进店 ${hour} 人 · 今日累计 ${today} 人`,
-        `Counter ${shop.sensor} · ${hour} visitors in the last hour · ${today} today`,
-      ),
-    });
-  }
-  for (const sensor of ENV_SENSORS.filter((s) => s.buildingId === id)) {
-    const reading = readingAt(sensor, t);
-    rows.push({
-      source: 'iot',
-      text: reading
-        ? tr(
-            `屋顶温湿度传感器 ${sensor.id} · ${reading.temperature.toFixed(1)}°C · ${reading.humidity}%`,
-            `Rooftop sensor ${sensor.id} · ${reading.temperature.toFixed(1)}°C · ${reading.humidity}%`,
-          )
-        : tr(`屋顶温湿度传感器 ${sensor.id} · 离线`, `Rooftop sensor ${sensor.id} · offline`),
-    });
-  }
-  if (company) {
-    rows.push({
-      source: 'hr',
-      text: tr(
-        `${company.name} · 此刻在岗 ${presence(company.id, t)} 人`,
-        `${term(company.name)} · ${presence(company.id, t)} present now`,
-      ),
-    });
-  }
-  if (residents.length || hosted.length) {
-    const roster = residents.map((r) => personLabel(r, detail));
-    rows.push({
-      source: 'community',
-      refs: detail ? residents.map((r) => personRef(r, detail)) : [],
-      text: [
-        residents.length
-          ? detail
-            ? tr(
-                `登记住户 ${residents.length} 人：${roster.join('、')}`,
-                `${residents.length} registered residents: ${roster.join(', ')}`,
-              )
-            : tr(
-                `登记住户 ${residents.length} 人（明细视图中列出住户）`,
-                `${residents.length} registered residents (listed in the detail view)`,
-              )
-          : '',
-        ...hosted
-          .filter((e) => dayOf(e.start) === dayOf(t))
-          .map((e) => `${term(e.title)} ${formatTime(e.start)}–${formatTime(e.end)}`),
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    });
-  }
-  const commerce = shop && on.has('commerce');
-  const inside = peopleInside(id, t);
-  let truth = inside.length
-    ? tr(`此刻楼内 ${inside.length} 人`, `${inside.length} people inside now`)
-    : tr('此刻楼内无人', 'Nobody inside now');
-  const truthRefs: Ref[] = [];
-  if (detail && residents.length) {
-    const out = residents.filter((r) => !inside.includes(r));
-    truth += tr(
-      ` · 住户在家 ${residents.length - out.length} 人`,
-      ` · ${residents.length - out.length} residents at home`,
-    );
-    if (out.length) {
-      const shown = out.slice(0, 4);
-      const where = list(shown.map((r) => `${personLabel(r, detail)}${whereabouts(r, t)}`));
-      truth += tr(`，外出 ${out.length} 人：${where}`, `, ${out.length} out: ${where}`);
-      truth += more(shown.length, out.length);
-      truthRefs.push(...shown.map((r) => personRef(r, detail)));
-    }
-  } else if (detail && inside.length) {
-    const shown = inside.slice(0, 4);
-    truth += `${tr('：', ': ')}${list(shown.map((p) => personLabel(p, detail)))}${more(shown.length, inside.length)}`;
-    truthRefs.push(...shown.map((p) => personRef(p, detail)));
-  }
-  return {
-    kind: on.has('gis') ? capitalize(term(bldg.kind)) : tr('建筑', 'Building'),
-    title: on.has('gis')
-      ? term(bldg.name)
-      : commerce
-        ? term(shop.name)
-        : tr(`建筑 #${id}`, `Building #${id}`),
-    iri: `:building/${id}`,
-    cls: commerce ? (shop.category === '咖啡' ? ':Cafe' : ':Shop') : ':Building',
-    rows,
-    truth,
-    truthRefs,
-  };
-}
-
-function vehicleCard(id: string, t: number, detail: boolean): Card {
-  const vehicle = vehicleById.get(id)!;
-  const state = vehicleAt(vehicle, t);
-  const kind =
-    vehicle.kind === 'bus'
-      ? tr('公交', 'Bus')
-      : vehicle.kind === 'taxi'
-        ? tr('网约车', 'Ride-hailing car')
-        : vehicle.kind === 'van'
-          ? tr('配送车', 'Delivery van')
-          : tr('小汽车', 'Car');
-  const rows: CardRow[] = [
-    {
-      source: 'traffic',
-      text: state
-        ? `${state.waiting ? tr('等待红灯', 'Waiting at a red light') : `${Math.round(state.speed * 3.6)} km/h`} · ${tr('坐标', 'position')} (${Math.round(state.x)}, ${Math.round(state.y)})`
-        : tr('此刻不在路上', 'Not on the road now'),
-    },
-  ];
-  if (state) {
-    const edge = edgeById.get(state.edge)!;
-    rows.push({
-      source: 'gis',
-      text: state.waiting
-        ? tr(`停在 ${nodeName(state.node)} 路口`, `Stopped at ${nodeName(state.node)}`)
-        : tr(`行驶在 ${term(edge.name)}`, `Driving on ${term(edge.name)}`),
-      refs: [state.waiting ? nodeRef(state.node) : edgeRef(edge.id)],
-    });
-  }
-  if (vehicle.owner) {
-    const owner = personById.get(vehicle.owner)!;
-    const company = companyById.get(carOwners.find((c) => c.person === owner.id)!.companyId)!;
-    const who = detail && owner.persona ? term(owner.name!) : owner.id;
-    const employer = term(company.name);
-    rows.push({
-      source: 'hr',
-      text: tr(
-        `停车许可 · ${company.name}员工${detail && owner.persona ? ` ${who}` : `（${who}）`}`,
-        `Parking permit · ${employer} employee ${detail && owner.persona ? who : `(${who})`}`,
-      ),
-      refs: [
-        { name: who, target: { type: 'person', id: owner.id } },
-        { name: employer, target: building(company.buildingId) },
-      ],
-    });
-  }
-  if (vehicle.kind === 'taxi' && vehicle.driver === 'P05') {
-    rows.push({
-      source: 'hr',
-      text: detail
-        ? tr('司机王磊 · 畅行出行员工（虚构）', 'Driver Wang Lei · SmoothRide employee (fictional)')
-        : tr(
-            '司机为畅行出行员工（聚合视图不显示姓名）',
-            'The driver is a SmoothRide employee (name hidden in the aggregate view)',
-          ),
-      refs: detail ? [{ name: term('王磊'), target: { type: 'person', id: 'P05' } }] : [],
-    });
-  }
-  const day = dayOf(t);
-  const { driver, passengers } = occupantsAt(id, t);
-  if (vehicle.kind === 'bus') {
-    const taps = tapsOf(day).filter(
-      (tap) => tap.bus === id && tap.time <= t && tap.kind === 'board',
-    );
-    const crew = busCrews.find((c) => c.bus === id)!;
-    const handover = handoversOf(day).find((h) => h.bus === id);
-    const late = Boolean(handover && t >= handover.arrive);
-    const onDuty = late ? crew.late : crew.early;
-    rows.push({
-      source: 'mobility',
-      text: tr(
-        `车上 ${busLoad(id, t)} 人 · 今日上车刷卡 ${taps.length} 次 · 当班司机 ${onDuty}（${late ? '晚班' : '早班'}）`,
-        `${busLoad(id, t)} on board · ${taps.length} boarding taps today · driver on duty ${onDuty} (${late ? 'late' : 'early'} shift)`,
-      ),
-      refs: [{ name: onDuty, target: { type: 'person', id: onDuty } }],
-    });
-  }
-  if (vehicle.kind === 'taxi') {
-    const trips = tripsOf(day).filter((trip) => trip.vehicle === id);
-    const current = trips.find((trip) => trip.request <= t && t < trip.arrive);
-    const done = trips.filter((trip) => trip.arrive <= t).length;
-    const who = personLabel(vehicle.driver!, detail);
-    rows.push({
-      source: 'mobility',
-      text: current
-        ? tr(
-            `司机 ${who} · ${t < current.pickup ? '前往接客' : '载客中'} · 乘客 ${personLabel(current.person, detail)} · 今日已完成 ${done} 单`,
-            `Driver ${who} · ${t < current.pickup ? 'on the way to pick up' : 'with passenger'} · passenger ${personLabel(current.person, detail)} · ${done} trips completed today`,
-          )
-        : tr(
-            `司机 ${who} · 空车 · 今日已完成 ${done} 单`,
-            `Driver ${who} · vacant · ${done} trips completed today`,
-          ),
-      refs: [
-        personRef(vehicle.driver!, detail),
-        ...(current ? [personRef(current.person, detail)] : []),
-      ],
-    });
-  }
-  let truth: string;
-  const truthRefs: Ref[] = [];
-  if (!state) truth = tr('此刻不在街区内的道路上', 'Not on a road in the district now');
-  else if (!driver) truth = tr('停靠中，驾驶人不在车上', 'Parked; the driver is not on board');
-  else {
-    const role =
-      vehicle.kind === 'bus'
-        ? tr('司机', 'Driver')
-        : vehicle.kind === 'van'
-          ? tr('配送员', 'Courier')
-          : tr('驾驶人', 'Driver');
-    truth = `${role} ${personLabel(driver, detail)}`;
-    truthRefs.push(personRef(driver, detail));
-    if (passengers.length) {
-      const shown = passengers.slice(0, 4);
-      const names = list(shown.map((p) => personLabel(p, detail)));
-      truth += tr(` · 车上 ${names}`, ` · on board: ${names}`);
-      if (passengers.length > shown.length)
-        truth += tr(` 等 ${passengers.length} 人`, ` (${passengers.length} in total)`);
-      truthRefs.push(...shown.map((p) => personRef(p, detail)));
-    }
-    if (vehicle.role === 'through') truth += tr(' · 路过街区', ' · passing through');
-    if (vehicle.role === 'guest') truth += tr(' · 开车来访', ' · visiting by car');
-  }
-  return {
-    kind,
-    title: term(vehicle.plate),
-    iri: `:vehicle/${id}`,
-    cls: vehicle.kind === 'bus' ? ':Bus' : vehicle.kind === 'taxi' ? ':Taxi' : ':Vehicle',
-    rows,
-    truth,
-    truthRefs,
-  };
-}
-
-function personCard(id: string, t: number, detail: boolean): Card {
-  const person = personById.get(id)!;
-  const day = dayOf(t);
-  const rows: CardRow[] = [];
-  const state = personAt(id, t);
-  if (person.kind === 'resident') {
-    const today = events.filter(
-      (e) => dayOf(e.start) === day && e.start <= t && e.attendees.includes(id),
-    );
-    const home = buildingName(person.homeId!);
-    rows.push({
-      source: 'community',
-      text: [
-        detail
-          ? tr(`登记居民 · 住在${home}`, `Registered resident · lives at ${home}`)
-          : tr(
-              '登记居民（聚合视图不显示住址）',
-              'Registered resident (address hidden in the aggregate view)',
-            ),
-        ...today.map((e) =>
-          detail
-            ? tr(`报名${e.title}`, `signed up for ${term(e.title)}`)
-            : tr('今日报名社区活动', 'signed up for a community event today'),
-        ),
-      ].join(' · '),
-      refs: detail
-        ? [
-            { name: home, target: building(person.homeId!) },
-            ...today
-              .filter((e) => e.venue.kind === 'building')
-              .map((e) => ({ name: term(e.title), target: building(e.venue.id) })),
-          ]
-        : [],
-    });
-  }
-  if (person.companyId) {
-    const company = companyById.get(person.companyId)!;
-    const session = sessionsOf(day).find((s) => s.personId === id && s.start <= t);
-    const permit = vehicleByOwner.get(id);
-    const employer = term(company.name);
-    const parts = [tr(`${company.name}员工`, `Employee of ${employer}`)];
-    const refs: Ref[] = company.buildingId
-      ? [{ name: employer, target: building(company.buildingId) }]
-      : [];
-    if (company.buildingId) {
-      parts.push(
-        !session
-          ? tr('今日尚无门禁记录', 'no access records today')
-          : !detail
-            ? tr('今日有门禁记录', 'access records today')
-            : session.end <= t
-              ? tr(
-                  `今日 ${formatTime(session.start)} 进门，${formatTime(session.end)} 离开`,
-                  `in at ${formatTime(session.start)}, out at ${formatTime(session.end)} today`,
-                )
-              : tr(
-                  `今日 ${formatTime(session.start)} 进门`,
-                  `in at ${formatTime(session.start)} today`,
-                ),
-      );
-    }
-    if (permit) {
-      parts.push(
-        detail
-          ? tr(`停车许可 ${term(permit.plate)}`, `parking permit ${term(permit.plate)}`)
-          : tr('有停车许可', 'has a parking permit'),
-      );
-      if (detail) refs.push(vehicleRef(permit.id));
-    }
-    rows.push({ source: 'hr', text: parts.join(' · '), refs });
-  }
-  const taps = tapsOf(day).filter((tap) => tap.card === person.card && tap.time <= t);
-  if (taps.length) {
-    const last = taps.at(-1)!;
-    rows.push({
-      source: 'mobility',
-      text: detail
-        ? tr(
-            `公交卡 ${person.card} · 今日刷卡 ${taps.length} 次，最近 ${formatTime(last.time)} 在${nodeName(last.node)}${last.kind === 'board' ? '上车' : '下车'}（${plateOf(last.bus)}）`,
-            `Transit card ${person.card} · ${taps.length} taps today, last at ${formatTime(last.time)}: ${last.kind === 'board' ? 'boarded' : 'alighted'} at ${nodeName(last.node)} (${plateOf(last.bus)})`,
-          )
-        : tr(`今日公交刷卡 ${taps.length} 次`, `${taps.length} transit taps today`),
-      refs: detail ? [nodeRef(last.node), vehicleRef(last.bus)] : [],
-    });
-  }
-  const orders = tripsOf(day).filter(
-    (trip) => trip.kind === 'taxi' && trip.person === id && trip.request <= t,
-  );
-  if (orders.length) {
-    const last = orders.at(-1)!;
-    rows.push({
-      source: 'mobility',
-      text: detail
-        ? tr(
-            `今日网约车订单 ${orders.length} 单，最近一单 ${plateOf(last.vehicle)}`,
-            `${orders.length} ride orders today, the latest with ${plateOf(last.vehicle)}`,
-          )
-        : tr(`今日网约车订单 ${orders.length} 单`, `${orders.length} ride orders today`),
-      refs: detail ? [vehicleRef(last.vehicle)] : [],
-    });
-  }
-  const own = vehicleByDriver.get(id);
-  if (own?.kind === 'taxi') {
-    rows.push({
-      source: 'mobility',
-      text: tr(`网约车司机 · ${term(own.plate)}`, `Ride-hailing driver · ${term(own.plate)}`),
-      refs: [vehicleRef(own.id)],
-    });
-  }
-  const crew = busCrews.find((c) => c.early === id || c.late === id);
-  if (crew) {
-    rows.push({
-      source: 'mobility',
-      text: tr(
-        `公交司机 · ${plateOf(crew.bus)}${crew.early === id ? '早班' : '晚班'}`,
-        `Bus driver · ${plateOf(crew.bus)}, ${crew.early === id ? 'early' : 'late'} shift`,
-      ),
-      refs: [vehicleRef(crew.bus)],
-    });
-  }
-  if (person.member) {
-    const bought = purchasesOf(day).filter((p) => p.member === person.member && p.time <= t);
-    const total = bought.reduce((sum, p) => sum + p.amount, 0);
-    const shop = bought.length ? shopById.get(bought.at(-1)!.shop)! : null;
-    rows.push({
-      source: 'commerce',
-      text: !shop
-        ? tr(
-            `会员${detail ? ` ${person.member}` : ''} · 今日尚无消费`,
-            `Member${detail ? ` ${person.member}` : ''} · no purchases today`,
-          )
-        : detail
-          ? tr(
-              `会员 ${person.member} · 今日消费 ${bought.length} 笔，共 ${total} 元，最近在${shop.name}`,
-              `Member ${person.member} · ${bought.length} purchases today, ¥${total} in total, latest at ${term(shop.name)}`,
-            )
-          : tr(`会员 · 今日消费 ${bought.length} 笔`, `Member · ${bought.length} purchases today`),
-      refs: shop && detail ? [{ name: term(shop.name), target: building(shop.buildingId) }] : [],
-    });
-  }
-  const leg = state?.leg;
-  if (leg?.mode === 'drive' && leg.vehicle && vehicleById.get(leg.vehicle)!.owner === id) {
-    const v = vehicleAt(vehicleById.get(leg.vehicle)!, t);
-    if (v) {
-      const plate = plateOf(leg.vehicle);
-      rows.push({
-        source: 'traffic',
-        text: tr(
-          `所驾车辆 ${plate} 此刻${v.waiting ? `停在 ${nodeName(v.node)} 路口` : `行驶在 ${edgeName(v.edge)}`}`,
-          `Car ${plate} is ${v.waiting ? `stopped at ${nodeName(v.node)}` : `driving on ${edgeName(v.edge)}`}`,
-        ),
-        refs: [vehicleRef(leg.vehicle), v.waiting ? nodeRef(v.node) : edgeRef(v.edge)],
-      });
-    }
-  }
-  const kind =
-    person.kind === 'resident'
-      ? person.companyId
-        ? tr('居民 · 员工', 'Resident · employee')
-        : tr('居民', 'Resident')
-      : `${tr('外来人员', 'Non-resident')}${person.role ? ` · ${term(person.role)}` : ''}`;
-  const truth = state ? describeLeg(state.leg, person, detail) : null;
-  return {
-    kind,
-    title: personLabel(id, detail),
-    iri: `:person/${id}`,
-    cls: person.companyId ? ':Employee' : ':Person',
-    rows,
-    truth: truth?.text ?? tr('此刻不在街区内', 'Outside the district now'),
-    truthRefs: truth?.refs,
-    empty: tr(
-      '各数据源中都没有此人的记录：只有模拟实况知道此人在这里。',
-      'No source has any record of this person; only the simulation knows they are here.',
-    ),
-  };
-}
-
-const light = (state: 'green' | 'yellow' | 'red') =>
-  ({
-    green: tr('绿灯', 'green'),
-    yellow: tr('黄灯', 'yellow'),
-    red: tr('红灯', 'red'),
-  })[state];
-const kmh = (speed: number) => Math.round(speed * 3.6);
-
-function nodeCard(id: number, t: number, detail: boolean): Card {
-  const node = nodeById.get(id)!;
-  const gate = isGate(id);
-  const rows: CardRow[] = [
-    {
-      source: 'gis',
-      text: `${gate ? tr('街区出入口', 'District entrance') : tr('路口', 'Intersection')} · ${tr('坐标', 'position')} (${node.x}, ${node.y})`,
-    },
-  ];
-  const states = statesAt(t);
-  const waiting = [...states.entries()]
-    .filter(([, s]) => s.waiting && s.node === id)
-    .map(([vehicle]) => vehicle);
-  const shown = waiting.slice(0, 4);
-  rows.push({
-    source: 'traffic',
-    text: [
-      gate
-        ? tr('没有信号灯', 'No traffic lights')
-        : tr(
-            `南北向${light(signalState(id, 'ns', t))} · 东西向${light(signalState(id, 'ew', t))}`,
-            `North–south ${light(signalState(id, 'ns', t))} · east–west ${light(signalState(id, 'ew', t))}`,
-          ),
-      waiting.length
-        ? (() => {
-            const axes = (['ew', 'ns'] as const)
-              .map(
-                (axis) =>
-                  [axis, waiting.filter((v) => states.get(v)!.axis === axis).length] as const,
-              )
-              .filter(([, n]) => n)
-              .map(([axis, n]) =>
-                tr(
-                  `${axis === 'ew' ? '东西向' : '南北向'} ${n} 辆`,
-                  `${n} ${axis === 'ew' ? 'east–west' : 'north–south'}`,
-                ),
-              )
-              .join(tr('，', ', '));
-            const plates = `${list(shown.map(plateOf))}${more(shown.length, waiting.length)}`;
-            return tr(
-              `等灯 ${waiting.length} 辆（${axes}）：${plates}`,
-              `${waiting.length} waiting at the light (${axes}): ${plates}`,
-            );
-          })()
-        : tr('此刻没有车辆等灯', 'No vehicles waiting at the light'),
-    ].join(' · '),
-    refs: shown.map(vehicleRef),
-  });
-  const truthRefs: Ref[] = [];
-  const parts: string[] = [];
-  if (BUS_LOOP.includes(id)) {
-    const next = stopVisits(dayOf(t)).find((v) => v.node === id && v.depart >= t);
-    rows.push({
-      source: 'mobility',
-      text: next
-        ? tr(
-            `公交站 · 下一班 ${plateOf(next.bus)} ${t >= next.arrive ? '正在进站' : `${formatTime(next.arrive)} 到站`}`,
-            `Bus stop · next bus ${plateOf(next.bus)} ${t >= next.arrive ? 'arriving now' : `at ${formatTime(next.arrive)}`}`,
-          )
-        : tr('公交站 · 今日已收车', 'Bus stop · service has ended for today'),
-      refs: next ? [vehicleRef(next.bus)] : [],
-    });
-    const platform = platformOf(id);
-    const waitingPeople = pedestriansAt(t)
-      .filter(
-        (p) =>
-          p.leg.mode === 'wait' &&
-          Math.hypot(p.leg.path[0].x - platform.x, p.leg.path[0].y - platform.y) < 1,
-      )
-      .map((p) => p.person);
-    if (waitingPeople.length) {
-      const names = waitingPeople.slice(0, detail ? 4 : 0);
-      const who = names.length
-        ? `${tr('：', ': ')}${list(names.map((p) => personLabel(p, detail)))}${more(names.length, waitingPeople.length)}`
-        : '';
-      parts.push(
-        tr(
-          `站台候车 ${waitingPeople.length} 人${who}`,
-          `${waitingPeople.length} waiting at the platform${who}`,
-        ),
-      );
-      truthRefs.push(...names.map((p) => personRef(p, detail)));
-    } else {
-      parts.push(tr('站台无人候车', 'Nobody waiting at the platform'));
-    }
-  }
-  const nearby = pedestriansAt(t).filter((p) => Math.hypot(p.x - node.x, p.y - node.y) < 40);
-  parts.push(
-    nearby.length
-      ? tr(`路口附近行人 ${nearby.length} 人`, `${nearby.length} pedestrians nearby`)
-      : tr('路口附近没有行人', 'No pedestrians nearby'),
-  );
-  return {
-    kind: gate ? tr('出入口', 'Entrance') : tr('路口', 'Intersection'),
-    title: term(node.name),
-    iri: `:intersection/${id}`,
-    cls: ':Intersection',
-    rows,
-    truth: parts.join(' · '),
-    truthRefs,
-  };
-}
-
-function edgeCard(id: number, t: number): Card {
-  const edge = edgeById.get(id)!;
-  const states = statesAt(t);
-  const on = [...states.entries()].filter(([, s]) => s.edge === id).map(([vehicle]) => vehicle);
-  const moving = on.filter((v) => !states.get(v)!.waiting);
-  const speeds = edgeSpeeds([[Math.max(t - 600, dayOf(t) * DAY), t]]);
-  const average = speeds.get(id);
-  const shown = on.slice(0, 4);
-  return {
-    kind: tr('路段', 'Road segment'),
-    title: term(edge.name),
-    iri: `:road/${id}`,
-    cls: ':RoadSegment',
-    rows: [
-      {
-        source: 'gis',
-        text: tr(`长 ${Math.round(edge.length)} 米`, `${Math.round(edge.length)} m long`),
-      },
-      {
-        source: 'traffic',
-        text: [
-          tr(
-            `此刻 ${on.length} 辆车${on.length ? `（行驶 ${moving.length} 辆）` : ''}`,
-            `${on.length} vehicles now${on.length ? ` (${moving.length} moving)` : ''}`,
-          ),
-          average
-            ? tr(
-                `近 10 分钟平均车速 ${kmh(average)} km/h`,
-                `average speed over the last 10 minutes ${kmh(average)} km/h`,
-              )
-            : tr('近 10 分钟没有车辆驶过', 'no vehicles in the last 10 minutes'),
-        ].join(' · '),
-      },
-    ],
-    truth: on.length
-      ? `${tr('路上：', 'On the road: ')}${list(shown.map(plateOf))}${more(shown.length, on.length)}`
-      : tr('此刻路上没有车', 'No vehicles on the road now'),
-    truthRefs: shown.map(vehicleRef),
-  };
-}
-
-function sensorCard(id: string, t: number): Card {
-  const sensor = sensorById.get(id)!;
-  const reading = readingAt(sensor, t);
-  const station = observationAt(t);
-  const rows: CardRow[] = [
-    {
-      source: 'iot',
-      text: reading
-        ? tr(
-            `${reading.temperature.toFixed(1)}°C · 湿度 ${reading.humidity}% · ${formatTime(reading.ts)} 上报`,
-            `${reading.temperature.toFixed(1)}°C · humidity ${reading.humidity}% · reported at ${formatTime(reading.ts)}`,
-          )
-        : tr('离线，没有最新读数', 'Offline, no recent reading'),
-    },
-    { source: 'gis', text: `${placeOf(sensor)} · ${term(sensor.mount)}` },
-    {
-      source: 'weather',
-      text:
-        tr(
-          `气象站 ${station.temperature.toFixed(1)}°C · 湿度 ${station.humidity}%`,
-          `Weather station ${station.temperature.toFixed(1)}°C · humidity ${station.humidity}%`,
-        ) +
-        (reading
-          ? ` · ${tr('温差', 'difference')} ${reading.temperature - station.temperature >= 0 ? '+' : '−'}${Math.abs(reading.temperature - station.temperature).toFixed(1)}°C`
-          : ''),
-    },
-  ];
-  return {
-    kind: tr('温湿度传感器', 'Temperature and humidity sensor'),
-    title: id,
-    iri: `:sensor/${id}`,
-    cls: ':EnvSensor',
-    rows,
-  };
+function sameSelection(a: Selection | null, b: Selection | null): boolean {
+  return a?.type === b?.type && a?.id === b?.id;
 }
 
 function selectionFor(focus: FocusTarget): Selection | null {
@@ -931,7 +152,7 @@ function selectionFor(focus: FocusTarget): Selection | null {
   }
 }
 
-function focusFor(query: CityQuery, row: ResultRow): FocusTarget | null {
+function focusFor(queryId: CityQueryId, row: ResultRow): FocusTarget | null {
   const { key } = row;
   const eventFocus = (id: number): FocusTarget | null => {
     const event = events.find((e) => e.id === id);
@@ -940,7 +161,11 @@ function focusFor(query: CityQuery, row: ResultRow): FocusTarget | null {
       ? { type: 'point', at: city.parks[0].lake.center }
       : { type: 'building', id: event.venue.id };
   };
-  switch (query.id) {
+  switch (queryId) {
+    case 'floodRiskCorridors': {
+      const id = key.startsWith('fs:') ? key.slice(3) : key;
+      return { type: 'flood_sensor', id };
+    }
     case 'queues':
       return { type: 'node', id: Number(key.slice(1)) };
     case 'trails':
@@ -995,10 +220,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const status = root.querySelector<HTMLElement>('[data-city-status]')!;
   const clock = root.querySelector<HTMLElement>('[data-city-clock]')!;
   const weather = root.querySelector<HTMLElement>('[data-city-weather]')!;
+  const dbStatusPill = root.querySelector<HTMLElement>('[data-city-db-status]')!;
+  const topbarVerPill = document.querySelector<HTMLElement>('[data-topbar-version]');
   const dayButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-city-day]')];
   const markerBox = root.querySelector<HTMLElement>('[data-city-markers]')!;
+  const workbenchTabs = [...root.querySelectorAll<HTMLButtonElement>('[data-workbench-tab]')];
+  const workbenchPanes = [...root.querySelectorAll<HTMLElement>('[data-workbench-panel]')];
   const groupTabs = [...root.querySelectorAll<HTMLButtonElement>('[data-group-tab]')];
-  const queryButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-city-query]')];
+  const queriesListEl = root.querySelector<HTMLElement>('[data-queries-list]')!;
   const detailButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-city-detail]')];
   const resultBox = root.querySelector<HTMLElement>('[data-city-result]')!;
   const card = root.querySelector<HTMLElement>('[data-city-card]')!;
@@ -1019,23 +248,66 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const queriesPanel = root.querySelector<HTMLElement>('.panel-queries')!;
   const sourcesPanel = root.querySelector<HTMLElement>('.panel-sources')!;
   const timeline = root.querySelector<HTMLElement>('.timeline')!;
-  const reduced = prefersReducedMotion();
 
-  const queries = cityQueries();
-  let active: CityQuery = queries[0];
-  let t = active.suggest;
+  // Agent, Evolution, Wiki Search, and Technical Evidence elements
+  const wikiSearchInput = root.querySelector<HTMLInputElement>('[data-wiki-search]')!;
+  const wikiSearchResults = root.querySelector<HTMLElement>('[data-wiki-search-results]')!;
+  const wikiShortcutButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-wiki-jump]')];
+  const playbookButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-playbook-btn]')];
+  const proposalCard = root.querySelector<HTMLElement>('[data-proposal-card]')!;
+  const agentTraceEl = root.querySelector<HTMLElement>('[data-agent-trace]')!;
+  const directToolsEl = root.querySelector<HTMLElement>('[data-direct-tools]')!;
+  const byokConfigBtn = root.querySelector<HTMLButtonElement>('[data-byok-config-btn]')!;
+  const byokPromptInput = root.querySelector<HTMLInputElement>('[data-byok-prompt]')!;
+  const byokSendBtn = root.querySelector<HTMLButtonElement>('[data-byok-send]')!;
+  const byokOutputEl = root.querySelector<HTMLElement>('[data-byok-output]')!;
+  const activeVerBadge = root.querySelector<HTMLElement>('[data-active-version-badge]')!;
+  const evolveV11Btn = root.querySelector<HTMLButtonElement>('[data-evolve-v11]')!;
+  const switchV10Btn = root.querySelector<HTMLButtonElement>('[data-switch-v10]')!;
+  const evoStepsEl = root.querySelector<HTMLElement>('[data-evolution-steps]')!;
+  const auditChainBadge = root.querySelector<HTMLElement>('[data-audit-chain-badge]')!;
+  const auditListEl = root.querySelector<HTMLElement>('[data-audit-list]')!;
+
+  const byokDialog = document.querySelector<HTMLDialogElement>('[data-byok-dialog]')!;
+  const byokBaseUrlInput = document.querySelector<HTMLInputElement>('[data-byok-baseurl]')!;
+  const byokModelInput = document.querySelector<HTMLInputElement>('[data-byok-model]')!;
+  const byokKeyInput = document.querySelector<HTMLInputElement>('[data-byok-apikey]')!;
+  const byokStatusEl = document.querySelector<HTMLElement>('[data-byok-status]')!;
+  const byokTestBtn = document.querySelector<HTMLButtonElement>('[data-byok-test]')!;
+  const byokSaveBtn = document.querySelector<HTMLButtonElement>('[data-byok-save]')!;
+  const byokCloseBtn = document.querySelector<HTMLButtonElement>('[data-byok-close]')!;
+
+  const liveSqlEl = document.querySelector<HTMLElement>('[data-evidence-live-sql]');
+  const evMappingEl = document.querySelector<HTMLElement>('[data-evidence-mapping]');
+  const evOntologyEl = document.querySelector<HTMLElement>('[data-evidence-ontology]');
+  const evShaclEl = document.querySelector<HTMLElement>('[data-evidence-shacl]');
+  const evSchemaEl = document.querySelector<HTMLElement>('[data-evidence-schema]');
+
+  const reduced = prefersReducedMotion();
+  const classicQueries = cityQueries();
+
+  let activeQueryId: CityQueryId = classicQueries[0].id;
+  let activeGroup: QueryGroup = classicQueries[0].group;
+  let activeSourcesSet = new Set<SourceId>(ALL_SOURCES);
+  let t = classicQueries[0].suggest;
   let detail = true;
-  let sources = new Set<SourceId>(ALL_SOURCES);
   let playing = false;
   let speed = Number(
     speedButtons.find((b) => b.getAttribute('aria-pressed') === 'true')?.dataset.citySpeed ?? 10,
   );
   let view: View = 'city';
   let selection: Selection | null = null;
-  let trail: Selection[] = [];
+  let wikiBackStack: Selection[] = [];
+  let wikiForwardStack: Selection[] = [];
   let cardCollapsed = false;
   let nightView = readNightView();
   let scene: CityScene | null = null;
+  let engine: CityEngine | null = null;
+  let activeVersion: SemanticVersionId = 'v1.0';
+  let stateRevision = 1;
+  let guardrailFlashRoadId: number | null = null;
+  let activeProposal: ActionProposal | null = null;
+  let lastOverlay: OperationalSnapshotOverlay | null = null;
   let rowTargets: (FocusTarget | null)[] = [];
   let lastResultHtml = '';
   let lastCardHtml = '';
@@ -1044,10 +316,35 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let lastResult: CityResult | null = null;
   let classUsage: ClassUsage | null = null;
 
+  // Coalescing async snapshot controller
+  let snapshotSeq = 0;
+  let snapshotInFlight = false;
+  let snapshotPending = false;
+  let snapshotPendingFresh = false;
+
+  const getQueryMeta = (id: CityQueryId) => {
+    const pgList = engine?.listQueries();
+    if (pgList) {
+      const found = pgList.find((q) => q.id === id);
+      if (found) return found;
+    }
+    const classic = classicQueries.find((q) => q.id === id) ?? classicQueries[0];
+    return {
+      id: classic.id,
+      group: classic.group,
+      title: classic.title,
+      description: classic.description,
+      sources: classic.sources,
+      personal: classic.personal,
+      minVersion: 'v1.0' as SemanticVersionId,
+      suggest: classic.suggest,
+    };
+  };
+
   const usage = (): ClassUsage => {
     if (!classUsage) {
       classUsage = new Map();
-      for (const query of queries) {
+      for (const query of classicQueries) {
         const result = query.run({ t: query.suggest, sources: new Set(ALL_SOURCES), detail: true });
         for (const cls of result.classes) {
           classUsage.set(cls, [...(classUsage.get(cls) ?? []), query.id]);
@@ -1057,8 +354,38 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     return classUsage;
   };
 
-  const renderResult = (result: CityResult) => {
-    rowTargets = result.rows.map((row) => focusFor(active, row));
+  const renderQueryButtonsList = () => {
+    const list = engine
+      ? engine.listQueries()
+      : classicQueries.map((q) => ({
+          id: q.id,
+          group: q.group,
+          title: q.title,
+          sources: q.sources,
+          minVersion: 'v1.0' as SemanticVersionId,
+        }));
+    queriesListEl.innerHTML = list
+      .map(
+        (query, i) => `
+      <button
+        type="button"
+        data-city-query="${query.id}"
+        data-group="${query.group}"
+        aria-pressed="${query.id === activeQueryId ? 'true' : 'false'}"
+        ${query.group !== activeGroup ? 'hidden' : ''}
+      >
+        <span class="q-index">${String(i + 1).padStart(2, '0')}</span>
+        <span class="q-body">
+          <span class="q-title">${escapeHtml(query.title)}</span>
+          <span class="q-feature">${escapeHtml(query.sources.map((id) => SOURCES.find((s) => s.id === id)!.name).join(' + '))}</span>
+        </span>
+      </button>`,
+      )
+      .join('');
+  };
+
+  const renderResult = (result: CityResult, pgMeta?: PgCityQueryResult['provenance']) => {
+    rowTargets = result.rows.map((row) => focusFor(activeQueryId, row));
     const notes = result.notes
       .map(
         (note) =>
@@ -1077,19 +404,67 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const toLayers = result.entities.length
       ? `<button type="button" class="to-layers" data-city-to-layers>${tr('在分层视图中查看', 'View in the layered view')}</button>`
       : '';
+    const sqlBadge = pgMeta
+      ? `<span class="sql-mode-badge">${escapeHtml(tr(`PGlite 参数化 SQL · ${pgMeta.sqlDurationMs}ms`, `PGlite SQL · ${pgMeta.sqlDurationMs}ms`))}</span>`
+      : '';
     const html = `
-      <p class="results-head${result.status === 'unavailable' ? ' is-unavailable' : ''}">${tr('结果', 'Results')} <span>${escapeHtml(result.summary)}</span>${toLayers}</p>
+      <p class="results-head${result.status === 'unavailable' ? ' is-unavailable' : ''}">${tr('结果', 'Results')} <span>${escapeHtml(result.summary)}</span>${sqlBadge}${toLayers}</p>
       ${notes ? `<ul class="notes" role="list">${notes}</ul>` : ''}
       ${rows ? `<ul role="list">${rows}</ul>` : ''}`;
     if (html !== lastResultHtml) {
       lastResultHtml = html;
       resultBox.innerHTML = html;
     }
+
+    if (pgMeta && liveSqlEl) {
+      liveSqlEl.textContent = [
+        `-- executionMode: ${pgMeta.executionMode}`,
+        `-- semanticVersion: ${pgMeta.semanticVersion} | schemas: [${pgMeta.queriedSchemas.join(', ')}] | rows: ${pgMeta.rowCount} | ${pgMeta.sqlDurationMs} ms`,
+        `-- note: ${tr(pgMeta.computationNoteZh, pgMeta.computationNoteEn)}`,
+        `-- params: ${JSON.stringify(pgMeta.params)}`,
+        pgMeta.executedSql,
+      ].join('\n');
+    }
   };
 
-  const renderCard = () => {
+  const renderWikiCard = (wiki: EntityWikiDossier) => {
+    const html = renderWikiDossierHtml(wiki, {
+      simTime: t,
+      collapsed: cardCollapsed,
+      canBack: wikiBackStack.length > 0,
+      canForward: wikiForwardStack.length > 0,
+    });
+    if (html !== lastCardHtml) {
+      lastCardHtml = html;
+      card.innerHTML = html;
+    }
+    card.classList.remove('is-info');
+    card.classList.toggle('is-collapsed', cardCollapsed);
+    card.hidden = false;
+
+    const info: SelectionInfo = {
+      selection: wiki.selection as Selection,
+      label: tr(wiki.titleZh, wiki.titleEn),
+      cls: wiki.className,
+      sources: [...activeSourcesSet],
+    };
+    const key = JSON.stringify(info);
+    if (key !== lastSelectionKey) {
+      lastSelectionKey = key;
+      scene?.select(info);
+    }
+  };
+
+  const renderFallbackCard = () => {
     if (infoTarget) {
-      const html = infoCard(infoTarget, sources, queries, lastResult, usage());
+      const html = infoCard(
+        infoTarget,
+        activeSourcesSet,
+        classicQueries,
+        lastResult,
+        usage(),
+        activeVersion,
+      );
       if (html !== lastCardHtml) {
         lastCardHtml = html;
         card.innerHTML = html;
@@ -1114,89 +489,281 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       }
       return;
     }
-    const data =
-      selection.type === 'building'
-        ? buildingCard(selection.id, t, sources, detail)
-        : selection.type === 'vehicle'
-          ? vehicleCard(selection.id, t, detail)
-          : selection.type === 'person'
-            ? personCard(selection.id, t, detail)
-            : selection.type === 'node'
-              ? nodeCard(selection.id, t, detail)
-              : selection.type === 'edge'
-                ? edgeCard(selection.id, t)
-                : sensorCard(selection.id, t);
-    const connected = [...new Set(data.rows.map((row) => row.source))].filter((id) =>
-      sources.has(id),
-    );
-    const foot =
-      connected.length >= 2
-        ? `${tr(`${connected.length} 个数据源的记录映射到同一个 IRI，在图谱中是同一个实体。`, `Records from ${connected.length} sources map to the same IRI and are one entity in the graph.`)}<button type="button" class="to-layers" data-city-to-layers>${tr('在分层视图中查看', 'View in the layered view')}</button>`
-        : connected.length === 1
-          ? tr('目前只有一个已接入的数据源描述它。', 'Only one connected source describes it.')
-          : !data.rows.length && data.empty
-            ? escapeHtml(data.empty)
-            : tr('没有已接入的数据源描述它。', 'No connected source describes it.');
-    const truth = data.truth
-      ? `<p class="card-truth"><span>${tr('模拟实况', 'Simulation')}</span><span class="card-text">${linkify(data.truth, data.truthRefs)}</span></p>`
-      : '';
-    const rows = data.rows
-      .map((row) => {
-        const source = sourceById.get(row.source)!;
-        const on = sources.has(row.source);
-        return `<li${on ? '' : ' class="is-off"'} style="--source:${source.color}"><span class="card-source">${escapeHtml(source.name)}</span><span class="card-text">${on ? linkify(row.text, row.refs) : tr('未接入', 'Not connected')}</span></li>`;
-      })
-      .join('');
-    const previous = trail.at(-1);
-    const back = previous
-      ? `<button type="button" class="card-back" data-card-back>← ${tr('返回', 'Back to')} ${escapeHtml(selectionTitle(previous, detail))}</button>`
-      : '';
+
+    // Minimal placeholder while PGlite finishes cold boot
+    const entityKey = selectionToEntityKey(selection as WikiSelection);
     const html = `
-      ${back}
       <div class="card-head">
         <div>
-          <p class="card-kind">${escapeHtml(data.kind)}</p>
-          <h3 class="card-title">${escapeHtml(data.title)}</h3>
+          <p class="card-kind">${escapeHtml(tr('实体档案加载中', 'Loading Entity Wiki'))}</p>
+          <h3 class="card-title">${escapeHtml(entityKey)}</h3>
         </div>
         <div class="card-actions">
-          <button type="button" class="card-close" data-card-collapse aria-expanded="${!cardCollapsed}" aria-label="${cardCollapsed ? tr('展开详情', 'Expand details') : tr('收起详情', 'Collapse details')}" title="${cardCollapsed ? tr('展开', 'Expand') : tr('收起', 'Collapse')}">${cardCollapsed ? CHEVRON_UP : CHEVRON_DOWN}</button>
-          <button type="button" class="card-close" data-card-close aria-label="${tr('关闭详情', 'Close details')}" title="${tr('关闭', 'Close')}">${CLOSE_ICON}</button>
+          <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(tr('关闭', 'Close'))}">×</button>
         </div>
       </div>
-      <p class="card-iri"><code>${escapeHtml(data.iri)}</code><span>${escapeHtml(data.cls)}</span></p>
-      ${rows ? `<ul class="card-rows" role="list">${rows}</ul>` : ''}
-      ${truth}
-      <p class="card-foot">${foot}</p>`;
+      <p class="card-desc">${escapeHtml(tr('正在等待浏览器内 PGlite WASM 初始化完成以生成实时 Wiki…', 'Waiting for in-browser PGlite WASM to generate live Wiki…'))}</p>`;
     if (html !== lastCardHtml) {
       lastCardHtml = html;
       card.innerHTML = html;
     }
-    card.classList.toggle('is-collapsed', cardCollapsed);
     card.hidden = false;
-    const info: SelectionInfo = {
-      selection,
-      label: data.title,
-      cls: data.cls,
-      sources: connected,
+  };
+
+  const syncVersionUi = async () => {
+    if (!engine) return;
+    activeVersion = engine.getActiveVersion();
+    stateRevision = engine.getStateRevision();
+    const labelText =
+      activeVersion === 'v1.1'
+        ? tr('v1.1 · PGlite 就绪 (内存会话)', 'v1.1 · PGlite Ready (In-Memory)')
+        : tr('v1.0 · PGlite 就绪 (内存会话)', 'v1.0 · PGlite Ready (In-Memory)');
+    dbStatusPill.textContent = labelText;
+    dbStatusPill.classList.add('is-ready');
+    if (topbarVerPill) topbarVerPill.textContent = `${activeVersion} · PGlite`;
+    activeVerBadge.textContent = `${activeVersion} (rev ${stateRevision})`;
+    evolveV11Btn.hidden = activeVersion === 'v1.1';
+    switchV10Btn.hidden = activeVersion === 'v1.0';
+
+    for (const chip of wikiShortcutButtons) {
+      chip.hidden = chip.dataset.minVersion === 'v1.1' && activeVersion !== 'v1.1';
+    }
+    renderQueryButtonsList();
+
+    // Update Technical Evidence semantic artifacts
+    const bundle = CITY_SEMANTIC_BUNDLES[activeVersion];
+    if (evMappingEl) evMappingEl.innerHTML = highlight(bundle.mappingTurtle);
+    if (evOntologyEl) evOntologyEl.innerHTML = highlight(bundle.ontologyTurtle);
+    if (evShaclEl) evShaclEl.innerHTML = highlight(bundle.shaclTurtle);
+    if (evSchemaEl) {
+      const schemas = await engine.introspectAllSchemas();
+      evSchemaEl.textContent = schemas
+        .map(
+          (s) =>
+            `schema ${s.schema}: ${s.tables.map((tb) => `${tb.name}(${tb.columns.length} cols)`).join(', ')}`,
+        )
+        .join('\n');
+    }
+
+    renderDirectTools();
+    await renderAuditPanel();
+  };
+
+  const renderDirectTools = () => {
+    if (!engine) return;
+    const tools = engine.listTools().filter((tool) => tool.kind !== 'read');
+    const defaultsByTool: Record<string, Record<string, unknown>> = {
+      computeCongestionCascade: { intersectionId: 7 },
+      predictBypassETA: { roadIds: [14, 2] },
+      estimateFloodImpact: { pumpId: 'PUMP-01' },
+      evaluateFloodSensorGrid: {},
+      adjust_signal_timing: { intersectionId: 7, greenNsSec: 36, greenEwSec: 24, pedestrianClearanceSec: 10 },
+      activate_emergency_corridor: { vehicleId: 'AMB-01', roadIds: [14, 2] },
+      dispatch_drainage_pump: { pumpId: 'PUMP-01', targetPowerPct: 88 },
+      dispatch_flood_sensor_pump: { sensorId: 'FS-01', targetPowerPct: 92 },
+      close_road_corridor: { roadId: 14, reason: 'Guardrail test: block hospital access' },
     };
-    const key = JSON.stringify(info);
-    if (key !== lastSelectionKey) {
-      lastSelectionKey = key;
-      scene?.select(info);
+
+    directToolsEl.innerHTML = `
+      <p class="panel-label">${escapeHtml(tr(`本体工具目录（${activeVersion} · 共 ${tools.length} 项函数/动作）`, `Ontology Tool Registry (${activeVersion} · ${tools.length} Tools)`))}</p>
+      <div class="direct-tools-grid">
+        ${tools
+          .map(
+            (tool) => `
+          <button
+            type="button"
+            class="direct-tool-btn${tool.toolId === 'close_road_corridor' ? ' is-danger' : ''}"
+            data-direct-tool="${escapeHtml(tool.toolId)}"
+            data-direct-args="${escapeHtml(JSON.stringify(defaultsByTool[tool.toolId] ?? {}))}"
+          >
+            <span class="dt-kind">${escapeHtml(tool.kind === 'function' ? 'FN' : 'ACTION')}</span>
+            <span>${escapeHtml(tr(tool.labelZh, tool.labelEn))}</span>
+          </button>`,
+          )
+          .join('')}
+      </div>`;
+  };
+
+  const renderProposalCard = (proposal: ActionProposal | null, execution?: ActionExecutionResult) => {
+    if (!proposal) {
+      proposalCard.hidden = true;
+      proposalCard.innerHTML = '';
+      return;
+    }
+    const isBlocked = !proposal.conforms;
+    const statusText = execution
+      ? execution.committed
+        ? tr('已人工批准并原子提交', 'Approved & Atomically Committed')
+        : tr('SHACL 拦截已回滚 · 已写入拒绝审计', 'SHACL Blocked & Rolled Back · Rejection Audited')
+      : isBlocked
+        ? tr('预演发现 SHACL 护栏违例（严禁提交）', 'Dry-Run Caught SHACL Violation')
+        : tr('预演通过 SHACL 护栏 · 等待人工批准', 'Dry-Run Passed SHACL · Awaiting Human Approval');
+
+    const violationHtml =
+      proposal.shaclReport.results.length > 0
+        ? `<ul class="proposal-violations">${proposal.shaclReport.results
+            .map((r) => `<li>${escapeHtml(r.message)}</li>`)
+            .join('')}</ul>`
+        : '';
+
+    const actionsHtml =
+      !execution && proposal.status === 'pending'
+        ? `<div class="proposal-actions">
+            <button type="button" class="${isBlocked ? 'btn-proposal-block-test' : 'btn-proposal-approve'}" data-proposal-approve="${escapeHtml(proposal.proposalId)}">
+              ${escapeHtml(
+                isBlocked
+                  ? tr('验证回滚并记录拒绝审计', 'Verify Rollback & Log Rejection Audit')
+                  : tr('批准并执行提交', 'Approve & Execute Commit'),
+              )}
+            </button>
+            <button type="button" class="btn-proposal-dismiss" data-proposal-dismiss>${escapeHtml(tr('取消', 'Dismiss'))}</button>
+          </div>`
+        : `<div class="proposal-actions">
+            <button type="button" class="btn-proposal-dismiss" data-proposal-dismiss>${escapeHtml(tr('收起卡片', 'Clear'))}</button>
+          </div>`;
+
+    proposalCard.className = `proposal-box ${execution ? (execution.committed ? 'is-committed' : 'is-blocked') : isBlocked ? 'is-blocked' : 'is-pass'}`;
+    proposalCard.innerHTML = `
+      <div class="proposal-head">
+        <span class="proposal-verdict">${escapeHtml(isBlocked ? 'SHACL BLOCKED' : 'SHACL PASS')}</span>
+        <code>${escapeHtml(proposal.proposalId)}</code>
+      </div>
+      <h4 class="proposal-title">${escapeHtml(tr(proposal.titleZh, proposal.titleEn))}</h4>
+      <p class="proposal-desc">${escapeHtml(statusText)}</p>
+      <p class="proposal-delta">${escapeHtml(tr(proposal.deltaSummaryZh, proposal.deltaSummaryEn))}</p>
+      ${violationHtml}
+      ${
+        execution
+          ? `<p class="proposal-audit-note">${escapeHtml(tr(execution.messageZh, execution.messageEn))}</p>`
+          : ''
+      }
+      ${actionsHtml}
+    `;
+    proposalCard.hidden = false;
+  };
+
+  const renderAgentTrace = (title: string, steps: PlaybookStepLog[], narrative: string) => {
+    if (steps.length === 0 && !narrative) {
+      agentTraceEl.hidden = true;
+      return;
+    }
+    agentTraceEl.innerHTML = `
+      <p class="panel-label">${escapeHtml(title)}</p>
+      <p class="trace-narrative">${escapeHtml(narrative)}</p>
+      <ol class="trace-steps">
+        ${steps
+          .map(
+            (s) => `
+          <li>
+            <span class="trace-badge is-${escapeHtml(s.kind)}">${escapeHtml(s.toolId)}</span>
+            <span>${escapeHtml(tr(s.summaryZh, s.summaryEn))}</span>
+          </li>`,
+          )
+          .join('')}
+      </ol>`;
+    agentTraceEl.hidden = false;
+  };
+
+  const renderAuditPanel = async () => {
+    if (!engine) return;
+    const { records, verification } = await engine.listAudit(15);
+    auditChainBadge.textContent = verification.valid
+      ? tr(`链有效 · ${verification.length} 条`, `VALID · ${verification.length} ops`)
+      : tr('链校验失败', 'BROKEN');
+    auditChainBadge.classList.toggle('is-valid', verification.valid);
+    auditChainBadge.classList.toggle('is-invalid', !verification.valid);
+
+    if (records.length === 0) {
+      auditListEl.innerHTML = `<p class="wiki-empty">${escapeHtml(tr('暂无操作记录；批准动作或演进本体后将在此生成 SHA-256 PROV-O 链。', 'No audit entries yet; commit an action or evolve ontology to build the PROV-O chain.'))}</p>`;
+      return;
+    }
+
+    auditListEl.innerHTML = records
+      .map(
+        (rec) => `
+      <article class="audit-item is-${escapeHtml(rec.status)}">
+        <div class="audit-item-head">
+          <span class="wiki-badge is-${escapeHtml(rec.status)}">${escapeHtml(rec.status.toUpperCase())}</span>
+          <strong>#${rec.seq} · ${escapeHtml(rec.actionType)}</strong>
+          <span>${escapeHtml(rec.semanticVersion)}</span>
+        </div>
+        <p class="audit-summary">${escapeHtml(rec.summary)}</p>
+        <p class="audit-hash"><code>hash: ${escapeHtml(rec.entryHash.slice(0, 18))}…</code> · <code>prev: ${escapeHtml(rec.prevHash.slice(0, 12))}…</code></p>
+      </article>`,
+      )
+      .join('');
+  };
+
+  const runSnapshotCycle = async (fresh: boolean) => {
+    const mySeq = ++snapshotSeq;
+    if (engine && engine.isReady()) {
+      const [pgRes, overlay, wiki] = await Promise.all([
+        engine.runQuery(activeQueryId, { t, sources: activeSourcesSet, detail }),
+        engine.getOperationalOverlay(guardrailFlashRoadId),
+        !infoTarget && selection
+          ? engine.getEntityWiki(selectionToEntityKey(selection as WikiSelection), {
+              simTime: t,
+              sources: activeSourcesSet,
+              detail,
+            })
+          : Promise.resolve(null),
+      ]);
+
+      if (mySeq !== snapshotSeq || signal.aborted) return;
+
+      lastResult = pgRes;
+      lastOverlay = overlay;
+      stateRevision = overlay.stateRevision;
+      activeVersion = overlay.activeVersion;
+
+      renderResult(pgRes, pgRes.provenance);
+      scene?.setOperationalOverlay(overlay);
+      scene?.showResult(pgRes, fresh);
+      if (wiki) renderWikiCard(wiki);
+      else renderFallbackCard();
+    } else {
+      // Pre-DB first-paint path using deterministic TS baseline
+      const classic = classicQueries.find((q) => q.id === activeQueryId) ?? classicQueries[0];
+      const result = classic.run({ t, sources: activeSourcesSet, detail });
+      if (mySeq !== snapshotSeq || signal.aborted) return;
+      lastResult = result;
+      renderResult(result);
+      scene?.showResult(result, fresh);
+      renderFallbackCard();
     }
   };
 
-  const refresh = (fresh = false) => {
-    const result = active.run({ t, sources, detail });
-    lastResult = result;
-    renderResult(result);
-    scene?.showResult(result, fresh);
-    renderCard();
+  const requestSnapshot = (fresh = false) => {
+    if (!engine || !engine.isReady()) {
+      void runSnapshotCycle(fresh);
+      return;
+    }
+    if (snapshotInFlight) {
+      snapshotPending = true;
+      snapshotPendingFresh = snapshotPendingFresh || fresh;
+      return;
+    }
+    snapshotInFlight = true;
+    void (async () => {
+      try {
+        await runSnapshotCycle(fresh);
+      } catch (err) {
+        console.error('[city] snapshot error:', err);
+      } finally {
+        snapshotInFlight = false;
+        if (snapshotPending && !signal.aborted) {
+          const nextFresh = snapshotPendingFresh;
+          snapshotPending = false;
+          snapshotPendingFresh = false;
+          requestSnapshot(nextFresh);
+        }
+      }
+    })();
   };
 
   const syncHud = () => {
     clock.textContent = formatTime(t);
-    if (sources.has('weather')) {
+    if (activeSourcesSet.has('weather')) {
       const o = observationAt(t);
       const parts = [
         term(o.condition),
@@ -1252,7 +819,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     syncTime();
     if (now - lastRefresh > REFRESH_INTERVAL) {
       lastRefresh = now;
-      refresh();
+      requestSnapshot(false);
     }
     if (finished) setPlaying(false);
   };
@@ -1265,67 +832,73 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     cancelAnimationFrame(frame);
     lastFrame = 0;
     if (playing) frame = requestAnimationFrame(tick);
-    else refresh();
+    else requestSnapshot(false);
     syncTime();
   };
 
   const setTimeOfDay = (seconds: number) => {
     t = dayOf(t) * DAY + Math.min(DAY_END - 1, Math.max(DAY_START, seconds));
     syncTime();
-    refresh();
+    requestSnapshot(false);
   };
 
   const setDay = (day: number) => {
     t = day * DAY + timeOfDay(t);
     syncTime();
-    refresh();
+    requestSnapshot(false);
   };
 
   const syncPanels = () => {
-    const variant = active.personal && detail && active.detailText ? 'detail' : 'aggregate';
+    const meta = getQueryMeta(activeQueryId);
+    const variant = meta.personal && detail ? 'detail' : 'aggregate';
     panels.forEach(
       (panel) =>
-        (panel.hidden = panel.dataset.cityPanel !== active.id || panel.dataset.variant !== variant),
+        (panel.hidden = panel.dataset.cityPanel !== activeQueryId || panel.dataset.variant !== variant),
     );
   };
 
   const syncSources = () => {
+    const meta = getQueryMeta(activeQueryId);
     sourceInputs.forEach(
-      (input) => (input.checked = sources.has(input.dataset.source as SourceId)),
+      (input) => (input.checked = activeSourcesSet.has(input.dataset.source as SourceId)),
     );
     needBadges.forEach((badge) => {
       const id = badge.dataset.sourceNeed as SourceId;
-      badge.hidden = !active.sources.includes(id);
-      badge.classList.toggle('is-missing', !sources.has(id));
-      badge.textContent = sources.has(id) ? tr('需要', 'Needed') : tr('缺少', 'Missing');
+      badge.hidden = !meta.sources.includes(id);
+      badge.classList.toggle('is-missing', !activeSourcesSet.has(id));
+      badge.textContent = activeSourcesSet.has(id) ? tr('需要', 'Needed') : tr('缺少', 'Missing');
     });
     sourceCount.textContent = tr(
-      `${sources.size} / ${SOURCES.length} 已接入`,
-      `${sources.size} / ${SOURCES.length} connected`,
+      `${activeSourcesSet.size} / ${SOURCES.length} 已接入`,
+      `${activeSourcesSet.size} / ${SOURCES.length} connected`,
     );
     syncHud();
-    scene?.setSources(sources);
+    scene?.setSources(activeSourcesSet);
   };
 
   const showGroup = (group: QueryGroup) => {
+    activeGroup = group;
     groupTabs.forEach((tab) =>
       tab.setAttribute('aria-selected', String(tab.dataset.groupTab === group)),
     );
-    queryButtons.forEach((button) => (button.hidden = button.dataset.group !== group));
+    for (const btn of queriesListEl.querySelectorAll<HTMLButtonElement>('[data-city-query]')) {
+      btn.hidden = btn.dataset.group !== group;
+    }
   };
 
-  const showQuery = (query: CityQuery) => {
-    active = query;
-    showGroup(query.group);
-    queryButtons.forEach((button) =>
-      button.setAttribute('aria-pressed', String(button.dataset.cityQuery === query.id)),
-    );
-    t = query.suggest;
+  const showQuery = (queryId: CityQueryId, jumpToSuggest = true) => {
+    const meta = getQueryMeta(queryId);
+    activeQueryId = meta.id;
+    showGroup(meta.group);
+    for (const btn of queriesListEl.querySelectorAll<HTMLButtonElement>('[data-city-query]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.cityQuery === activeQueryId));
+    }
+    if (jumpToSuggest) t = meta.suggest;
     syncPanels();
     syncSources();
     syncTime();
     lastResultHtml = '';
-    refresh(true);
+    requestSnapshot(true);
   };
 
   const setDetail = (value: boolean) => {
@@ -1335,76 +908,116 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     );
     scene?.setDetail(detail);
     syncPanels();
-    refresh();
+    requestSnapshot(false);
   };
 
-  const select = (next: Selection | null, via: 'scene' | 'link' | 'back' = 'scene') => {
-    if (via === 'link' && selection) trail.push(selection);
-    else if (via === 'scene') trail = [];
+  const select = (next: Selection | null, via: 'scene' | 'link' | 'back' | 'forward' = 'scene') => {
+    if (via === 'link' && selection) {
+      wikiBackStack.push(selection);
+      wikiForwardStack = [];
+    } else if (via === 'scene') {
+      wikiBackStack = [];
+      wikiForwardStack = [];
+    }
     if (!sameSelection(next, selection)) cardCollapsed = false;
     selection = next;
     if (next) infoTarget = null;
-    renderCard();
+    if (!next) {
+      lastSelectionKey = '';
+      scene?.select(null);
+      card.hidden = true;
+      return;
+    }
+    if (via === 'link' || via === 'back' || via === 'forward') {
+      scene?.focus(next as FocusTarget);
+    }
+    requestSnapshot(false);
   };
 
   const openInfo = (next: InfoTarget) => {
     selection = null;
-    trail = [];
+    wikiBackStack = [];
+    wikiForwardStack = [];
     infoTarget = next;
     lastCardHtml = '';
-    renderCard();
+    renderFallbackCard();
   };
 
   const toggleSource = (id: SourceId) => {
-    if (sources.has(id)) sources.delete(id);
-    else sources.add(id);
+    if (activeSourcesSet.has(id)) activeSourcesSet.delete(id);
+    else activeSourcesSet.add(id);
     syncSources();
-    refresh();
+    requestSnapshot(false);
   };
+
+  const switchWorkbenchTab = (tabId: string) => {
+    for (const btn of workbenchTabs) {
+      btn.setAttribute('aria-selected', String(btn.dataset.workbenchTab === tabId));
+    }
+    for (const pane of workbenchPanes) {
+      pane.hidden = pane.dataset.workbenchPanel !== tabId;
+    }
+  };
+
+  workbenchTabs.forEach((btn) =>
+    btn.addEventListener('click', () => switchWorkbenchTab(btn.dataset.workbenchTab!), { signal }),
+  );
 
   groupTabs.forEach((tab) =>
     tab.addEventListener(
       'click',
-      () => showQuery(queries.find((q) => q.group === tab.dataset.groupTab)!),
+      () => {
+        const g = tab.dataset.groupTab as QueryGroup;
+        const firstInGroup = (engine?.listQueries() ?? classicQueries).find((q) => q.group === g);
+        if (firstInGroup) showQuery(firstInGroup.id);
+      },
       { signal },
     ),
   );
-  queryButtons.forEach((button) =>
-    button.addEventListener(
-      'click',
-      () => showQuery(queries.find((q) => q.id === button.dataset.cityQuery)!),
-      { signal },
-    ),
+
+  queriesListEl.addEventListener(
+    'click',
+    (event) => {
+      const btn = (event.target as Element).closest<HTMLButtonElement>('[data-city-query]');
+      if (btn?.dataset.cityQuery) {
+        showQuery(btn.dataset.cityQuery as CityQueryId);
+      }
+    },
+    { signal },
   );
+
   detailButtons.forEach((button) =>
     button.addEventListener('click', () => setDetail(button.dataset.cityDetail === 'true'), {
       signal,
     }),
   );
+
   sourceInputs.forEach((input) =>
     input.addEventListener(
       'change',
       () => {
         const id = input.dataset.source as SourceId;
-        if (input.checked) sources.add(id);
-        else sources.delete(id);
+        if (input.checked) activeSourcesSet.add(id);
+        else activeSourcesSet.delete(id);
         syncSources();
-        refresh();
+        requestSnapshot(false);
       },
       { signal },
     ),
   );
+
   presetButtons.forEach((button) =>
     button.addEventListener(
       'click',
       () => {
-        sources = new Set(PRESETS[button.dataset.cityPreset!]);
+        activeSourcesSet = new Set(PRESETS[button.dataset.cityPreset!]);
         syncSources();
-        refresh();
+        requestSnapshot(false);
       },
       { signal },
     ),
   );
+
   resultBox.addEventListener(
     'click',
     (event) => {
@@ -1417,41 +1030,422 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     },
     { signal },
   );
+
+  const openEntityByKey = async (entityKey: string, via: 'scene' | 'link' = 'scene') => {
+    const sel = parseEntityKey(entityKey) as Selection;
+    setView('city');
+    select(sel, via);
+    scene?.focus(sel as FocusTarget);
+  };
+
+  const handleActionToolInvocation = async (toolId: string, args: Record<string, unknown>) => {
+    if (!engine || !engine.isReady()) return;
+    try {
+      const res = await engine.invokeTool(toolId, args, {
+        simTime: t,
+        sources: activeSourcesSet,
+        detail,
+      });
+      switchWorkbenchTab('agent');
+      renderAgentTrace(
+        tr(`工具执行：${toolId}`, `Tool Call: ${toolId}`),
+        [
+          {
+            stepIndex: 1,
+            toolId: res.toolId,
+            kind: res.kind,
+            summaryZh: res.summaryZh,
+            summaryEn: res.summaryEn,
+            impactedEntities: res.impactedEntities,
+          },
+        ],
+        tr(res.summaryZh, res.summaryEn),
+      );
+      if (res.proposal) {
+        activeProposal = res.proposal;
+        guardrailFlashRoadId = res.proposal.conforms
+          ? null
+          : res.proposal.visualEffect.kind === 'guardrail_blocked'
+            ? res.proposal.visualEffect.roadId
+            : 14;
+        renderProposalCard(res.proposal);
+        requestSnapshot(false);
+      }
+    } catch (err) {
+      renderAgentTrace(
+        tr('工具校验错误', 'Tool Validation Error'),
+        [],
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  };
+
   card.addEventListener(
     'click',
     (event) => {
       const target = event.target as Element;
-      const link = target.closest<HTMLElement>('[data-card-link]');
+      const wikiLink = target.closest<HTMLElement>('[data-wiki-link]');
+      const wikiTool = target.closest<HTMLElement>('[data-wiki-tool]');
       const infoSource = target.closest<HTMLElement>('[data-info-source]');
       const infoClass = target.closest<HTMLElement>('[data-info-class]');
       const infoLayer = target.closest<HTMLElement>('[data-info-layer]');
       const toggle = target.closest<HTMLElement>('[data-toggle-source]');
       const queryLink = target.closest<HTMLElement>('[data-query]');
+
       if (target.closest('[data-card-close]')) {
         infoTarget = null;
         select(null);
-      } else if (toggle) toggleSource(toggle.dataset.toggleSource as SourceId);
-      else if (queryLink) showQuery(queries.find((q) => q.id === queryLink.dataset.query)!);
-      else if (infoSource)
+      } else if (target.closest('[data-wiki-back]')) {
+        const prev = wikiBackStack.pop();
+        if (prev) {
+          if (selection) wikiForwardStack.push(selection);
+          select(prev, 'back');
+        }
+      } else if (target.closest('[data-wiki-forward]')) {
+        const next = wikiForwardStack.pop();
+        if (next) {
+          if (selection) wikiBackStack.push(selection);
+          select(next, 'forward');
+        }
+      } else if (target.closest('[data-wiki-fly]')) {
+        if (selection) {
+          setView('city');
+          scene?.focus(selection as FocusTarget);
+        }
+      } else if (wikiLink?.dataset.wikiLink) {
+        const next = parseEntityKey(wikiLink.dataset.wikiLink) as Selection;
+        select(next, 'link');
+      } else if (wikiTool?.dataset.wikiTool) {
+        const rawArgs = wikiTool.dataset.wikiToolArgs
+          ? (JSON.parse(wikiTool.dataset.wikiToolArgs) as Record<string, unknown>)
+          : {};
+        void handleActionToolInvocation(wikiTool.dataset.wikiTool, rawArgs);
+      } else if (toggle) {
+        toggleSource(toggle.dataset.toggleSource as SourceId);
+      } else if (queryLink?.dataset.query) {
+        showQuery(queryLink.dataset.query as CityQueryId);
+      } else if (infoSource?.dataset.infoSource) {
         openInfo({ type: 'source', id: infoSource.dataset.infoSource as SourceId });
-      else if (infoClass) openInfo({ type: 'class', name: infoClass.dataset.infoClass! });
-      else if (infoLayer) {
+      } else if (infoClass?.dataset.infoClass) {
+        openInfo({ type: 'class', name: infoClass.dataset.infoClass });
+      } else if (infoLayer?.dataset.infoLayer) {
         openInfo({ type: 'layer', id: infoLayer.dataset.infoLayer as 'data' });
       } else if (target.closest('[data-card-collapse]')) {
         cardCollapsed = !cardCollapsed;
-        renderCard();
-      } else if (target.closest('[data-card-back]')) {
-        const previous = trail.pop();
-        if (previous) select(previous, 'back');
-      } else if (link) {
-        select(parseSelection(link.dataset.cardLink!), 'link');
-      } else if (cardCollapsed && target.closest('.card-head')) {
-        cardCollapsed = false;
-        renderCard();
+        card.classList.toggle('is-collapsed', cardCollapsed);
       }
     },
     { signal },
   );
+
+  // Wiki Search & Quick Jump
+  let searchTimer = 0;
+  wikiSearchInput.addEventListener(
+    'input',
+    () => {
+      window.clearTimeout(searchTimer);
+      const q = wikiSearchInput.value.trim();
+      if (!q || !engine || !engine.isReady()) {
+        wikiSearchResults.hidden = true;
+        wikiSearchResults.innerHTML = '';
+        return;
+      }
+      searchTimer = window.setTimeout(async () => {
+        if (!engine) return;
+        const items = await engine.searchEntities(q);
+        if (items.length === 0) {
+          wikiSearchResults.hidden = true;
+          return;
+        }
+        wikiSearchResults.innerHTML = items
+          .map(
+            (item) => `
+          <button type="button" class="wiki-search-item" data-wiki-jump="${escapeHtml(item.entityKey)}">
+            <span>${escapeHtml(tr(item.titleZh, item.titleEn))}</span>
+            <code>${escapeHtml(item.className)}</code>
+          </button>`,
+          )
+          .join('');
+        wikiSearchResults.hidden = false;
+      }, 120);
+    },
+    { signal },
+  );
+
+  root.addEventListener(
+    'click',
+    (event) => {
+      const jump = (event.target as Element).closest<HTMLElement>('[data-wiki-jump]');
+      if (jump?.dataset.wikiJump) {
+        wikiSearchResults.hidden = true;
+        void openEntityByKey(jump.dataset.wikiJump);
+      }
+    },
+    { signal },
+  );
+
+  // Playbooks, Proposals, Direct Tools, Evolution
+  playbookButtons.forEach((btn) =>
+    btn.addEventListener(
+      'click',
+      async () => {
+        if (!engine || !engine.isReady()) return;
+        const pbId = btn.dataset.playbookBtn as PlaybookId;
+        const targetPb = await (async () => {
+          const { CITY_PLAYBOOKS } = await import('../engine/playbooks');
+          return CITY_PLAYBOOKS.find((p) => p.id === pbId);
+        })();
+        if (targetPb) {
+          setPlaying(false);
+          t = targetPb.recommendedSimTime;
+          syncTime();
+        }
+        const runRes = await engine.runPlaybook(pbId, {
+          simTime: t,
+          sources: activeSourcesSet,
+          detail,
+        });
+        activeProposal = runRes.proposal;
+        guardrailFlashRoadId =
+          runRes.proposal && !runRes.proposal.conforms
+            ? runRes.proposal.visualEffect.kind === 'guardrail_blocked'
+              ? runRes.proposal.visualEffect.roadId
+              : 14
+            : null;
+        renderAgentTrace(
+          tr(runRes.playbook.titleZh, runRes.playbook.titleEn),
+          runRes.steps,
+          tr(runRes.narrativeZh, runRes.narrativeEn),
+        );
+        renderProposalCard(runRes.proposal);
+        await openEntityByKey(runRes.focusEntityKey);
+      },
+      { signal },
+    ),
+  );
+
+  proposalCard.addEventListener(
+    'click',
+    async (event) => {
+      const target = event.target as Element;
+      const approveBtn = target.closest<HTMLButtonElement>('[data-proposal-approve]');
+      if (approveBtn?.dataset.proposalApprove && engine) {
+        approveBtn.disabled = true;
+        try {
+          const execRes = await engine.executeProposal(approveBtn.dataset.proposalApprove);
+          stateRevision = execRes.stateRevision;
+          guardrailFlashRoadId =
+            !execRes.committed && execRes.visualEffect.kind === 'guardrail_blocked'
+              ? execRes.visualEffect.roadId
+              : null;
+          renderProposalCard(activeProposal, execRes);
+          await syncVersionUi();
+          requestSnapshot(false);
+        } catch (err) {
+          renderAgentTrace(
+            tr('提案执行受阻', 'Proposal Execution Blocked'),
+            [],
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      } else if (target.closest('[data-proposal-dismiss]')) {
+        activeProposal = null;
+        guardrailFlashRoadId = null;
+        renderProposalCard(null);
+        requestSnapshot(false);
+      }
+    },
+    { signal },
+  );
+
+  directToolsEl.addEventListener(
+    'click',
+    (event) => {
+      const btn = (event.target as Element).closest<HTMLButtonElement>('[data-direct-tool]');
+      if (!btn?.dataset.directTool) return;
+      const args = btn.dataset.directArgs
+        ? (JSON.parse(btn.dataset.directArgs) as Record<string, unknown>)
+        : {};
+      void handleActionToolInvocation(btn.dataset.directTool, args);
+    },
+    { signal },
+  );
+
+  const renderEvolutionSteps = (res: CityEvolutionResult) => {
+    evoStepsEl.innerHTML = `
+      <p class="evo-msg">${escapeHtml(tr(res.messageZh, res.messageEn))}</p>
+      <ul class="evo-step-list">
+        ${res.steps
+          .map(
+            (s) => `
+          <li class="${s.passed ? 'is-pass' : 'is-fail'}">
+            <span>${s.passed ? '✓' : '✕'}</span>
+            <div>
+              <strong>${escapeHtml(tr(s.labelZh, s.labelEn))}</strong>
+              <code>${escapeHtml(s.detail)}</code>
+            </div>
+          </li>`,
+          )
+          .join('')}
+      </ul>`;
+  };
+
+  evolveV11Btn.addEventListener(
+    'click',
+    async () => {
+      if (!engine || !engine.isReady()) return;
+      evolveV11Btn.disabled = true;
+      try {
+        const res = await engine.evolveToV11(t);
+        renderEvolutionSteps(res);
+        await syncVersionUi();
+        await openEntityByKey('flood_sensor:FS-01');
+      } finally {
+        evolveV11Btn.disabled = false;
+      }
+    },
+    { signal },
+  );
+
+  switchV10Btn.addEventListener(
+    'click',
+    async () => {
+      if (!engine || !engine.isReady()) return;
+      switchV10Btn.disabled = true;
+      try {
+        const res = await engine.switchVersion('v1.0', t);
+        renderEvolutionSteps(res);
+        if (activeQueryId === 'floodRiskCorridors') {
+          activeQueryId = 'queues';
+        }
+        if (selection?.type === 'flood_sensor') {
+          select(null);
+        }
+        await syncVersionUi();
+        requestSnapshot(false);
+      } finally {
+        switchV10Btn.disabled = false;
+      }
+    },
+    { signal },
+  );
+
+  // BYOK Dialog & Prompt
+  const syncByokDialogFields = () => {
+    const cfg = loadByokConfig();
+    byokBaseUrlInput.value = cfg.baseUrl;
+    byokModelInput.value = cfg.model;
+    byokKeyInput.value = getByokApiKey();
+    byokStatusEl.textContent = '';
+  };
+
+  byokConfigBtn.addEventListener(
+    'click',
+    () => {
+      syncByokDialogFields();
+      byokDialog.showModal();
+    },
+    { signal },
+  );
+  byokCloseBtn.addEventListener('click', () => byokDialog.close(), { signal });
+  byokSaveBtn.addEventListener(
+    'click',
+    () => {
+      saveByokConfig({
+        baseUrl: byokBaseUrlInput.value,
+        model: byokModelInput.value,
+      });
+      setByokApiKey(byokKeyInput.value);
+      byokStatusEl.textContent = tr(
+        '已保存配置（Base URL 与模型已存 localStorage；API Key 仅保留在当前页面内存）。',
+        'Saved (Base URL & model in localStorage; API Key in page memory only).',
+      );
+      byokDialog.close();
+    },
+    { signal },
+  );
+  byokTestBtn.addEventListener(
+    'click',
+    async () => {
+      byokStatusEl.textContent = tr('正在测试连接…', 'Testing connection…');
+      const res = await testByokConnection({
+        baseUrl: byokBaseUrlInput.value,
+        model: byokModelInput.value,
+        apiKey: byokKeyInput.value,
+        allowLocalhostHttp: isLocalhostTestAllowed(),
+      });
+      byokStatusEl.textContent = res.message;
+    },
+    { signal },
+  );
+
+  const sendByokPrompt = async () => {
+    const promptText = byokPromptInput.value.trim();
+    if (!promptText || !engine || !engine.isReady()) return;
+    const cfg = loadByokConfig();
+    const apiKey = getByokApiKey();
+    byokSendBtn.disabled = true;
+    byokOutputEl.hidden = false;
+    byokOutputEl.textContent = tr('正在通过 BYOK 接口调用本体工具…', 'Calling BYOK OpenAI-compatible endpoint…');
+
+    try {
+      const res = await runByokAgentTurn({
+        prompt: promptText,
+        config: cfg,
+        apiKey,
+        ctx: engine.createToolContext({ simTime: t, sources: activeSourcesSet, detail }),
+        allowLocalhostHttp: isLocalhostTestAllowed(),
+      });
+
+      if (!res.ok) {
+        // Safe plain-text error + fallback suggestion
+        byokOutputEl.textContent = tr(
+          `BYOK 调用失败（已降级，不影响内置剧本）：${res.errorMessage ?? '未知错误'}。请检查 HTTPS/CORS 配置或使用上方零配置内置剧本。`,
+          `BYOK request failed (built-in playbooks still work): ${res.errorMessage ?? 'Unknown error'}. Check HTTPS/CORS settings or use the zero-key playbooks above.`,
+        );
+        return;
+      }
+
+      // Strictly use textContent to eliminate any XSS vector from LLM outputs
+      byokOutputEl.textContent = res.replyText;
+      renderAgentTrace(
+        tr(`BYOK 模型工具轨迹（${res.rounds} 轮）`, `BYOK Tool Trace (${res.rounds} rounds)`),
+        res.steps,
+        res.replyText,
+      );
+      if (res.proposal) {
+        activeProposal = res.proposal;
+        renderProposalCard(res.proposal);
+      }
+      if (selection) {
+        await engine.appendAgentNote({
+          entityKey: selectionToEntityKey(selection as WikiSelection),
+          simTime: t,
+          authorLabel: `BYOK Agent (${cfg.model})`,
+          titleZh: 'BYOK 智能体分析备注',
+          titleEn: 'BYOK Agent Note',
+          bodyText: res.replyText,
+        });
+        requestSnapshot(false);
+      }
+    } finally {
+      byokSendBtn.disabled = false;
+    }
+  };
+
+  byokSendBtn.addEventListener('click', () => void sendByokPrompt(), { signal });
+  byokPromptInput.addEventListener(
+    'keydown',
+    (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        void sendByokPrompt();
+      }
+    },
+    { signal },
+  );
+
+  // Playback & Time Axis
   playButton.addEventListener('click', () => setPlaying(!playing), { signal });
   speedButtons.forEach((button) =>
     button.addEventListener(
@@ -1485,7 +1479,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       try {
         localStorage.setItem(NIGHT_KEY, nightView ? 'on' : 'off');
       } catch {
-        // Ignore storage errors in private browsing mode.
+        // Ignore storage errors
       }
     },
     { signal },
@@ -1513,7 +1507,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     try {
       localStorage.setItem(HINT_KEY, '1');
     } catch {
-      // Ignore storage errors.
+      // Ignore storage errors
     }
   };
   const showHint = () => {
@@ -1547,28 +1541,31 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     .addEventListener('click', () => setView('layers'), { signal });
   root.querySelector('[data-city-hint-close]')!.addEventListener('click', dismissHint, { signal });
 
+  // Guided Tour
   interface TourStep extends CityTourStep {
     title: string;
     text: string;
     duration: number;
     enter(): void;
   }
-  const byId = (id: CityQuery['id']) => queries.find((q) => q.id === id)!;
+  const byId = (id: CityQueryId) => id;
   const firstTarget = (): FocusTarget | undefined => {
-    const result = active.run({ t, sources, detail });
-    const i = result.rows.findIndex((row, k) => row.hit && focusFor(active, row) && k >= 0);
-    return i >= 0 ? (focusFor(active, result.rows[i]) ?? undefined) : undefined;
+    const classic = classicQueries.find((q) => q.id === activeQueryId);
+    if (!classic) return undefined;
+    const result = classic.run({ t, sources: activeSourcesSet, detail });
+    const i = result.rows.findIndex((row) => row.hit && focusFor(activeQueryId, row));
+    return i >= 0 ? (focusFor(activeQueryId, result.rows[i]) ?? undefined) : undefined;
   };
   const setAllSources = () => {
-    sources = new Set(ALL_SOURCES);
+    activeSourcesSet = new Set(ALL_SOURCES);
     syncSources();
   };
   const TOUR: TourStep[] = [
     {
-      title: tr('街区与数据源', 'The district and its data sources'),
+      title: tr('街区与动态本体', 'The District & Dynamic Ontology'),
       text: tr(
-        '示例模拟一座虚构街区一周的运行：车辆在道路上行驶，居民通勤、乘车与消费，每天的天气各不相同。这些活动分别由八个相互独立的系统记录。',
-        'The example simulates one week in a fictional district: vehicles move along the roads, residents commute, ride and shop, and the weather differs from day to day. Eight independent systems record these activities separately.',
+        '示例在浏览器内置 PostgreSQL (PGlite WASM) 中运行八大城市数据源与实时动作引擎。点击任意 3D 对象即可查看实时实体维基 (Entity Wiki)。',
+        'This twin runs 8 PostgreSQL schemas and a kinetic action engine inside PGlite WASM. Click any 3D object to open its live Entity Wiki.',
       ),
       duration: 9,
       enter() {
@@ -1581,61 +1578,22 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     },
     {
       marker: tr('红灯前排队', 'Queue at a red light'),
-      title: tr('交通时序', 'Traffic time series'),
+      title: tr('交通时序与参数化 SQL', 'Traffic & Parameterized SQL'),
       text: tr(
-        '交通时序每 5 秒记录一次信号相位与车辆位置，路口名称存放在城市基础数据中。查询“红灯前排队 3 辆车以上的路口”需要同时访问这两个数据源。',
-        'The traffic time series records signal phases and vehicle positions every 5 seconds, while intersection names are stored in the base city data. The query for intersections with three or more vehicles queued at a red light accesses both sources.',
+        '交通信号配时与路口元数据实时存放在 PGlite 中；执行动作优化绿灯配时后，这里的排队查询会立刻更新。',
+        'Signal phases and intersection data live in PGlite; adjusting signal timing immediately updates these queue results.',
       ),
       duration: 10,
       enter() {
         showQuery(byId('queues'));
-        const focus = firstTarget();
-        scene?.tour({ focus, marker: this.marker });
-      },
-    },
-    {
-      marker: tr('温湿度传感器', 'Temperature sensor'),
-      title: tr('传感器与气象', 'Sensors and weather'),
-      text: tr(
-        '物联网平台中的温湿度传感器只记录编号与坐标，气象站观测存放在气象数据源中。查询将每个传感器的读数与相邻传感器及气象站比较，识别读数异常的传感器。',
-        'Temperature and humidity sensors on the IoT platform record only an ID and coordinates; weather station observations are kept in the weather source. The query compares each reading with neighbouring sensors and the weather station to identify sensors with anomalous readings.',
-      ),
-      duration: 10,
-      enter() {
-        showQuery(byId('sensorAnomaly'));
         scene?.tour({ focus: firstTarget(), marker: this.marker });
       },
     },
     {
-      marker: tr('客流 + 销售', 'Footfall + sales'),
-      title: tr('商店的客流与销售', 'Shop footfall and sales'),
+      title: tr('四层 VKG 架构视图', '4-Layer VKG Stack'),
       text: tr(
-        '客流计数器属于物联网平台，订单数存放在商户系统中，降雨记录在气象观测中。三者按建筑编号与时间对齐后，可以得出降雨时客流下降最多的商店。',
-        'Footfall counters belong to the IoT platform, order counts are stored in the merchant system, and rainfall is recorded in the weather observations. Aligned by building ID and time, the three sources identify the shops whose footfall drops most when it rains.',
-      ),
-      duration: 10,
-      enter() {
-        showQuery(byId('rainFootfall'));
-        scene?.tour({ focus: firstTarget(), marker: this.marker });
-      },
-    },
-    {
-      title: tr('分布在五个数据源中的人物记录', 'Records of one person across five sources'),
-      text: tr(
-        '虚构居民的住址存放在社区应用中，雇佣关系与考勤存放在企业系统中，乘车与消费记录分别存放在出行服务与商户系统中。这些系统使用统一的居民编号，映射将各条记录关联到同一个 IRI，形成该居民当天的完整行程。',
-        'A fictional resident’s address is stored in the community app, employment and attendance in the company system, and rides and purchases in the mobility service and the merchant system. These systems share a resident ID, so the mappings link every record to the same IRI and yield the resident’s complete itinerary for the day.',
-      ),
-      duration: 11,
-      enter() {
-        showQuery(byId('persona'));
-        scene?.tour({ focus: firstTarget() });
-      },
-    },
-    {
-      title: tr('分层视图', 'The layered view'),
-      text: tr(
-        '分层视图从另一个角度呈现同一条查询：底层为八个数据源，其上依次为映射、虚拟知识图谱与本体。结果中的每个实体都连接到描述它的数据源。',
-        'The layered view presents the same query from another angle: the eight sources form the bottom layer, followed by the mappings, the virtual knowledge graph and the ontology. Each entity in the result is connected to the sources that describe it.',
+        '底层为八个独立 Schema（演进至 v1.1 后新增 hydro_ext），经映射汇入虚拟知识图谱与顶层本体。',
+        'Bottom source schemas (plus hydro_ext in v1.1) map into the Virtual Knowledge Graph and Ontology layers above.',
       ),
       duration: 9,
       enter() {
@@ -1645,83 +1603,16 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       },
     },
     {
-      layer: 'data',
-      marker: tr('8 个数据源', '8 data sources'),
-      title: tr('数据源层', 'Source layer'),
+      title: tr('开始自由探索', 'Explore Further'),
       text: tr(
-        '每个圆柱代表一个独立的数据库，标签为其在联邦查询引擎中的 catalog 名。VKG 不复制数据，查询时直接访问各数据源。点击圆柱可查看其表结构与映射。',
-        'Each cylinder represents an independent database, labelled with its catalog name in the federated query engine. The VKG copies no data and accesses each source at query time. Click a cylinder to view its tables and mappings.',
-      ),
-      duration: 10,
-      enter() {
-        scene?.tour({ layer: 'data', marker: this.marker });
-      },
-    },
-    {
-      layer: 'mapping',
-      marker: tr('映射', 'Mappings'),
-      title: tr('映射层', 'Mapping layer'),
-      text: tr(
-        '映射将各数据源的表转换为统一的词汇：SQL 查询选取记录，IRI 模板为记录命名。交通时序中的车牌与企业系统中的停车许可生成相同的 :vehicle/{plate}，因而指向同一辆车。',
-        'Mappings translate each source’s tables into a shared vocabulary: an SQL query selects the records and an IRI template names them. A plate in the traffic time series and a parking permit in the company system produce the same :vehicle/{plate} and therefore refer to the same vehicle.',
-      ),
-      duration: 10,
-      enter() {
-        scene?.tour({ layer: 'mapping', marker: this.marker });
-      },
-    },
-    {
-      layer: 'graph',
-      marker: tr('同一 IRI 汇合', 'Same IRI, one entity'),
-      title: tr('虚拟知识图谱层', 'Virtual knowledge graph layer'),
-      text: tr(
-        '映射生成的实体位于这一层。连接多条彩色连线的节点由多个数据源共同描述，例如企业系统中的员工与交通时序中的车辆在图谱中相互关联。',
-        'Entities produced by the mappings reside on this layer. A node with several coloured links is described by multiple sources; for example, an employee from the company system is connected to a vehicle from the traffic time series.',
-      ),
-      duration: 11,
-      enter() {
-        scene?.tour({ layer: 'graph', marker: this.marker });
-      },
-    },
-    {
-      layer: 'ontology',
-      marker: tr('类与子类', 'Classes and subclasses'),
-      title: tr('本体层', 'Ontology layer'),
-      text: tr(
-        '本体定义类以及类之间的关系：员工是人的子类，公交车与出租车是运营车辆的子类。查询基于这些类编写，查询上位类时，子类的实例通过推理一并返回。点击类可查看其定义与来源。',
-        'The ontology defines classes and their relations: employee is a subclass of person, and buses and taxis are subclasses of service vehicle. Queries are written over these classes, and querying a superclass also returns instances of its subclasses through reasoning. Click a class to view its definition and sources.',
-      ),
-      duration: 10,
-      enter() {
-        scene?.tour({ layer: 'ontology', marker: this.marker });
-      },
-    },
-    {
-      layer: 'overview',
-      title: tr('断开数据源后的结果', 'Results after disconnecting a source'),
-      text: tr(
-        '断开企业与门禁系统后，员工与车牌的对应关系不再可用，“开车上班的员工”查询无法回答，图谱中的相应连线随之消失。VKG 的查询结果取决于当前接入的数据源。',
-        'With the company and access system disconnected, the link between employees and plates is no longer available: the query for employees who drive to work cannot be answered, and the corresponding links disappear from the graph. VKG query results depend on the sources currently connected.',
-      ),
-      duration: 10,
-      enter() {
-        sources = new Set(ALL_SOURCES.filter((id) => id !== 'hr'));
-        syncSources();
-        refresh();
-        scene?.tour({ layer: 'overview' });
-      },
-    },
-    {
-      title: tr('继续探索', 'Explore further'),
-      text: tr(
-        '左侧列出 11 条查询。在城市视图中点击建筑、车辆或行人，可查看其在各数据源中的记录；在分层视图中点击数据源、层或类，可查看相应介绍。',
-        'The 11 queries are listed on the left. In the city view, click a building, vehicle or person to view its records in each source; in the layered view, click a source, layer or class to view its description.',
+        '可点击右侧“市立医院”打开 Entity Wiki，到左侧“智能体与动作”运行安全优化或触发 SHACL 护栏拦截，并在“演进与审计”一键演进至 v1.1。',
+        'Click City Hospital on the right for its Entity Wiki, run Agent playbooks or SHACL guardrails on the left, and evolve v1.0 → v1.1 live.',
       ),
       duration: 0,
       enter() {
         setAllSources();
         setView('city');
-        refresh();
+        requestSnapshot(false);
         scene?.tour({ layer: 'overview' });
       },
     },
@@ -1752,8 +1643,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     infoTarget = null;
     select(null);
     scene?.setInsets(insets());
-    root.querySelector<HTMLElement>('[data-tour-step]')!.textContent =
-      `${index + 1} / ${TOUR.length}`;
+    root.querySelector<HTMLElement>('[data-tour-step]')!.textContent = `${index + 1} / ${TOUR.length}`;
     root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = step.title;
     root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = step.text;
     tourPrev.disabled = index === 0;
@@ -1776,7 +1666,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       localStorage.setItem(TOUR_KEY, '1');
       localStorage.setItem(HINT_KEY, '1');
     } catch {
-      // Ignore storage errors.
+      // Ignore storage errors
     }
     layersButton.classList.remove('is-new');
     hint.hidden = true;
@@ -1786,7 +1676,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     tourBox.hidden = true;
     scene?.tour(null);
     setAllSources();
-    refresh();
+    requestSnapshot(false);
     scene?.setInsets(insets());
     scene?.resetView();
   };
@@ -1920,6 +1810,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   window.__CITY_DEBUG__ = {
     ready: false,
+    dbReady: false,
     endTour,
     setView,
     setNightView(value) {
@@ -1931,17 +1822,48 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     setDay,
     setTimeOfDay,
     setQuery(id) {
-      const q = queries.find((item) => item.id === id);
-      if (q) showQuery(q);
+      showQuery(id);
     },
     setCameraPose(pos, target) {
       scene?.setCameraPose(pos, target);
+    },
+    getCameraPose() {
+      return scene ? scene.getCameraPose() : null;
     },
     getPickScreenPoint(sel) {
       return scene ? scene.getPickScreenPoint(sel) : null;
     },
     getMetrics() {
       return scene ? scene.getMetrics() : null;
+    },
+    async openWiki(entityKey) {
+      await openEntityByKey(entityKey);
+    },
+    getVersion() {
+      return activeVersion;
+    },
+    getStateRevision() {
+      return stateRevision;
+    },
+    async getAuditChain() {
+      if (!engine || !engine.isReady()) return { records: [], verification: { valid: true, length: 0 } };
+      return engine.listAudit(50);
+    },
+    async evolveToV11() {
+      if (!engine) throw new Error('CityEngine not initialized');
+      const res = await engine.evolveToV11(t);
+      renderEvolutionSteps(res);
+      await syncVersionUi();
+      requestSnapshot(false);
+      return res;
+    },
+    async switchVersion(v) {
+      if (!engine) throw new Error('CityEngine not initialized');
+      const res = await engine.switchVersion(v, t);
+      renderEvolutionSteps(res);
+      await syncVersionUi();
+      requestSnapshot(false);
+      return res;
     },
     getActiveState() {
       return {
@@ -1950,21 +1872,67 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         view,
         nightView,
         playing,
-        queryId: active.id,
-        sources: [...sources],
+        queryId: activeQueryId,
+        sources: [...activeSourcesSet],
         selection,
+        activeVersion,
+        stateRevision,
       };
     },
   };
 
-  // Lazy load 3D scene
+  // Boot PGlite asynchronously right after 3D first paint so first frame renders immediately
+  let dbBootStarted = false;
+  let dbFallbackTimer = 0;
+  const startDbBoot = () => {
+    if (dbBootStarted || signal.aborted) return;
+    dbBootStarted = true;
+    window.clearTimeout(dbFallbackTimer);
+    void bootDatabase();
+  };
+
+  const bootDatabase = async () => {
+    const stageLabels: Record<string, string> = {
+      'pglite:creating': tr('正在加载 PGlite WASM…', 'Loading PGlite WASM…'),
+      'pglite:ready': tr('正在建表 8 源 Schema…', 'Building 8-Schema DB…'),
+      'pglite:executing-ddl': tr('正在初始化多 Schema DDL…', 'Initializing DDL…'),
+      'pglite:executing-seed': tr('正在注入城市 7 天数据…', 'Seeding 7-day urban data…'),
+      'city:hydrating-day0': tr('正在准备当日事件索引…', 'Hydrating Day 0 events…'),
+      'city:shacl-selftest': tr('正在校验 SHACL 护栏…', 'Checking SHACL guardrails…'),
+      'city:ready': tr('v1.0 · PGlite 就绪', 'v1.0 · PGlite Ready'),
+    };
+    try {
+      const { createCityEngine } = await import('../engine/cityEngine');
+      if (signal.aborted) return;
+      const created = createCityEngine({
+        onProgress: (st) => {
+          if (stageLabels[st]) dbStatusPill.textContent = stageLabels[st];
+        },
+      });
+      await created.init();
+      if (signal.aborted) {
+        await created.close();
+        return;
+      }
+      engine = created;
+      if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.dbReady = true;
+      await syncVersionUi();
+      requestSnapshot(false);
+    } catch (err) {
+      console.error('[city] PGlite boot failed:', err);
+      dbStatusPill.textContent = tr('PGlite 初始化异常（回退只读模式）', 'PGlite error (read-only fallback)');
+    }
+  };
+
+  // Lazy load 3D scene immediately on stage intersection
   const loadScene = async () => {
     if (!webglAvailable()) {
       stage.classList.add('is-fallback');
       status.textContent = tr(
-        '当前环境不支持 WebGL，三维场景不可用；查询、数据源开关与时间轴仍可使用。',
-        'WebGL is not available, so the 3D scene cannot be shown; queries, source switches and the timeline still work.',
+        '当前环境不支持 WebGL，三维场景不可用；查询、Wiki、智能体与演进仍可使用。',
+        'WebGL is not available, so the 3D scene cannot be shown; queries, Wiki, Agent & evolution still work.',
       );
+      startDbBoot();
       return;
     }
     status.textContent = tr('正在加载三维场景…', 'Loading the 3D scene…');
@@ -1975,16 +1943,18 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         viewport,
         pinLayer,
         { onSelect: select, onInfo: openInfo },
-        { view, reducedMotion: reduced, t, sources, detail, nightView },
+        { view, reducedMotion: reduced, t, sources: activeSourcesSet, detail, nightView },
       );
       stage.classList.add('is-ready');
       status.textContent = '';
       scene.setInsets(insets());
       scene.resetView();
       scene.setTime(t, playing, speed);
+      if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       lastSelectionKey = '';
-      refresh(true);
+      requestSnapshot(true);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
+      requestAnimationFrame(() => startDbBoot());
       if (!reduced) setPlaying(true);
       if (tourSeen()) tourTimer = window.setTimeout(showHint, 1500);
       else tourTimer = window.setTimeout(() => !signal.aborted && touring < 0 && showTourStep(0), 600);
@@ -1992,11 +1962,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       console.error(error);
       stage.classList.add('is-fallback');
       status.textContent = tr(
-        '三维场景加载失败；查询、数据源开关与时间轴仍可使用。',
-        'The 3D scene failed to load; queries, source switches and the timeline still work.',
+        '三维场景加载失败；查询、Wiki、数据源开关与时间轴仍可使用。',
+        'The 3D scene failed to load; queries, Wiki, source switches and the timeline still work.',
       );
+      startDbBoot();
     }
   };
+
+  dbFallbackTimer = window.setTimeout(startDbBoot, 2500);
 
   const loader = new IntersectionObserver(
     ([entry]) => {
@@ -2010,16 +1983,19 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   signal.addEventListener('abort', () => {
     cancelAnimationFrame(frame);
+    window.clearTimeout(dbFallbackTimer);
     if (nativeFullscreen()) void (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
     document.documentElement.classList.remove('geo-locked');
     loader.disconnect();
     resizeObserver.disconnect();
     scene?.dispose();
     scene = null;
+    void engine?.close();
+    engine = null;
     if (window.__CITY_DEBUG__) delete window.__CITY_DEBUG__;
   });
 
   root.setAttribute('data-ready', '');
   syncViewButton();
-  showQuery(active);
+  showQuery(activeQueryId);
 }

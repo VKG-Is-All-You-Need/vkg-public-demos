@@ -1,6 +1,9 @@
 import type { Lang } from './i18n';
 import { escapeHtml } from 'vkg-3d-layers';
 import { renderIcon, renderWeatherIcon } from './city/icons';
+import { HERO_WIKI_SHORTCUTS } from './engine/cityWiki';
+import { CITY_PLAYBOOKS } from './engine/playbooks';
+import { CITY_SEMANTIC_BUNDLES } from './engine/semanticBundles';
 import { dayMarkers } from './lib/city/calendar';
 import { CITY_MAPPING, CITY_ONTOLOGY, cityQueries, queryGroups } from './lib/city/queries';
 import { ALL_SOURCES, SOURCES } from './lib/city/sources';
@@ -18,6 +21,7 @@ export function renderCityPage(lang: Lang): string {
   const initialDay = dayOf(first.suggest);
   const observation = observationAt(first.suggest);
   const heroArtUrl = new URL(`${import.meta.env.BASE_URL}art/hero-city.webp`, document.baseURI).href;
+  const v10Bundle = CITY_SEMANTIC_BUNDLES['v1.0'];
 
   const variants = queries.flatMap((query, i) => [
     { query, index: i, variant: 'aggregate' as const, text: query.text },
@@ -36,56 +40,55 @@ export function renderCityPage(lang: Lang): string {
       assetsCreditPrefix: '三维模型资产：',
       assetsCreditLicense: '（CC0-1.0 公共领域许可）',
       title: 'VKG × 城市数据融合',
-      label: '交互示例',
+      label: 'Browser-Native PGlite WASM · Dynamic Ontology × LLM Wiki',
       description:
-        '城市基础数据、交通时序、出行服务、物联网平台、气象观测、商户系统、企业门禁与社区应用是八个独立的数据源。VKG 用一个本体统一描述它们，查询时直接访问各个数据源。示例覆盖一周七天，每天的天气不同，居民开车、坐公交、打车与购物都留下记录：切换日期、拖动时间轴查看动态数据，开关数据源比较融合与分离的结果。',
+        '点击任意 3D 建筑、车辆、路口或泵站，即可打开它融合了八源数据的实时“实体维基（Entity Wiki）”与时间趋势图；拖动一周时间轴、运行本体分析函数、批准或触发 SHACL 安全护栏拦截高危越权，并可一键在线演进本体（v1.0 → v1.1 接入内涝水位传感器）。底层在浏览器内运行真实多 Schema PostgreSQL（PGlite WASM）。',
       scene: '交互场景',
       footnote:
-        '示例中的街区、车辆、客流、传感器读数、天气与人物均为虚构，由固定随机种子生成；8 个数据源均在浏览器内仿真运行，查询结果由前端 TypeScript 引擎实时计算，下方联邦 SQL 为示意改写。',
-      rewriteTitle: '查询如何改写',
+        '街区、车辆、传感器、天气与人物均由固定随机种子在浏览器本地生成，PGlite 内存数据库随页面刷新重置；8 个业务 Schema 与操作审计在浏览器内真实执行 SQL、W3C SHACL 护栏与 SHA-256 PROV-O 哈希链。',
+      evidenceSummary: '底层技术证据（点击展开：PGlite 参数化 SQL、OWL 本体、R2RML 映射、SHACL 护栏与 PROV-O 审计链）',
+      rewriteTitle: '实时查询执行与语义映射',
       rewriteDescription:
-        '左侧为面向本体的 SPARQL 查询，右侧为改写后经联邦查询引擎（如 Trino）分发到各数据源的 SQL。表名前缀即数据源的 catalog。代码省略了前缀声明。',
+        '展示当前查询在 PGlite WASM 中实际执行的参数化 SQL（browser-pglite-parameterized-sql），以及对应的声明式 SPARQL 与联邦映射参考。',
       detail: '明细',
       aggregate: '聚合',
-      sqlLabel: '联邦 SQL（简化）',
-      sourcesTitle: '八个数据源',
+      sqlLabel: '联邦 SQL（参考改写）',
+      sourcesTitle: '八个独立数据源 + 动态操作层',
       sourcesDescription:
-        '每个数据源由不同的系统维护，结构与更新频率各不相同。联邦查询引擎为每个数据源提供一个 catalog，Ontop 通过它访问全部数据。',
+        '每个数据源对应 PostgreSQL 中一个独立 Schema（gis, traffic, mobility, iot, weather, commerce, hr, community），外加 ops（实时动作状态与索引时序）与 audit（PROV-O 链），v1.1 在线演进动态新增 hydro_ext。',
       refresh: '更新：',
-      mappingTitle: '映射与本体',
+      mappingTitle: '动态本体、R2RML 映射与 W3C SHACL 护栏',
       mappingDescription:
-        '融合的关键在映射：社区应用与企业系统中的居民记录使用同一个 IRI 模板 :person/{id}，在图谱中自动汇合为同一个实体；客流计数器与商户系统通过 building_id 汇合到同一家店；停车许可把车牌对应到员工，车牌又出现在交通时序中；温湿度读数与气象站观测都归入 sosa:Observation，可以在同一条查询中比较。',
-      mappingLabel: 'Ontop 映射（节选）',
-      ontologyLabel: '本体（Turtle，节选）',
-      pointsTitle: '要点',
+        '当前加载的声明式语义包文件（可直接用于校验事务候选状态），随 v1.0 ↔ v1.1 在线演进实时切换。',
+      mappingLabel: 'R2RML / Ontop 映射',
+      ontologyLabel: 'OWL 本体（Turtle）',
+      shaclLabel: 'W3C SHACL 安全护栏（shapes.ttl）',
+      schemaLabel: 'PGlite 运行时 Schema 内省（information_schema）',
+      liveSqlLabel: '当前查询实际执行的 PGlite 参数化 SQL',
+      pointsTitle: '30 秒理解 Dynamic Ontology × LLM Wiki',
       points: [
         [
+          'sparkles',
+          '1. 活的实体维基 (Entity Wiki)',
+          '点击 3D 对象即生成实时维基档案：自动汇总 YAML 本体身份、PGlite 实时指标与时序微折线图、双向 [[WikiLinks]] 跳转以及不可篡改的操作笔记。',
+        ],
+        [
           'rotate',
-          '查询时访问最新数据',
-          'VKG 不做物化，每次查询都直接访问各数据源。信号相位与车辆位置每 5 秒更新，查询结果随之变化，不需要同步或重建图谱。',
+          '2. 有护栏的动态动作 (Kinetic + SHACL)',
+          '不仅能查询，还能执行“优化信号灯 / 启泵排涝 / 急救绿波”。所有写入先在真实事务中预演并过 W3C SHACL 护栏；企图封闭医院唯一急救通道将被瞬间回滚并留下拒绝审计。',
         ],
         [
           'layers',
-          '统一的 IRI 实现融合',
-          '不同系统中的记录只要映射到同一个 IRI，就是图谱中的同一个实体。单个数据源回答不了的问题，在融合后的图谱上可以直接查询。',
-        ],
-        [
-          'database',
-          '映射决定可见范围',
-          '映射可以只暴露门禁的小时汇总，而不暴露逐人记录。人物相关查询默认展示聚合结果，数据本身仍留在源系统中。',
+          '3. 单事务在线演进 (v1.0 → v1.1)',
+          '无需停机重建数据库：单事务创建 hydro_ext 内涝监测表、运行 SHACL 正反双例自检并热切换本体，3D 场景、Wiki 与智能体工具栏实时长出新能力。',
         ],
       ] as const,
-      readingTitle: '延伸阅读',
+      readingTitle: '延伸阅读与标准',
       reading: [
         ['Ontop VKG', '开源虚拟知识图谱（OBDA）系统文档', 'https://ontop-vkg.org/'],
-        ['W3C SOSA/SSN', '传感器与观测本体', 'https://www.w3.org/TR/vocab-ssn/'],
-        ['W3C OWL-Time', '时间本体', 'https://www.w3.org/TR/owl-time/'],
-        ['OGC GeoSPARQL 1.1', '空间查询标准', 'https://docs.ogc.org/is/22-047r1/22-047r1.html'],
-        [
-          'VKG × 城市原型页',
-          'VKG-Is-All-You-Need 原始交互示例页',
-          'https://vkg-is-all-you-need.github.io/examples/city/',
-        ],
+        ['W3C SHACL', 'RDF 图形约束与安全护栏规范', 'https://www.w3.org/TR/shacl/'],
+        ['W3C PROV-O', '溯源与审计链本体', 'https://www.w3.org/TR/prov-o/'],
+        ['W3C SOSA/SSN', '传感器、观测与执行器本体', 'https://www.w3.org/TR/vocab-ssn/'],
       ] as const,
     },
     en: {
@@ -99,60 +102,55 @@ export function renderCityPage(lang: Lang): string {
       assetsCreditPrefix: '3D Model Assets: ',
       assetsCreditLicense: ' (CC0-1.0 Public Domain)',
       title: 'VKG × Urban data fusion',
-      label: 'Example',
+      label: 'Browser-Native PGlite WASM · Dynamic Ontology × LLM Wiki',
       description:
-        'Base city data, a traffic time series, a mobility service, an IoT platform, weather observations, a merchant system, companies and access control, and a community app are eight independent data sources. A VKG describes them with a single ontology and accesses each source directly at query time. The example covers seven days with different weather each day, and residents leave records as they drive, take the bus, order rides and shop: switch days and drag the timeline to view dynamic data, and switch sources on and off to compare fused and separate results.',
+        'Click any 3D building, road, intersection, ambulance, or pump to open its live Entity Wiki dossier with YAML ontology metadata, real PGlite time-series sparklines, and bidirectional [[WikiLinks]]. Scrub the 7-day timeline, run Agent playbooks or guardrailed actions, and evolve the ontology live (v1.0 → v1.1 flood sensors).',
       scene: 'Interactive scene',
       footnote:
-        'The district, vehicles, footfall, sensor readings, weather and people are fictional and generated from a fixed random seed; all 8 sources are simulated in-browser by the TypeScript engine and the SQL blocks below are illustrative rewrites.',
-      rewriteTitle: 'How queries are rewritten',
+        'Fictional district simulated deterministically in-browser over an in-memory PGlite WASM multi-schema PostgreSQL database (session resets on reload). Actions run real transactions, W3C SHACL validation, and SHA-256 PROV-O hash chaining.',
+      evidenceSummary: 'Technical Evidence (click to expand: PGlite Parameterized SQL, OWL Ontology, R2RML Mappings, SHACL Shapes & PROV-O Chain)',
+      rewriteTitle: 'Live Query Provenance & Semantic Rewrites',
       rewriteDescription:
-        'On the left is the SPARQL query over the ontology; on the right is the SQL that a federated query engine (such as Trino) dispatches to the sources after rewriting. The table prefix is the catalog of each source. Prefix declarations are omitted.',
+        'Shows the actual parameterized SQL executed in PGlite (browser-pglite-parameterized-sql) alongside illustrative SPARQL and federated SQL references.',
       detail: 'Detail',
       aggregate: 'Aggregate',
-      sqlLabel: 'Federated SQL (simplified)',
-      sourcesTitle: 'Eight data sources',
+      sqlLabel: 'Federated SQL (reference)',
+      sourcesTitle: 'Eight Data Sources + Operational Layer',
       sourcesDescription:
-        'Each source is maintained by a different system, with its own structure and update frequency. The federated query engine exposes each source as a catalog, through which Ontop accesses all the data.',
+        'Each urban source maps to an isolated PostgreSQL schema (gis, traffic, mobility, iot, weather, commerce, hr, community), joined by ops (live kinetic state & indexed time-series) and audit (PROV-O chain). v1.1 online evolution adds hydro_ext.',
       refresh: 'Updated: ',
-      mappingTitle: 'Mappings and ontology',
+      mappingTitle: 'Dynamic Ontology, R2RML Mappings & W3C SHACL Guardrails',
       mappingDescription:
-        'Fusion happens in the mappings: resident records in the community app and the company system use the same IRI template :person/{id} and merge into one entity in the graph; footfall counters and the merchant system meet at the same shop through building_id; parking permits link plates to employees, and the plates appear in the traffic time series; temperature and humidity readings and weather station observations are both sosa:Observation and can be compared in one query.',
-      mappingLabel: 'Ontop mappings (excerpt)',
-      ontologyLabel: 'Ontology (Turtle, excerpt)',
-      pointsTitle: 'Key points',
+        'Active semantic bundle artifacts evaluated inside transactions; hot-switches cleanly during v1.0 ↔ v1.1 evolution.',
+      mappingLabel: 'R2RML / Ontop Mappings',
+      ontologyLabel: 'OWL Ontology (Turtle)',
+      shaclLabel: 'W3C SHACL Guardrails (shapes.ttl)',
+      schemaLabel: 'Live PGlite Schema Introspection (information_schema)',
+      liveSqlLabel: 'Actual Parameterized PGlite SQL for Active Query',
+      pointsTitle: 'Dynamic Ontology × LLM Wiki in 30 Seconds',
       points: [
         [
+          'sparkles',
+          '1. Live Entity Wiki Dossiers',
+          'Click any 3D object to open its live Wiki page: YAML frontmatter, PGlite sparklines, bidirectional [[WikiLinks]] that fly the 3D camera, and compounding operational notes.',
+        ],
+        [
           'rotate',
-          'Queries see the latest data',
-          'A VKG materializes nothing; every query accesses the sources directly. Signal phases and vehicle positions update every 5 seconds and query results follow, with no synchronization or graph rebuild.',
+          '2. Guardrailed Kinetic Actions',
+          'Go beyond read-only dashboards: run Functions and propose safe Actions. Every write runs a real transaction dry-run + W3C SHACL check; blocking the hospital lifeline triggers automatic rollback & rejection audit.',
         ],
         [
           'layers',
-          'Shared IRIs enable fusion',
-          'Records from different systems that map to the same IRI are the same entity in the graph. Questions no single source can answer can be queried directly on the fused graph.',
-        ],
-        [
-          'database',
-          'Mappings decide what is visible',
-          'A mapping can expose hourly access-control totals without exposing individual records. Queries about people show aggregates by default, and the data itself stays in the source systems.',
+          '3. Single-Transaction v1.0 → v1.1 Evolution',
+          'Onboard hydro_ext urban flood sensors inside one atomic transaction with SHACL positive/negative self-tests—immediately unlocking new 3D beacons, Wiki templates, and Agent tools.',
         ],
       ] as const,
-      readingTitle: 'Further reading',
+      readingTitle: 'Further Reading & Standards',
       reading: [
         ['Ontop VKG', 'Virtual Knowledge Graph (OBDA) system documentation', 'https://ontop-vkg.org/'],
-        ['W3C SOSA/SSN', 'Sensor and observation ontology', 'https://www.w3.org/TR/vocab-ssn/'],
-        ['W3C OWL-Time', 'Time ontology', 'https://www.w3.org/TR/owl-time/'],
-        [
-          'OGC GeoSPARQL 1.1',
-          'Spatial query standard',
-          'https://docs.ogc.org/is/22-047r1/22-047r1.html',
-        ],
-        [
-          'VKG × Urban Fusion Source',
-          'Original VKG-Is-All-You-Need interactive example',
-          'https://vkg-is-all-you-need.github.io/en/examples/city/',
-        ],
+        ['W3C SHACL', 'Shapes Constraint Language specification', 'https://www.w3.org/TR/shacl/'],
+        ['W3C PROV-O', 'Provenance ontology for auditable actions', 'https://www.w3.org/TR/prov-o/'],
+        ['W3C SOSA/SSN', 'Sensor, Observation, Sample, and Actuator ontology', 'https://www.w3.org/TR/vocab-ssn/'],
       ] as const,
     },
   }[lang];
@@ -161,6 +159,7 @@ export function renderCityPage(lang: Lang): string {
     zh: {
       days: '日期',
       humidity: '湿度',
+      dbBoot: '正在启动 PGlite WASM…',
       queries: '示例查询',
       groups: '查询分组',
       people: '人物数据',
@@ -168,12 +167,12 @@ export function renderCityPage(lang: Lang): string {
       aggregate: '聚合',
       detail: '明细（虚构）',
       results: '结果',
-      sources: '数据源',
+      sources: '数据源与实体导览',
       connected: `${SOURCES.length} / ${SOURCES.length} 已接入`,
       need: '需要',
       presetsLabel: '快捷组合',
       presets: ['全部接入', '只接 GIS', '交通 + 气象', '人与出行'],
-      sourcesHint: '关闭某个数据源，看看哪些结果会消失或退化。标记“需要”的是当前查询依赖的数据源。',
+      sourcesHint: '关闭数据源观察查询降级；安全护栏始终直接读取事务内真实数据库状态。',
       time: '模拟时间',
       play: '播放',
       speed: '播放速度',
@@ -185,7 +184,7 @@ export function renderCityPage(lang: Lang): string {
       reset: '复位视角',
       fullscreen: '全屏',
       hintTitle: '分层视图',
-      hint: '查询结果按来源分层展示：底层是八个独立的数据源，经映射汇入虚拟知识图谱，顶层是本体。由多个数据源描述的同一实体在图谱层合并为一个节点。',
+      hint: '查询结果按来源分层展示：底层是八个独立的数据源，经映射汇入虚拟知识图谱，顶层是本体。',
       hintGo: '查看分层视图',
       hintLater: '稍后再看',
       about: '介绍',
@@ -194,10 +193,34 @@ export function renderCityPage(lang: Lang): string {
       tourPrev: '上一步',
       tourNext: '下一步',
       tourSkip: '跳过导览',
+      tabQueries: '查询洞察',
+      tabAgent: '智能体与动作',
+      tabEvolution: '演进与审计',
+      wikiSearchPh: '搜索实体打开 Wiki（医院 / 路段 / 泵站…）',
+      wikiShortcuts: '核心业务链实体 Wiki',
+      playbooksHead: '零配置内置智能体剧本（Unified Tool Registry）',
+      byokHead: '自备模型对话 (BYOK · OpenAI 兼容)',
+      byokConfigBtn: '配置接口 / Key',
+      byokPromptPh: '输入自然语言调度指令，例如：检查医院周边拥堵并给出安全建议…',
+      byokSend: '发送指令',
+      evolutionTitle: '在线本体演进 (v1.0 ↔ v1.1)',
+      evolutionDesc: '单事务创建 hydro_ext 内涝传感表、运行 SHACL 正反自检并热切换本体，3D 场景与工具栏实时扩展。',
+      evolveBtn: '一键演进至 v1.1（接入内涝监测）',
+      switchV10Btn: '切换回 v1.0（保留历史数据与审计）',
+      auditTitle: 'PROV-O 不可篡改审计链 (SHA-256)',
+      byokModalTitle: '配置 BYOK OpenAI 兼容模型',
+      byokModalNotice: '安全提示：API Key 仅保存在当前页面内存中，绝不写入 localStorage 或上传至演示站服务器；默认仅允许 HTTPS 端点（本地测试服务器除外），并严格禁止直接提交写操作（必须经由界面人工批准）。浏览器直连需目标 API 开启 CORS，建议使用短期/限额 Key。',
+      byokBaseUrl: 'Base URL (HTTPS OpenAI 兼容端点)',
+      byokModel: '模型名称 (Model)',
+      byokKey: 'API Key（仅内存保存，刷新即清）',
+      byokTest: '测试连接',
+      byokSave: '保存配置',
+      byokClose: '关闭',
     },
     en: {
       days: 'Day',
       humidity: 'humidity',
+      dbBoot: 'Booting PGlite WASM…',
       queries: 'Example queries',
       groups: 'Query groups',
       people: 'People data',
@@ -205,13 +228,12 @@ export function renderCityPage(lang: Lang): string {
       aggregate: 'Aggregate',
       detail: 'Detail (fictional)',
       results: 'Results',
-      sources: 'Data sources',
+      sources: 'Data Sources & Entity Wiki',
       connected: `${SOURCES.length} / ${SOURCES.length} connected`,
       need: 'Needed',
       presetsLabel: 'Presets',
       presets: ['All sources', 'GIS only', 'Traffic + weather', 'People and mobility'],
-      sourcesHint:
-        'Switch off a source to see which results disappear or degrade. Sources marked "Needed" are used by the current query.',
+      sourcesHint: 'Toggle sources to test query degradation; safety guardrails always read live database transactions.',
       time: 'Simulated time',
       play: 'Play',
       speed: 'Playback speed',
@@ -223,7 +245,7 @@ export function renderCityPage(lang: Lang): string {
       reset: 'Reset view',
       fullscreen: 'Full screen',
       hintTitle: 'Layered view',
-      hint: 'The layered view arranges query results by source: the eight independent data sources at the bottom feed into the virtual knowledge graph through mappings, with the ontology on top. An entity described by several sources becomes a single node in the graph layer.',
+      hint: 'The layered view arranges query results by source from raw PostgreSQL schemas up to the active ontology.',
       hintGo: 'Open the layered view',
       hintLater: 'Later',
       about: 'About',
@@ -232,6 +254,29 @@ export function renderCityPage(lang: Lang): string {
       tourPrev: 'Back',
       tourNext: 'Next',
       tourSkip: 'Skip tour',
+      tabQueries: 'Queries',
+      tabAgent: 'Agent',
+      tabEvolution: 'Evolution',
+      wikiSearchPh: 'Search entity Wiki (hospital, road, pump…)',
+      wikiShortcuts: 'Operational Chain Entity Wikis',
+      playbooksHead: 'Zero-Key Built-in Playbooks (Unified Tool Registry)',
+      byokHead: 'BYOK OpenAI-Compatible Agent',
+      byokConfigBtn: 'API Settings (BYOK)',
+      byokPromptPh: 'Ask the ontology agent (e.g. Check City Hospital congestion and propose a safe fix)…',
+      byokSend: 'Send',
+      evolutionTitle: 'Online Ontology Evolution (v1.0 ↔ v1.1)',
+      evolutionDesc: 'Atomically creates hydro_ext flood sensor tables, passes SHACL self-tests, and hot-switches capabilities live.',
+      evolveBtn: 'Evolve Online to v1.1 (Flood Sensors)',
+      switchV10Btn: 'Switch Back to v1.0 (Preserve History)',
+      auditTitle: 'PROV-O Tamper-Evident Audit Chain (SHA-256)',
+      byokModalTitle: 'Configure BYOK OpenAI-Compatible Endpoint',
+      byokModalNotice: 'Security: Your API Key is stored in page memory only (never written to localStorage/sessionStorage). HTTPS is enforced (except explicit local test servers), redirects are refused, and all write actions still require human Approve in the UI. Endpoints must allow browser CORS; use scoped short-lived keys.',
+      byokBaseUrl: 'Base URL (HTTPS OpenAI-compatible)',
+      byokModel: 'Model ID',
+      byokKey: 'API Key (memory only)',
+      byokTest: 'Test Connection',
+      byokSave: 'Save Settings',
+      byokClose: 'Close',
     },
   }[lang];
 
@@ -288,6 +333,30 @@ export function renderCityPage(lang: Lang): string {
       </button>`,
     )
     .join('');
+
+  const playbooksHtml = CITY_PLAYBOOKS.map(
+    (pb) => `
+      <button
+        type="button"
+        class="playbook-card${pb.isNegativeGuardrailDemo ? ' is-danger' : ''}"
+        data-playbook-btn="${pb.id}"
+      >
+        <span class="playbook-badge">${escapeHtml(lang === 'en' ? pb.badgeEn : pb.badgeZh)}</span>
+        <strong class="playbook-title">${escapeHtml(lang === 'en' ? pb.titleEn : pb.titleZh)}</strong>
+        <span class="playbook-desc">${escapeHtml(lang === 'en' ? pb.summaryEn : pb.summaryZh)}</span>
+      </button>`,
+  ).join('');
+
+  const wikiShortcutsHtml = HERO_WIKI_SHORTCUTS.map(
+    (item) => `
+      <button
+        type="button"
+        class="wiki-chip"
+        data-wiki-jump="${escapeHtml(item.entityKey)}"
+        data-min-version="${item.minVersion}"
+        ${item.minVersion === 'v1.1' ? 'hidden' : ''}
+      >${escapeHtml(lang === 'en' ? item.labelEn : item.labelZh)}</button>`,
+  ).join('');
 
   const sourcesHtml = SOURCES.map(
     (source) => `
@@ -400,6 +469,7 @@ export function renderCityPage(lang: Lang): string {
           <span class="topbar-title">${escapeHtml(pageText.title)}</span>
         </div>
         <div class="topbar-actions">
+          <span class="topbar-pill is-ver" data-topbar-version>v1.0 · PGlite</span>
           <button type="button" class="topbar-pill" data-lang-toggle="${pageText.langNext}" title="${escapeHtml(pageText.langTitle)}" aria-label="${escapeHtml(pageText.langTitle)}">${escapeHtml(pageText.langSwitch)}</button>
           <button type="button" class="topbar-pill" data-theme-toggle>${escapeHtml(pageText.themeDark)}</button>
         </div>
@@ -428,31 +498,92 @@ export function renderCityPage(lang: Lang): string {
                 <div class="hud" aria-live="polite">
                   <span class="hud-clock" data-city-clock>${escapeHtml(formatTime(first.suggest))}</span>
                   <span class="hud-weather" data-city-weather>${escapeHtml(term(observation.condition))} · ${Math.round(observation.temperature)}°C · ${escapeHtml(ui.humidity)} ${observation.humidity}%</span>
+                  <span class="hud-db" data-city-db-status>${escapeHtml(ui.dbBoot)}</span>
                 </div>
               </div>
               <div class="detail-card" data-city-card hidden aria-live="polite"></div>
             </div>
 
             <aside class="panel panel-queries" aria-label="${escapeHtml(ui.queries)}">
-              <div class="group-tabs" role="tablist" aria-label="${escapeHtml(ui.groups)}">${groupTabsHtml}</div>
-              <div class="queries">${queriesHtml}</div>
-              <div class="privacy">
-                <span>${escapeHtml(ui.people)}</span>
-                <div class="segmented" role="group" aria-label="${escapeHtml(ui.peopleView)}">
-                  <button type="button" data-city-detail="false" aria-pressed="false">${escapeHtml(ui.aggregate)}</button>
-                  <button type="button" data-city-detail="true" aria-pressed="true">${escapeHtml(ui.detail)}</button>
+              <div class="workbench-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-workbench-tab="queries">${escapeHtml(ui.tabQueries)}</button>
+                <button type="button" role="tab" aria-selected="false" data-workbench-tab="agent">${escapeHtml(ui.tabAgent)}</button>
+                <button type="button" role="tab" aria-selected="false" data-workbench-tab="evolution">${escapeHtml(ui.tabEvolution)}</button>
+              </div>
+
+              <div class="workbench-pane" data-workbench-panel="queries">
+                <div class="group-tabs" role="tablist" aria-label="${escapeHtml(ui.groups)}">${groupTabsHtml}</div>
+                <div class="queries" data-queries-list>${queriesHtml}</div>
+                <div class="privacy">
+                  <span>${escapeHtml(ui.people)}</span>
+                  <div class="segmented" role="group" aria-label="${escapeHtml(ui.peopleView)}">
+                    <button type="button" data-city-detail="false" aria-pressed="false">${escapeHtml(ui.aggregate)}</button>
+                    <button type="button" data-city-detail="true" aria-pressed="true">${escapeHtml(ui.detail)}</button>
+                  </div>
+                </div>
+                <div class="results" data-city-result>
+                  <p class="results-head">${escapeHtml(ui.results)} <span>${escapeHtml(initial.summary)}</span></p>
+                  <ul class="notes" role="list">${initial.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
+                  <ul role="list">
+                    ${initial.rows.map((row) => `<li><span class="result${row.hit ? '' : ' is-miss'}"><span class="result-name">${escapeHtml(row.title)}</span><span class="result-detail">${escapeHtml(row.detail)}</span></span></li>`).join('')}
+                  </ul>
                 </div>
               </div>
-              <div class="results" data-city-result>
-                <p class="results-head">${escapeHtml(ui.results)} <span>${escapeHtml(initial.summary)}</span></p>
-                <ul class="notes" role="list">${initial.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
-                <ul role="list">
-                  ${initial.rows.map((row) => `<li><span class="result${row.hit ? '' : ' is-miss'}"><span class="result-name">${escapeHtml(row.title)}</span><span class="result-detail">${escapeHtml(row.detail)}</span></span></li>`).join('')}
-                </ul>
+
+              <div class="workbench-pane" data-workbench-panel="agent" hidden>
+                <p class="panel-label">${escapeHtml(ui.playbooksHead)}</p>
+                <div class="playbooks-grid">${playbooksHtml}</div>
+
+                <div class="proposal-box" data-proposal-card hidden></div>
+                <div class="agent-trace" data-agent-trace hidden></div>
+
+                <div class="byok-box">
+                  <div class="byok-head">
+                    <span class="panel-label">${escapeHtml(ui.byokHead)}</span>
+                    <button type="button" class="byok-config-btn" data-byok-config-btn>${escapeHtml(ui.byokConfigBtn)}</button>
+                  </div>
+                  <div class="byok-input-row">
+                    <input type="text" class="byok-input" data-byok-prompt placeholder="${escapeHtml(ui.byokPromptPh)}" />
+                    <button type="button" class="byok-send-btn" data-byok-send>${escapeHtml(ui.byokSend)}</button>
+                  </div>
+                  <div class="byok-output" data-byok-output hidden></div>
+                </div>
+
+                <div class="direct-tools" data-direct-tools></div>
+              </div>
+
+              <div class="workbench-pane" data-workbench-panel="evolution" hidden>
+                <div class="evo-box">
+                  <div class="evo-head">
+                    <p class="panel-label">${escapeHtml(ui.evolutionTitle)}</p>
+                    <span class="wiki-ver-pill" data-active-version-badge>v1.0</span>
+                  </div>
+                  <p class="evo-desc">${escapeHtml(ui.evolutionDesc)}</p>
+                  <div class="evo-actions">
+                    <button type="button" class="evo-btn-primary" data-evolve-v11>${escapeHtml(ui.evolveBtn)}</button>
+                    <button type="button" class="evo-btn-secondary" data-switch-v10 hidden>${escapeHtml(ui.switchV10Btn)}</button>
+                  </div>
+                  <div class="evo-steps" data-evolution-steps></div>
+                </div>
+
+                <div class="audit-box">
+                  <div class="evo-head">
+                    <p class="panel-label">${escapeHtml(ui.auditTitle)}</p>
+                    <span class="audit-chain-badge" data-audit-chain-badge>HASH CHAIN</span>
+                  </div>
+                  <div class="audit-list" data-audit-list></div>
+                </div>
               </div>
             </aside>
 
             <aside class="panel panel-sources" aria-label="${escapeHtml(ui.sources)}">
+              <div class="wiki-finder">
+                <input type="search" class="wiki-search-input" data-wiki-search placeholder="${escapeHtml(ui.wikiSearchPh)}" />
+                <div class="wiki-search-results" data-wiki-search-results hidden></div>
+                <p class="panel-label">${escapeHtml(ui.wikiShortcuts)}</p>
+                <div class="wiki-chips-row">${wikiShortcutsHtml}</div>
+              </div>
+
               <div class="sources-head">
                 <p class="panel-label">${escapeHtml(ui.sources)}</p>
                 <span class="sources-count" data-city-source-count>${escapeHtml(ui.connected)}</span>
@@ -535,15 +666,60 @@ export function renderCityPage(lang: Lang): string {
         <p class="footnote">${escapeHtml(pageText.footnote)}</p>
       </section>
 
-      <section class="section" aria-labelledby="rewrite-title">
+      <section class="section" aria-labelledby="points-title">
         <div class="container">
           <header class="section-heading">
-            <div>
-              <h2 id="rewrite-title">${escapeHtml(pageText.rewriteTitle)}</h2>
-              <p>${escapeHtml(pageText.rewriteDescription)}</p>
-            </div>
+            <div><h2 id="points-title">${escapeHtml(pageText.pointsTitle)}</h2></div>
           </header>
-          ${rewritesHtml}
+          <ul class="points" role="list">${pointsHtml}</ul>
+        </div>
+      </section>
+
+      <section class="section section-rule">
+        <div class="container">
+          <details class="tech-evidence" data-tech-evidence>
+            <summary class="tech-evidence-summary">${escapeHtml(pageText.evidenceSummary)}</summary>
+            <div class="tech-evidence-body">
+              <header class="section-heading">
+                <div>
+                  <h2 id="rewrite-title">${escapeHtml(pageText.rewriteTitle)}</h2>
+                  <p>${escapeHtml(pageText.rewriteDescription)}</p>
+                </div>
+              </header>
+              <div class="codebox" style="margin-bottom:20px">
+                <p class="codebox-label">${escapeHtml(pageText.liveSqlLabel)}</p>
+                <pre><code data-evidence-live-sql>-- Waiting for PGlite WASM query execution…</code></pre>
+              </div>
+              ${rewritesHtml}
+
+              <header class="section-heading" style="margin-top:36px">
+                <div>
+                  <h2 id="mapping-title">${escapeHtml(pageText.mappingTitle)}</h2>
+                  <p>${escapeHtml(pageText.mappingDescription)}</p>
+                </div>
+              </header>
+              <div class="mapping-grid">
+                <div class="codebox">
+                  <p class="codebox-label">${escapeHtml(pageText.mappingLabel)}</p>
+                  <pre><code data-evidence-mapping>${highlight(v10Bundle.mappingTurtle)}</code></pre>
+                </div>
+                <div class="codebox">
+                  <p class="codebox-label">${escapeHtml(pageText.ontologyLabel)}</p>
+                  <pre><code data-evidence-ontology>${highlight(v10Bundle.ontologyTurtle)}</code></pre>
+                </div>
+              </div>
+              <div class="mapping-grid" style="margin-top:16px">
+                <div class="codebox">
+                  <p class="codebox-label">${escapeHtml(pageText.shaclLabel)}</p>
+                  <pre><code data-evidence-shacl>${highlight(v10Bundle.shaclTurtle)}</code></pre>
+                </div>
+                <div class="codebox">
+                  <p class="codebox-label">${escapeHtml(pageText.schemaLabel)}</p>
+                  <pre><code data-evidence-schema>-- Introspecting PostgreSQL information_schema…</code></pre>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -559,36 +735,6 @@ export function renderCityPage(lang: Lang): string {
         </div>
       </section>
 
-      <section class="section section-rule" aria-labelledby="mapping-title">
-        <div class="container">
-          <header class="section-heading">
-            <div>
-              <h2 id="mapping-title">${escapeHtml(pageText.mappingTitle)}</h2>
-              <p>${escapeHtml(pageText.mappingDescription)}</p>
-            </div>
-          </header>
-          <div class="mapping-grid">
-            <div class="codebox">
-              <p class="codebox-label">${escapeHtml(pageText.mappingLabel)}</p>
-              <pre><code>${highlight(CITY_MAPPING)}</code></pre>
-            </div>
-            <div class="codebox">
-              <p class="codebox-label">${escapeHtml(pageText.ontologyLabel)}</p>
-              <pre><code>${highlight(CITY_ONTOLOGY)}</code></pre>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="section section-rule" aria-labelledby="points-title">
-        <div class="container">
-          <header class="section-heading">
-            <div><h2 id="points-title">${escapeHtml(pageText.pointsTitle)}</h2></div>
-          </header>
-          <ul class="points" role="list">${pointsHtml}</ul>
-        </div>
-      </section>
-
       <section class="section section-rule" aria-labelledby="reading-title">
         <div class="container">
           <header class="section-heading">
@@ -598,6 +744,31 @@ export function renderCityPage(lang: Lang): string {
         </div>
       </section>
     </main>
+
+    <dialog class="byok-dialog" data-byok-dialog>
+      <form method="dialog" class="byok-dialog-form">
+        <h3>${escapeHtml(ui.byokModalTitle)}</h3>
+        <p class="byok-dialog-notice">${escapeHtml(ui.byokModalNotice)}</p>
+        <label>
+          <span>${escapeHtml(ui.byokBaseUrl)}</span>
+          <input type="url" data-byok-baseurl required placeholder="https://api.openai.com/v1" />
+        </label>
+        <label>
+          <span>${escapeHtml(ui.byokModel)}</span>
+          <input type="text" data-byok-model required placeholder="gpt-4o-mini" />
+        </label>
+        <label>
+          <span>${escapeHtml(ui.byokKey)}</span>
+          <input type="password" data-byok-apikey autocomplete="off" placeholder="sk-..." />
+        </label>
+        <p class="byok-dialog-status" data-byok-status></p>
+        <div class="byok-dialog-actions">
+          <button type="button" data-byok-test>${escapeHtml(ui.byokTest)}</button>
+          <button type="button" class="is-primary" data-byok-save>${escapeHtml(ui.byokSave)}</button>
+          <button type="button" data-byok-close>${escapeHtml(ui.byokClose)}</button>
+        </div>
+      </form>
+    </dialog>
 
     <footer class="city-footer">
       <div class="container city-footer-inner">

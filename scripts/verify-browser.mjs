@@ -75,6 +75,18 @@ function parseBaseUrlArg() {
   return null;
 }
 
+function parseScreenshotsDirArg() {
+  const idx = process.argv.indexOf('--screenshots-dir');
+  if (idx >= 0 && process.argv[idx + 1]) {
+    return path.resolve(process.argv[idx + 1].trim());
+  }
+  return process.env.CITY_SCREENSHOTS_DIR ? path.resolve(process.env.CITY_SCREENSHOTS_DIR) : null;
+}
+
+function formatMiB(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes} B)`;
+}
+
 async function ensureWorkbenchOpen(page) {
   const tabVisible = await page.getByRole('tab', { name: '业务洞察' }).isVisible().catch(() => false);
   if (tabVisible) return;
@@ -388,7 +400,32 @@ async function verifyDemo(browser, baseUrl, spec) {
   }
 }
 
-async function verifyCityDemo(browser, baseUrl) {
+async function saveCityScreenshot(page, screenshotsDir, filename, options = {}) {
+  if (!screenshotsDir) return;
+  const { settleMs = 700, expectCardVisible = false } = options;
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+  await page.evaluate(() => {
+    document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  });
+  if (expectCardVisible) {
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('[data-city-card]');
+        if (!el || el.hasAttribute('hidden')) return false;
+        const rect = el.getBoundingClientRect();
+        return parseFloat(getComputedStyle(el).opacity) > 0.95 && rect.width > 200 && rect.height > 120;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+  }
+  await page.waitForTimeout(settleMs);
+  const outPath = path.join(screenshotsDir, filename);
+  await page.screenshot({ path: outPath, fullPage: false });
+  console.log(`[verify-browser] saved screenshot -> ${outPath}`);
+}
+
+async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   const expectedOrigin = new URL(baseUrl).origin;
   const demoUrl = `${baseUrl}city/`;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -399,6 +436,8 @@ async function verifyCityDemo(browser, baseUrl) {
   const pageErrors = [];
   const consoleErrors = [];
   const glbUrls = new Set();
+  const seenResBytes = new Map();
+  let navStartMs = 0;
 
   page.on('request', (req) => {
     const url = req.url();
@@ -420,6 +459,14 @@ async function verifyCityDemo(browser, baseUrl) {
     } else if (url.endsWith('.glb')) {
       glbUrls.add(url);
     }
+    const cl = Number(res.headers()['content-length'] || 0);
+    if (cl > 0 && !seenResBytes.has(url)) seenResBytes.set(url, cl);
+  });
+  page.on('requestfinished', async (req) => {
+    const sizes = await req.sizes().catch(() => null);
+    if (sizes && sizes.responseBodySize > 0) {
+      seenResBytes.set(req.url(), sizes.responseBodySize);
+    }
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
   page.on('requestfailed', (req) => {
@@ -429,13 +476,46 @@ async function verifyCityDemo(browser, baseUrl) {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
 
+  const collectTransferBytes = async () => {
+    const resTimingBytes = await page.evaluate(() => {
+      let total = 0;
+      for (const entry of performance.getEntriesByType('resource')) {
+        total += entry.transferSize || entry.encodedBodySize || 0;
+      }
+      return total;
+    });
+    const trackedBytes = [...seenResBytes.values()].reduce((acc, b) => acc + b, 0);
+    return Math.max(resTimingBytes, trackedBytes);
+  };
+
   try {
-    // 1) Default Simplified Chinese entry
-    const res = await page.goto(demoUrl, { waitUntil: 'networkidle', timeout: 60_000 });
+    // 1) Default Simplified Chinese entry & staged first-frame vs query-ready metrics
+    navStartMs = Date.now();
+    const res = await page.goto(demoUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     if (!res || res.status() !== 200) {
       throw new Error(`city returned HTTP ${res?.status() ?? 'none'}`);
     }
-    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready === true, null, { timeout: 45_000 });
+    const firstFrameHandle = await page.waitForFunction(
+      () => {
+        if (window.__CITY_DEBUG__?.ready !== true) return false;
+        let bytes = 0;
+        for (const entry of performance.getEntriesByType('resource')) {
+          if (!/pglite\.wasm|pglite\.data|initdb/i.test(entry.name)) {
+            bytes += entry.transferSize || entry.encodedBodySize || 0;
+          }
+        }
+        return { bytes };
+      },
+      null,
+      { timeout: 45_000 },
+    );
+    const firstFrameMs = Date.now() - navStartMs;
+    const firstFrameBytes = (await firstFrameHandle.jsonValue()).bytes;
+
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady === true, null, { timeout: 60_000 });
+    await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
+    const queryReadyMs = Date.now() - navStartMs;
+    const queryReadyBytes = await collectTransferBytes();
     await page.evaluate(() => window.__CITY_DEBUG__.endTour());
 
     if (glbUrls.size < 25) {
@@ -449,9 +529,16 @@ async function verifyCityDemo(browser, baseUrl) {
         hasTitle: body.includes('VKG × 城市数据融合'),
         hasSource: body.includes('城市基础数据'),
         hasFooterCredit: body.includes('三维模型资产'),
+        dbPill: document.querySelector('[data-city-db-status]')?.textContent?.trim() || '',
       };
     });
-    if (!zhCheck.lang.startsWith('zh') || !zhCheck.hasTitle || !zhCheck.hasSource || !zhCheck.hasFooterCredit) {
+    if (
+      !zhCheck.lang.startsWith('zh') ||
+      !zhCheck.hasTitle ||
+      !zhCheck.hasSource ||
+      !zhCheck.hasFooterCredit ||
+      !zhCheck.dbPill.includes('PGlite')
+    ) {
       throw new Error(`city: Chinese bilingual check failed: ${JSON.stringify(zhCheck)}`);
     }
 
@@ -467,57 +554,184 @@ async function verifyCityDemo(browser, baseUrl) {
       throw new Error(`city: WebGL canvas screenshot looks blank (${canvasShot.byteLength} bytes)`);
     }
 
-    // 2) Switch to English via the 中文 · EN toggle
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'networkidle', timeout: 45_000 }),
-      page.locator('header [data-lang-toggle]').click(),
-    ]);
-    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready === true, null, { timeout: 45_000 });
-    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
-
-    const enCheck = await page.evaluate(() => {
-      const body = document.body.innerText;
-      return {
-        lang: document.documentElement.lang,
-        hasTitle: body.includes('VKG × Urban data fusion'),
-        hasSource: body.includes('Base city data'),
-        hasFooterCredit: body.includes('3D Model Assets'),
-      };
-    });
-    if (enCheck.lang !== 'en' || !enCheck.hasTitle || !enCheck.hasSource || !enCheck.hasFooterCredit) {
-      throw new Error(`city: English switch check failed: ${JSON.stringify(enCheck)}`);
+    // 2) Verify Collapsible Technical Evidence Drawer (collapsed by default -> expandable -> honest SQL provenance)
+    const collapsedByDefault = await page.evaluate(
+      () => document.querySelector('[data-tech-evidence]')?.hasAttribute('open') === false,
+    );
+    if (!collapsedByDefault) {
+      throw new Error('city: Technical Evidence drawer must be collapsed by default');
     }
+    await page.locator('[data-tech-evidence] summary').click();
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-evidence-live-sql]')?.textContent || '').includes(
+          'browser-pglite-parameterized-sql',
+        ) && (document.querySelector('[data-evidence-schema]')?.textContent || '').includes('gis'),
+      null,
+      { timeout: 10_000 },
+    );
+    await page.locator('[data-tech-evidence] summary').click();
+    await page.locator('[data-city-stage]').scrollIntoViewIfNeeded();
 
-    // 3) Check simulation time / day state updates
+    // 3) LLM Wiki Entity Dossier: open Hospital, inspect YAML + Sparkline + [[WikiLinks]], scrub Time, fly camera & Back
     await page.evaluate(() => {
       const d = window.__CITY_DEBUG__;
       d.setPlaying(false);
-      d.setDay(2);
-      d.setTimeOfDay(15 * 3600);
+      d.setDay(0);
+      d.setTimeOfDay(18 * 3600 + 900);
     });
-    await page.waitForTimeout(300);
-    const simCheck = await page.evaluate(() => ({
-      clock: document.querySelector('[data-city-clock]')?.textContent?.trim(),
-      metrics: window.__CITY_DEBUG__.getMetrics(),
+    await page.locator('[data-wiki-jump="building:10"]').click();
+    await page.locator('[data-city-card]:not([hidden]) .card-title').waitFor({ state: 'visible', timeout: 10_000 });
+    const wikiCheck = await page.evaluate(() => ({
+      title: document.querySelector('[data-city-card] .card-title')?.textContent?.trim() || '',
+      yaml: document.querySelector('[data-wiki-frontmatter]')?.textContent || '',
+      hasSparkline: Boolean(document.querySelector('[data-city-card] svg.wiki-sparkline polyline')),
+      sparkValBefore: document.querySelector('[data-city-card] .wiki-spark-val')?.textContent?.trim() || '',
+      hasLinkEdge14: Boolean(document.querySelector('[data-wiki-link="edge:14"]')),
+      camBefore: window.__CITY_DEBUG__.getCameraPose(),
     }));
-    if (simCheck.clock !== '15:00' || !simCheck.metrics?.modelsLoaded || simCheck.metrics.drawCalls < 50 || simCheck.metrics.activeVehicleCount <= 0) {
-      throw new Error(`city: unexpected simulation metrics: ${JSON.stringify(simCheck)}`);
+    if (
+      !wikiCheck.title.includes('市立医院') ||
+      !wikiCheck.yaml.includes('city:Hospital') ||
+      !wikiCheck.hasSparkline ||
+      !wikiCheck.hasLinkEdge14
+    ) {
+      throw new Error(`city: Hospital Wiki dossier check failed: ${JSON.stringify(wikiCheck)}`);
+    }
+    await saveCityScreenshot(page, screenshotsDir, 'city-zh-wiki.png', {
+      settleMs: 700,
+      expectCardVisible: true,
+    });
+
+    // Scrub timeline to morning rush (08:30) and confirm sparkline axis/marker updates cleanly
+    await page.evaluate(() => {
+      window.__CITY_DEBUG__.setTimeOfDay(8 * 3600 + 1800);
+    });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-city-card] .wiki-spark-axis')?.textContent?.includes('08:30'),
+      null,
+      { timeout: 10_000 },
+    );
+
+    // Click bidirectional [[WikiLink]] -> edge:14, confirm title switches and camera flew, then navigate Back
+    await page.locator('[data-wiki-link="edge:14"]').click();
+    await page.waitForFunction(
+      () =>
+        !(document.querySelector('[data-city-card] .card-title')?.textContent || '').includes('市立医院'),
+      null,
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(450);
+    const camAfterLink = await page.evaluate(() => window.__CITY_DEBUG__.getCameraPose());
+    if (
+      wikiCheck.camBefore &&
+      camAfterLink &&
+      Math.hypot(
+        camAfterLink.target[0] - wikiCheck.camBefore.target[0],
+        camAfterLink.target[2] - wikiCheck.camBefore.target[2],
+      ) < 0.01
+    ) {
+      throw new Error('city: clicking [[WikiLink]] did not move 3D camera target');
+    }
+    await page.locator('[data-wiki-back]').click();
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-city-card] .card-title')?.textContent || '').includes('市立医院'),
+      null,
+      { timeout: 10_000 },
+    );
+
+    // 4) Built-in Agent Playbooks: #1 safe Approve commit + #4 SHACL Guardrail Block rollback
+    await page.locator('[data-workbench-tab="agent"]').click();
+    const revBeforeCommit = await page.evaluate(() => window.__CITY_DEBUG__.getStateRevision());
+    await page.locator('[data-playbook-btn="hospital_signal_opt"]').click();
+    await page.locator('[data-proposal-card].is-pass [data-proposal-approve]').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-proposal-approve]').click();
+    await page.locator('[data-proposal-card].is-committed').waitFor({ state: 'visible', timeout: 15_000 });
+    const revAfterCommit = await page.evaluate(() => window.__CITY_DEBUG__.getStateRevision());
+    if (revAfterCommit <= revBeforeCommit) {
+      throw new Error(`city: Playbook #1 commit did not advance stateRevision (${revBeforeCommit} -> ${revAfterCommit})`);
     }
 
-    // 4) Toggle a data source off and back on
+    await page.locator('[data-playbook-btn="guardrail_block_hospital"]').click();
+    await page.locator('[data-proposal-card].is-blocked [data-proposal-approve]').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-proposal-approve]').click();
+    await page.waitForFunction(
+      async (expectedRev) => {
+        const chain = await window.__CITY_DEBUG__.getAuditChain();
+        const revNow = window.__CITY_DEBUG__.getStateRevision();
+        return (
+          revNow === expectedRev &&
+          chain.verification?.valid === true &&
+          chain.records?.some((r) => r.status === 'rejected' && r.actionType === 'close_road_corridor')
+        );
+      },
+      revAfterCommit,
+      { timeout: 15_000 },
+    );
+    await saveCityScreenshot(page, screenshotsDir, 'city-agent-guardrail.png', {
+      settleMs: 700,
+      expectCardVisible: true,
+    });
+
+    // 5) Single-transaction v1.0 -> v1.1 Online Ontology Evolution
+    await page.locator('[data-workbench-tab="evolution"]').click();
+    await page.locator('[data-evolve-v11]').click();
+    await page.waitForFunction(
+      () => window.__CITY_DEBUG__.getVersion() === 'v1.1',
+      null,
+      { timeout: 20_000 },
+    );
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-wiki-frontmatter]')?.textContent || '').includes('city:FloodSensor') &&
+        document.querySelector('[data-wiki-jump="flood_sensor:FS-01"]')?.hasAttribute('hidden') === false,
+      null,
+      { timeout: 15_000 },
+    );
+    await saveCityScreenshot(page, screenshotsDir, 'city-v11-evolved.png', {
+      settleMs: 700,
+      expectCardVisible: true,
+    });
+
+    // Return to Queries tab and close Wiki card before layer / canvas picking checks
+    await page.locator('[data-workbench-tab="queries"]').click();
+    if (await page.locator('[data-card-close]').isVisible().catch(() => false)) {
+      await page.locator('[data-card-close]').click();
+    }
+
+    // 6) Switch to 4-layer VKG stack view
+    await page.locator('[data-city-view="layers"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'layers',
+      null,
+      { timeout: 10_000 },
+    );
+    await saveCityScreenshot(page, screenshotsDir, 'city-layers.png', { settleMs: 1500 });
+
+    await page.locator('[data-city-view="city"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'city',
+      null,
+      { timeout: 10_000 },
+    );
+
+    // 7) Toggle a data source off and back on, test all 3 query groups, then pick 3D building via canvas click
     const trafficSwitch = page.locator('label.source:has(input[data-source="traffic"])');
     await trafficSwitch.click();
-    const offCountText = await page.locator('[data-city-source-count]').textContent();
-    if (!offCountText?.includes('7 / 8')) {
-      throw new Error(`city: expected "7 / 8 connected" after toggling traffic off, got "${offCountText}"`);
-    }
+    await page.waitForFunction(
+      () => (document.querySelector('[data-city-source-count]')?.textContent || '').includes('7 / 8'),
+      null,
+      { timeout: 10_000 },
+    );
     await trafficSwitch.click();
-    const onCountText = await page.locator('[data-city-source-count]').textContent();
-    if (!onCountText?.includes('8 / 8')) {
-      throw new Error(`city: expected "8 / 8 connected" after restoring traffic, got "${onCountText}"`);
-    }
+    await page.waitForFunction(
+      () => (document.querySelector('[data-city-source-count]')?.textContent || '').includes('8 / 8'),
+      null,
+      { timeout: 10_000 },
+    );
 
-    // 5) Test each of the 3 query groups and switch to the 4-layer VKG stack view
     const groupTabs = page.locator('[data-group-tab]');
     const groupCount = await groupTabs.count();
     if (groupCount !== 3) {
@@ -527,27 +741,14 @@ async function verifyCityDemo(browser, baseUrl) {
       await groupTabs.nth(g).click();
       const firstQuery = page.locator('[data-city-query]:not([hidden])').first();
       await firstQuery.click();
-      const resultRows = await page.locator('[data-city-result] .result').count();
-      if (resultRows < 1) {
-        throw new Error(`city: expected >= 1 result row in group ${g}`);
-      }
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-city-result] .result').length >= 1,
+        null,
+        { timeout: 10_000 },
+      );
     }
 
-    await page.locator('[data-city-view="layers"]').click();
-    await page.waitForFunction(
-      () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'layers',
-      null,
-      { timeout: 10_000 },
-    );
-
-    // 6) Return to city view and pick a 3D entity via canvas click
-    await page.locator('[data-city-view="city"]').click();
-    await page.waitForFunction(
-      () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'city',
-      null,
-      { timeout: 10_000 },
-    );
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(500);
     const pickPt = await page.evaluate(() => {
       const d = window.__CITY_DEBUG__;
       document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -564,10 +765,52 @@ async function verifyCityDemo(browser, baseUrl) {
       throw new Error('city: could not locate unobstructed 3D building pick target');
     }
     await page.mouse.click(pickPt.x, pickPt.y);
-    const detailTitle = await page.locator('[data-city-card]:not([hidden]) .card-title').textContent();
-    if (!detailTitle || detailTitle.trim().length === 0) {
-      throw new Error('city: clicking 3D building did not open detail card');
+    await page.locator('[data-city-card]:not([hidden]) .card-title').waitFor({ state: 'visible', timeout: 10_000 });
+    const pickedTitle = (await page.locator('[data-city-card]:not([hidden]) .card-title').textContent())?.trim() || '';
+
+    // 8) Switch to English via 中文 · EN toggle
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 45_000 }),
+      page.locator('header [data-lang-toggle]').click(),
+    ]);
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready === true, null, { timeout: 45_000 });
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady === true, null, { timeout: 60_000 });
+    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+
+    const enCheck = await page.evaluate(() => {
+      const body = document.body.innerText;
+      return {
+        lang: document.documentElement.lang,
+        hasTitle: body.includes('VKG × Urban data fusion'),
+        hasSource: body.includes('Base city data'),
+        hasFooterCredit: body.includes('3D Model Assets'),
+      };
+    });
+    if (enCheck.lang !== 'en' || !enCheck.hasTitle || !enCheck.hasSource || !enCheck.hasFooterCredit) {
+      throw new Error(`city: English switch check failed: ${JSON.stringify(enCheck)}`);
     }
+
+    await page.evaluate(() => {
+      const d = window.__CITY_DEBUG__;
+      d.setPlaying(false);
+      d.setDay(2);
+      d.setTimeOfDay(15 * 3600);
+    });
+    await page.waitForTimeout(300);
+    const simCheck = await page.evaluate(() => ({
+      clock: document.querySelector('[data-city-clock]')?.textContent?.trim(),
+      metrics: window.__CITY_DEBUG__.getMetrics(),
+    }));
+    if (simCheck.clock !== '15:00' || !simCheck.metrics?.modelsLoaded || simCheck.metrics.drawCalls < 50 || simCheck.metrics.activeVehicleCount <= 0) {
+      throw new Error(`city: unexpected simulation metrics: ${JSON.stringify(simCheck)}`);
+    }
+
+    await page.locator('[data-wiki-jump="building:10"]').click();
+    await page.locator('[data-city-card]:not([hidden]) .card-title').waitFor({ state: 'visible', timeout: 10_000 });
+    await saveCityScreenshot(page, screenshotsDir, 'city-en.png', {
+      settleMs: 700,
+      expectCardVisible: true,
+    });
 
     if (badRequests.length > 0) throw new Error(`city network violation: ${badRequests.join('; ')}`);
     if (failedAssetResponses.length > 0) throw new Error(`city HTTP >=400 responses: ${failedAssetResponses.join('; ')}`);
@@ -575,15 +818,255 @@ async function verifyCityDemo(browser, baseUrl) {
     if (consoleErrors.length > 0) throw new Error(`city console.error: ${consoleErrors.join('; ')}`);
 
     console.log(
-      `[verify-browser] city ALL CHECKS PASSED (glbs=${glbUrls.size}, zh+en, drawCalls=${simCheck.metrics.drawCalls}, picked="${detailTitle.trim()}")`,
+      `[verify-browser] city ALL CHECKS PASSED (glbs=${glbUrls.size}, firstFrame=${firstFrameMs}ms/${formatMiB(firstFrameBytes)}, queryReady=${queryReadyMs}ms/${formatMiB(queryReadyBytes)}, drawCalls=${simCheck.metrics.drawCalls}, picked="${pickedTitle}")`,
     );
   } finally {
     await context.close();
   }
 }
 
+async function verifyCityByokIsolated(browser, baseUrl) {
+  let mockTurnCount = 0;
+  let sawToolRoleMessage = false;
+  const mockServer = http.createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && req.url?.startsWith('/v1/models')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'mock-city-model' }] }));
+      return;
+    }
+
+    if (req.method === 'POST' && req.url?.startsWith('/v1/chat/completions')) {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const msgs = Array.isArray(payload.messages) ? payload.messages : [];
+        if (msgs.length <= 2 && String(msgs[msgs.length - 1]?.content ?? '').trim() === 'ping') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: 'OK' } }],
+            }),
+          );
+          return;
+        }
+        if (msgs.some((m) => m.role === 'tool')) {
+          sawToolRoleMessage = true;
+        }
+        mockTurnCount += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (mockTurnCount === 1) {
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'byok_call_1',
+                        type: 'function',
+                        function: {
+                          name: 'computeCongestionCascade',
+                          arguments: JSON.stringify({ intersectionId: 7 }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          );
+          return;
+        }
+        if (mockTurnCount === 2) {
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'byok_call_2',
+                        type: 'function',
+                        function: {
+                          name: 'adjust_signal_timing',
+                          arguments: JSON.stringify({
+                            intersectionId: 7,
+                            greenNsSec: 38,
+                            greenEwSec: 22,
+                            pedestrianClearanceSec: 10,
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          );
+          return;
+        }
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content:
+                    '<script>window.__BYOK_XSS=1</script><img src=x onerror="window.__BYOK_XSS=2">BYOK proposal ready',
+                },
+              },
+            ],
+          }),
+        );
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  const addr = mockServer.address();
+  const mockLocalBase = `http://127.0.0.1:${addr.port}`;
+  const isHttpsTarget = new URL(baseUrl).protocol === 'https:';
+  // On remote https:// Pages, chromium blocks http://127.0.0.1 mixed-content requests before fetch,
+  // so map https://mock-byok.test to the local Node mock server cleanly while testing localhost TCP directly in local runs.
+  const configuredByokBase = isHttpsTarget
+    ? 'https://mock-byok.test/v1'
+    : `${mockLocalBase}/v1`;
+  const allowedOrigins = new Set([new URL(baseUrl).origin, new URL(configuredByokBase).origin]);
+
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const badRequests = [];
+  const pageErrors = [];
+
+  if (isHttpsTarget) {
+    await page.route('https://mock-byok.test/**', async (route) => {
+      const req = route.request();
+      const targetUrl = req.url().replace('https://mock-byok.test', mockLocalBase);
+      const upstream = await fetch(targetUrl, {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() ?? undefined,
+      });
+      const text = await upstream.text();
+      await route.fulfill({
+        status: upstream.status,
+        headers: {
+          'content-type': upstream.headers.get('content-type') || 'application/json',
+          'access-control-allow-origin': '*',
+        },
+        body: text,
+      });
+    });
+  }
+
+  page.on('request', (req) => {
+    const url = req.url();
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      const origin = new URL(url).origin;
+      if (!allowedOrigins.has(origin)) {
+        badRequests.push(`unexpected origin in BYOK test: ${url}`);
+      }
+    }
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  try {
+    const targetUrl = isHttpsTarget ? `${baseUrl}city/` : `${baseUrl}city/?byokLocalTest=1`;
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.waitForFunction(
+      () => window.__CITY_DEBUG__?.ready === true && window.__CITY_DEBUG__?.dbReady === true,
+      null,
+      { timeout: 60_000 },
+    );
+    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+
+    await page.locator('[data-workbench-tab="agent"]').click();
+    await page.locator('[data-byok-config-btn]').click();
+    await page.locator('[data-byok-baseurl]').fill(configuredByokBase);
+    await page.locator('[data-byok-model]').fill('mock-city-model');
+    await page.locator('[data-byok-apikey]').fill('sk-mock-ephemeral-only');
+    await page.locator('[data-byok-test]').click();
+    await page.waitForFunction(
+      () => {
+        const s = document.querySelector('[data-byok-status]')?.textContent || '';
+        return s.includes('Connected') || s.includes('200') || s.includes('成功') || s.toLowerCase().includes('ok');
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    await page.locator('[data-byok-save]').click();
+
+    // Ensure API key NEVER leaks to localStorage/sessionStorage
+    const storageCheck = await page.evaluate(() => ({
+      local: JSON.stringify(Object.entries(localStorage)),
+      session: JSON.stringify(Object.entries(sessionStorage)),
+      revBefore: window.__CITY_DEBUG__.getStateRevision(),
+    }));
+    if (storageCheck.local.includes('sk-mock') || storageCheck.session.includes('sk-mock')) {
+      throw new Error('city BYOK: API key leaked into browser storage!');
+    }
+
+    await page.locator('[data-byok-prompt]').fill('Analyze intersection 7 congestion and propose a safe adjustment');
+    await page.locator('[data-byok-send]').click();
+
+    await page.locator('[data-proposal-card].is-pass [data-proposal-approve]').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.waitForFunction(
+      () => (document.querySelector('[data-byok-output]')?.textContent || '').includes('BYOK proposal ready'),
+      null,
+      { timeout: 20_000 },
+    );
+
+    const postByok = await page.evaluate(() => ({
+      revAfter: window.__CITY_DEBUG__.getStateRevision(),
+      xssVar: window.__BYOK_XSS,
+      scriptNodes: document.querySelectorAll('[data-byok-output] script, [data-byok-output] img').length,
+      outputText: document.querySelector('[data-byok-output]')?.textContent || '',
+    }));
+
+    if (postByok.revAfter !== storageCheck.revBefore) {
+      throw new Error('city BYOK: unapproved LLM proposal mutated stateRevision without human click!');
+    }
+    if (postByok.xssVar !== undefined || postByok.scriptNodes > 0) {
+      throw new Error(`city BYOK: unsafe HTML/script injection detected: ${JSON.stringify(postByok)}`);
+    }
+    if (!sawToolRoleMessage) {
+      throw new Error('city BYOK: mock OpenAI server never received tool result messages');
+    }
+    if (badRequests.length > 0) throw new Error(`city BYOK network violation: ${badRequests.join('; ')}`);
+    if (pageErrors.length > 0) throw new Error(`city BYOK pageerror: ${pageErrors.join('; ')}`);
+
+    console.log(
+      `[verify-browser] city BYOK ISOLATED TEST PASSED (rounds=${mockTurnCount}, memoryOnlyKey=true, xssSafe=true)`,
+    );
+  } finally {
+    await context.close();
+    await new Promise((resolve) => mockServer.close(resolve));
+  }
+}
+
 async function main() {
   const cliBaseUrl = parseBaseUrlArg();
+  const screenshotsDir = parseScreenshotsDirArg();
   let localServer = null;
   const baseUrl = cliBaseUrl || (localServer = await startSiteServer({ port: 0 })).baseUrl;
 
@@ -634,7 +1117,15 @@ async function main() {
     await runWithNetworkRetry('city', async () => {
       const browser = await launchBrowser();
       try {
-        await verifyCityDemo(browser, baseUrl);
+        await verifyCityDemo(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+    });
+    await runWithNetworkRetry('city-byok', async () => {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityByokIsolated(browser, baseUrl);
       } finally {
         await browser.close();
       }

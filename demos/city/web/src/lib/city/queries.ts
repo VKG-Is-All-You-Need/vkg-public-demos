@@ -62,6 +62,7 @@ export type Highlight =
   | { type: 'place'; at: Point; label: string }
   | { type: 'buffer'; center: Point; radius: number }
   | { type: 'sensor'; id: string; hit: boolean; label: string }
+  | { type: 'flood_sensor'; id: string; hit: boolean; label: string }
   | { type: 'station'; label: string }
   /** 由传感器读数插值的地面温度场。 */
   | { type: 'heat' };
@@ -78,6 +79,9 @@ export type EntityKind =
   | 'event'
   | 'building'
   | 'sensor'
+  | 'pump'
+  | 'emergency'
+  | 'flood_sensor'
   | 'order'
   | 'stop';
 
