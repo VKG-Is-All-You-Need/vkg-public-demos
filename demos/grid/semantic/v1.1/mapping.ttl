@@ -1,0 +1,435 @@
+@prefix rr:   <http://www.w3.org/ns/r2rml#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix cim:  <http://iec.ch/TC57/CIM100#> .
+@prefix grid: <http://vkg.demo/grid#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix map:  <http://vkg.demo/grid/mapping#> .
+
+# ---------------------------------------------------------------------------
+# 1. PMS Substations
+# ---------------------------------------------------------------------------
+map:SubstationMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "pms.substations" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/substation/{substation_id}" ;
+        rr:class cim:Substation
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "substation_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:nominalKv ;
+        rr:objectMap [ rr:column "nominal_kv" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:ratedMva ;
+        rr:objectMap [ rr:column "rated_mva" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:region ;
+        rr:objectMap [ rr:column "region" ; rr:datatype xsd:string ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 2. PMS Buses (Distribution ConnectivityNode + Critical Load Metadata)
+# ---------------------------------------------------------------------------
+map:BusAssetMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "pms.buses" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/bus/{bus_id}" ;
+        rr:class cim:ConnectivityNode
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:busId ;
+        rr:objectMap [ rr:column "bus_id" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "cim_mrid" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:belongsToSubstation ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/substation/{substation_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:feederZone ;
+        rr:objectMap [ rr:column "feeder_zone" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:nominalKv ;
+        rr:objectMap [ rr:column "nominal_kv" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:loadTier ;
+        rr:objectMap [ rr:column "load_tier" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:customerName ;
+        rr:objectMap [ rr:column "customer_name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:customerType ;
+        rr:objectMap [ rr:column "customer_type" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:basePMw ;
+        rr:objectMap [ rr:column "base_p_mw" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:curtailableMw ;
+        rr:objectMap [ rr:column "curtailable_mw" ; rr:datatype xsd:double ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 3. SCADA Bus Telemetry (Virtual Join onto same Bus IRI)
+# ---------------------------------------------------------------------------
+map:BusTelemetryMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "scada.bus_telemetry" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/bus/{bus_id}"
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:voltagePu ;
+        rr:objectMap [ rr:column "vm_pu" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:voltageAngleDeg ;
+        rr:objectMap [ rr:column "va_degree" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:activePowerMw ;
+        rr:objectMap [ rr:column "p_mw" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:reactivePowerMvar ;
+        rr:objectMap [ rr:column "q_mvar" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:voltageStatus ;
+        rr:objectMap [ rr:column "voltage_status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:isEnergized ;
+        rr:objectMap [ rr:column "is_energized" ; rr:datatype xsd:boolean ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 4. PMS Lines (ACLineSegment + Tie Switch Topology)
+# ---------------------------------------------------------------------------
+map:LineAssetMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "pms.lines" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/line/{line_id}" ;
+        rr:class cim:ACLineSegment
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:lineId ;
+        rr:objectMap [ rr:column "line_id" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "cim_mrid" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:fromBus ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/bus/{from_bus_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:toBus ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/bus/{to_bus_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:lengthKm ;
+        rr:objectMap [ rr:column "length_km" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:maxIKa ;
+        rr:objectMap [ rr:column "max_i_ka" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:isTieSwitch ;
+        rr:objectMap [ rr:column "is_tie_switch" ; rr:datatype xsd:boolean ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:normalClosed ;
+        rr:objectMap [ rr:column "normal_closed" ; rr:datatype xsd:boolean ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 5. SCADA Line Telemetry (Virtual Join onto same Line IRI)
+# ---------------------------------------------------------------------------
+map:LineTelemetryMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "scada.line_telemetry" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/line/{line_id}"
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:isClosed ;
+        rr:objectMap [ rr:column "is_closed" ; rr:datatype xsd:boolean ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:loadingPercent ;
+        rr:objectMap [ rr:column "loading_percent" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:currentFromKa ;
+        rr:objectMap [ rr:column "i_from_ka" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:powerFromMw ;
+        rr:objectMap [ rr:column "p_from_mw" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:powerLossMw ;
+        rr:objectMap [ rr:column "pl_mw" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:lineStatus ;
+        rr:objectMap [ rr:column "line_status" ; rr:datatype xsd:string ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 6. SCADA Grid Events
+# ---------------------------------------------------------------------------
+map:GridEventMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "scada.grid_events" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/event/{event_id}" ;
+        rr:class grid:GridEvent
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:eventCode ;
+        rr:objectMap [ rr:column "event_code" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:severity ;
+        rr:objectMap [ rr:column "severity" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:targetType ;
+        rr:objectMap [ rr:column "target_type" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:targetId ;
+        rr:objectMap [ rr:column "target_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:description ;
+        rr:objectMap [ rr:column "description" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:metricValue ;
+        rr:objectMap [ rr:column "metric_value" ; rr:datatype xsd:double ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 7. ERP Crews
+# ---------------------------------------------------------------------------
+map:CrewMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "erp.crews" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/crew/{crew_id}" ;
+        rr:class cim:Crew
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "crew_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:qualification ;
+        rr:objectMap [ rr:column "qualification" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:stationZone ;
+        rr:objectMap [ rr:column "station_zone" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:onDuty ;
+        rr:objectMap [ rr:column "on_duty" ; rr:datatype xsd:boolean ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:available ;
+        rr:objectMap [ rr:column "available" ; rr:datatype xsd:boolean ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:etaMinutes ;
+        rr:objectMap [ rr:column "eta_minutes" ; rr:datatype xsd:integer ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 8. ERP Spare Parts
+# ---------------------------------------------------------------------------
+map:SparePartMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "erp.spare_parts" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/part/{part_id}" ;
+        rr:class grid:SparePart
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "part_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:partType ;
+        rr:objectMap [ rr:column "part_type" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:warehouse ;
+        rr:objectMap [ rr:column "warehouse" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:stockQty ;
+        rr:objectMap [ rr:column "stock_qty" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:unitCostCny ;
+        rr:objectMap [ rr:column "unit_cost_cny" ; rr:datatype xsd:double ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 9. ERP Maintenance Work Orders
+# ---------------------------------------------------------------------------
+map:WorkOrderMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "erp.work_orders" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/workorder/{order_id}" ;
+        rr:class cim:Work
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "order_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:targetsLine ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/line/{target_line_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:targetsBus ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/bus/{target_bus_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:assignedCrew ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/crew/{crew_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:usesSparePart ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/part/{part_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:partQty ;
+        rr:objectMap [ rr:column "part_qty" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:priority ;
+        rr:objectMap [ rr:column "priority" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:orderStatus ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:summary ;
+        rr:objectMap [ rr:column "summary" ; rr:datatype xsd:string ]
+    ] .
+
+# ---------------------------------------------------------------------------
+# 10. AUDIT PROV-O Operations
+# ---------------------------------------------------------------------------
+map:ProvOperationMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "audit.prov_operations" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/op/{op_id}" ;
+        rr:class prov:Activity
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:opId ;
+        rr:objectMap [ rr:column "op_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:actionType ;
+        rr:objectMap [ rr:column "action_type" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:opStatus ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:semanticVersion ;
+        rr:objectMap [ rr:column "semantic_version" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:opHash ;
+        rr:objectMap [ rr:column "op_hash" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:prevHash ;
+        rr:objectMap [ rr:column "prev_hash" ; rr:datatype xsd:string ]
+    ] .
+# ---------------------------------------------------------------------------
+# 11. DER V2G Charging Hubs (v1.1 Online Evolution Mapping)
+# Discovered via information_schema from `der.v2g_charging_hubs`
+# ---------------------------------------------------------------------------
+map:V2GChargingHubMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "der.v2g_charging_hubs" ] ;
+    rr:subjectMap [
+        rr:template "http://vkg.demo/grid/v2g/{hub_id}" ;
+        rr:class cim:V2GChargingHub
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.mRID ;
+        rr:objectMap [ rr:column "hub_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate cim:IdentifiedObject.name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:connectedBus ;
+        rr:objectMap [ rr:template "http://vkg.demo/grid/bus/{connected_bus_id}" ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:ratedCapacityMwh ;
+        rr:objectMap [ rr:column "rated_capacity_mwh" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:maxDischargeMw ;
+        rr:objectMap [ rr:column "max_discharge_mw" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:currentDischargeMw ;
+        rr:objectMap [ rr:column "current_discharge_mw" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:socPercent ;
+        rr:objectMap [ rr:column "soc_percent" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:chargerCount ;
+        rr:objectMap [ rr:column "charger_count" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate grid:hubStatus ;
+        rr:objectMap [ rr:column "hub_status" ; rr:datatype xsd:string ]
+    ] .
+

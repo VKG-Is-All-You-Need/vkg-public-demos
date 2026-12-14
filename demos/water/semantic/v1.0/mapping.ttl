@@ -1,0 +1,611 @@
+@prefix rr:      <http://www.w3.org/ns/r2rml#> .
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix geo:     <http://www.opengis.net/ont/geosparql#> .
+@prefix s4watr:  <https://saref.etsi.org/saref4watr/> .
+@prefix ngsi-ld: <https://uri.etsi.org/ngsi-ld/> .
+@prefix prov:    <http://www.w3.org/ns/prov#> .
+@prefix water:   <https://vkg.city/water#> .
+
+# =============================================================================
+# 1. Service Zones (gis.service_zones)
+# =============================================================================
+
+<#ZoneMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT zone_id, name, district_type FROM gis.service_zones"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/zone/{zone_id}" ;
+        rr:class water:ServiceZone , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "zone_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/zone/{zone_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#ZoneGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT zone_id, ST_AsText(geom) AS geom_wkt FROM gis.service_zones"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/zone/{zone_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+# =============================================================================
+# 2. Water Nodes + Hydraulic Node Telemetry (gis.water_nodes + hydraulic.node_telemetry)
+# =============================================================================
+
+<#NodeMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery """
+            SELECT n.node_id, n.name, n.node_type, n.elevation_m, n.zone_id,
+                   t.pressure_m, t.head_m, t.demand_lps,
+                   t.baseline_pressure_m, t.pressure_drop_m, t.alert_level
+            FROM gis.water_nodes n
+            JOIN hydraulic.node_telemetry t ON n.node_id = t.node_id
+        """
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/node/{node_id}" ;
+        rr:class s4watr:WaterAsset , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "node_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:inServiceZone ;
+        rr:objectMap [ rr:template "https://vkg.city/water/zone/{zone_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:pressureM ;
+        rr:objectMap [ rr:column "pressure_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:headM ;
+        rr:objectMap [ rr:column "head_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:demandLps ;
+        rr:objectMap [ rr:column "demand_lps" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:baselinePressureM ;
+        rr:objectMap [ rr:column "baseline_pressure_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:pressureDropM ;
+        rr:objectMap [ rr:column "pressure_drop_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:alertLevel ;
+        rr:objectMap [ rr:column "alert_level" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/node/{node_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#NodeGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT node_id, ST_AsText(geom) AS geom_wkt FROM gis.water_nodes"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/node/{node_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+# =============================================================================
+# 3. Water Pipes + Hydraulic Pipe Telemetry (gis.water_pipes + hydraulic.pipe_telemetry)
+# =============================================================================
+
+<#PipeMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery """
+            SELECT p.pipe_id, p.name, p.from_node_id, p.to_node_id,
+                   p.diameter_mm, p.length_m, p.material, p.pipe_class, p.status,
+                   t.flow_lps, t.velocity_ms, t.headloss_m, t.pressure_gradient,
+                   t.is_low_pressure_risk
+            FROM gis.water_pipes p
+            JOIN hydraulic.pipe_telemetry t ON p.pipe_id = t.pipe_id
+        """
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/pipe/{pipe_id}" ;
+        rr:class s4watr:Pipe , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "pipe_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:connectsFrom ;
+        rr:objectMap [ rr:template "https://vkg.city/water/node/{from_node_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:connectsTo ;
+        rr:objectMap [ rr:template "https://vkg.city/water/node/{to_node_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:diameterMm ;
+        rr:objectMap [ rr:column "diameter_mm" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:lengthM ;
+        rr:objectMap [ rr:column "length_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:material ;
+        rr:objectMap [ rr:column "material" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:pipeClass ;
+        rr:objectMap [ rr:column "pipe_class" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:status ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:flowLps ;
+        rr:objectMap [ rr:column "flow_lps" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:velocityMs ;
+        rr:objectMap [ rr:column "velocity_ms" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:pressureGradient ;
+        rr:objectMap [ rr:column "pressure_gradient" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:isLowPressureRisk ;
+        rr:objectMap [ rr:column "is_low_pressure_risk" ; rr:datatype xsd:boolean ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/pipe/{pipe_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#PipeGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT pipe_id, ST_AsText(geom) AS geom_wkt FROM gis.water_pipes"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/pipe/{pipe_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+# =============================================================================
+# 4. Valves & Pumps (gis.valves, gis.pumps)
+# =============================================================================
+
+<#ValveMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT valve_id, name, pipe_id, valve_role, status, crew_team, zone_id FROM gis.valves"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/valve/{valve_id}" ;
+        rr:class s4watr:Valve , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "valve_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:controlsPipe ;
+        rr:objectMap [ rr:template "https://vkg.city/water/pipe/{pipe_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:valveRole ;
+        rr:objectMap [ rr:column "valve_role" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:status ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:crewTeam ;
+        rr:objectMap [ rr:column "crew_team" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:inServiceZone ;
+        rr:objectMap [ rr:template "https://vkg.city/water/zone/{zone_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/valve/{valve_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#ValveGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT valve_id, ST_AsText(geom) AS geom_wkt FROM gis.valves"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/valve/{valve_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+<#PumpMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT pump_id, name, status, speed_multiplier, max_speed FROM gis.pumps"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/pump/{pump_id}" ;
+        rr:class s4watr:Pump , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "pump_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:status ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:speedMultiplier ;
+        rr:objectMap [ rr:column "speed_multiplier" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:maxSpeed ;
+        rr:objectMap [ rr:column "max_speed" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/pump/{pump_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#PumpGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT pump_id, ST_AsText(geom) AS geom_wkt FROM gis.pumps"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/pump/{pump_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+# =============================================================================
+# 5. Sensitive Surface Facilities (gis.sensitive_facilities) - Typed Subclasses
+# =============================================================================
+
+<#FacilityBaseMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery """
+            SELECT facility_id, name, facility_type, is_critical,
+                   min_pressure_m, height_m, population,
+                   served_by_node_id, zone_id
+            FROM gis.sensitive_facilities
+        """
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}" ;
+        rr:class water:SensitiveFacility , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "facility_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:facilityType ;
+        rr:objectMap [ rr:column "facility_type" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:isCritical ;
+        rr:objectMap [ rr:column "is_critical" ; rr:datatype xsd:boolean ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:minPressureM ;
+        rr:objectMap [ rr:column "min_pressure_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:heightM ;
+        rr:objectMap [ rr:column "height_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:population ;
+        rr:objectMap [ rr:column "population" ; rr:datatype xsd:integer ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:servedByNode ;
+        rr:objectMap [ rr:template "https://vkg.city/water/node/{served_by_node_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:inServiceZone ;
+        rr:objectMap [ rr:template "https://vkg.city/water/zone/{zone_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/facility/{facility_id}/geom" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:hasFootprint ;
+        rr:objectMap [ rr:template "https://vkg.city/water/facility/{facility_id}/footprint" ; rr:termType rr:IRI ]
+    ] .
+
+<#HospitalMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id FROM gis.sensitive_facilities WHERE facility_type = 'hospital'"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}" ;
+        rr:class water:Hospital
+    ] .
+
+<#SchoolMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id FROM gis.sensitive_facilities WHERE facility_type = 'school'"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}" ;
+        rr:class water:School
+    ] .
+
+<#HydrantMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id FROM gis.sensitive_facilities WHERE facility_type = 'fire_hydrant'"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}" ;
+        rr:class water:FireHydrant
+    ] .
+
+<#ResidentialMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id FROM gis.sensitive_facilities WHERE facility_type = 'residential'"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}" ;
+        rr:class water:ResidentialComplex
+    ] .
+
+<#WaterPlantMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id FROM gis.sensitive_facilities WHERE facility_type = 'water_plant'"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}" ;
+        rr:class water:WaterPlant
+    ] .
+
+<#FacilityGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id, ST_AsText(geom) AS geom_wkt FROM gis.sensitive_facilities"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+<#FacilityFootprintMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT facility_id, ST_AsText(footprint) AS fp_wkt FROM gis.sensitive_facilities"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/facility/{facility_id}/footprint" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "fp_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+# =============================================================================
+# 6. Leak Events (hydraulic.leak_events)
+# =============================================================================
+
+<#LeakEventMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery """
+            SELECT leak_id, pipe_id, near_node_id, leak_area_m2,
+                   leak_flow_lps, pressure_drop_m, status, severity
+            FROM hydraulic.leak_events
+        """
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/leak/{leak_id}" ;
+        rr:class water:LeakEvent , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "leak_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:affectsPipe ;
+        rr:objectMap [ rr:template "https://vkg.city/water/pipe/{pipe_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:nearNode ;
+        rr:objectMap [ rr:template "https://vkg.city/water/node/{near_node_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:leakAreaM2 ;
+        rr:objectMap [ rr:column "leak_area_m2" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:leakFlowLps ;
+        rr:objectMap [ rr:column "leak_flow_lps" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:pressureDropM ;
+        rr:objectMap [ rr:column "pressure_drop_m" ; rr:datatype xsd:double ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:status ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:severity ;
+        rr:objectMap [ rr:column "severity" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/leak/{leak_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#LeakGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT leak_id, ST_AsText(geom) AS geom_wkt FROM hydraulic.leak_events"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/leak/{leak_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+# =============================================================================
+# 7. Repair Crews & Work Orders (ops.repair_crews, ops.work_orders)
+# =============================================================================
+
+<#RepairCrewMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT crew_id, name, team_code, status, specialty FROM ops.repair_crews"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/crew/{crew_id}" ;
+        rr:class water:RepairCrew , prov:Agent , geo:Feature
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "crew_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:name ;
+        rr:objectMap [ rr:column "name" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:teamCode ;
+        rr:objectMap [ rr:column "team_code" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:status ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:specialty ;
+        rr:objectMap [ rr:column "specialty" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:hasGeometry ;
+        rr:objectMap [ rr:template "https://vkg.city/water/crew/{crew_id}/geom" ; rr:termType rr:IRI ]
+    ] .
+
+<#RepairCrewGeomMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT crew_id, ST_AsText(geom) AS geom_wkt FROM ops.repair_crews"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/crew/{crew_id}/geom" ;
+        rr:class geo:Geometry
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate geo:asWKT ;
+        rr:objectMap [ rr:column "geom_wkt" ; rr:datatype geo:wktLiteral ]
+    ] .
+
+<#WorkOrderMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT order_id, order_type, target_id, crew_id, status, summary FROM ops.work_orders"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/order/{order_id}" ;
+        rr:class water:WorkOrder , prov:Entity
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "order_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:status ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:assignedCrew ;
+        rr:objectMap [ rr:template "https://vkg.city/water/crew/{crew_id}" ; rr:termType rr:IRI ]
+    ] .
+
+# =============================================================================
+# 8. PROV-O Audit Operations (audit.prov_operations)
+# =============================================================================
+
+<#AuditOpMap> a rr:TriplesMap ;
+    rr:logicalTable [
+        rr:sqlQuery "SELECT op_id, action_type, actor, prev_hash, op_hash FROM audit.prov_operations"
+    ] ;
+    rr:subjectMap [
+        rr:template "https://vkg.city/water/audit/{op_id}" ;
+        rr:class water:AuditOperation , prov:Activity
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:entityId ;
+        rr:objectMap [ rr:column "op_id" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:actionType ;
+        rr:objectMap [ rr:column "action_type" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:prevHash ;
+        rr:objectMap [ rr:column "prev_hash" ; rr:datatype xsd:string ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate water:opHash ;
+        rr:objectMap [ rr:column "op_hash" ; rr:datatype xsd:string ]
+    ] .

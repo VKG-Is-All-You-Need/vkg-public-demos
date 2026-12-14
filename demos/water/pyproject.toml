@@ -1,0 +1,22 @@
+[project]
+name = "vkg-demo-water"
+version = "0.1.0"
+description = "Urban Lifeline Smart Water Network VKG + GeoSPARQL + Dynamic Ontology 3D Demo"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.32.0,<1.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "httpx>=0.27.2,<1.0.0",
+    "psycopg[binary]>=3.2.3,<4.0.0",
+    "rdflib>=7.0.0,<8.0.0",
+    "pyshacl>=0.29.0,<1.0.0",
+    "wntr>=1.2.0,<2.0.0",
+    "six>=1.16.0,<2.0.0",
+    "loguru>=0.7.2,<1.0.0",
+    "typer>=0.12.5,<1.0.0",
+    "jinja2>=3.1.4,<4.0.0",
+]
+
+[tool.uv]
+package = false

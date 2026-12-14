@@ -1,0 +1,30 @@
+{
+  "slug": "netops",
+  "title": "Clos Fabric Root-Cause & RoCEv2 Self-Healing",
+  "subtitle": "智算中心与通信网络告警根因及闭环自愈",
+  "domain": "AI Data Center & Telecom NetOps",
+  "description": "NORIA-O + OpenTelemetry knowledge graph virtualization over a 400G Clos network with cascading optical alarm correlation, SHACL change-freeze & capacity guardrails, SHA-256 PROV-O undo, and live RoCEv2 RDMA GPU slice onboarding.",
+  "tags": [
+    "NORIA-O",
+    "OpenTelemetry",
+    "RoCEv2 RDMA",
+    "W3C SHACL",
+    "PROV-O"
+  ],
+  "engines": [
+    "PGlite 0.6.1 WASM",
+    "Ontop Precompiled SQL",
+    "shacl-engine",
+    "@noble/hashes",
+    "Three.js"
+  ],
+  "highlights": [
+    "24-alarm cascade root-cause localization across cmdb, telemetry, and itsm",
+    "SHACL rejection of Tier-1 single-point outage and >85% overloaded reroutes",
+    "3-step compliant traffic reroute, link isolation, and change rollback",
+    "Live v1.0 -> v1.1 RDMA zero-drop GPU slice evolution in <300ms"
+  ],
+  "order": 2,
+  "hasBackend": true,
+  "defaultMode": "static"
+}

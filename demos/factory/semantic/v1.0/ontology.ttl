@@ -1,0 +1,174 @@
+@prefix rdf:   <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:   <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+@prefix aas:   <https://admin-shell.io/aas/3/0/> .
+@prefix sosa:  <http://www.w3.org/ns/sosa/> .
+@prefix brick: <https://brickschema.org/schema/Brick#> .
+@prefix prov:  <http://www.w3.org/ns/prov#> .
+@prefix fact:  <https://vkg-demo.industrial/factory#> .
+
+<https://vkg-demo.industrial/factory/ontology/v1.0>
+    a owl:Ontology ;
+    owl:versionInfo "v1.0" ;
+    rdfs:label "Smart Factory Predictive Maintenance Ontology (AAS + SOSA + Brick Subset) v1.0"@en ;
+    rdfs:comment "Virtual Knowledge Graph ontology unifying IEC 63278 Asset Administration Shells, SOSA degradation telemetry, MES production orders, ERP spare parts/technicians, and PROV-O audit trails."@en .
+
+# ─── Core Classes ─────────────────────────────────────────────────────────────
+
+aas:AssetAdministrationShell a owl:Class ;
+    rdfs:subClassOf brick:Equipment ;
+    rdfs:label "Asset Administration Shell (IEC 63278)"@en .
+
+aas:SubmodelElement a owl:Class ;
+    rdfs:label "AAS Submodel Element"@en .
+
+brick:Equipment a owl:Class ;
+    rdfs:label "Industrial Equipment (Brick)"@en .
+
+brick:Location a owl:Class ;
+    rdfs:label "Factory Location / Production Line (Brick)"@en .
+
+sosa:Observation a owl:Class ;
+    rdfs:label "Telemetry Health Observation (SOSA)"@en .
+
+fact:ProductionLine a owl:Class ;
+    rdfs:subClassOf brick:Location ;
+    rdfs:label "Flexible Production Line"@en .
+
+fact:ComponentBOM a owl:Class ;
+    rdfs:label "Asset Critical Component BOM"@en .
+
+fact:ProductionOrder a owl:Class ;
+    rdfs:label "MES Customer Production Order"@en .
+
+fact:MaintenanceWorkOrder a owl:Class ;
+    rdfs:label "Preventive Maintenance Work Order"@en .
+
+fact:SparePart a owl:Class ;
+    rdfs:label "ERP Spare Part Inventory Item"@en .
+
+fact:Technician a owl:Class ;
+    rdfs:label "ERP Certified Maintenance Technician"@en .
+
+prov:Activity a owl:Class ;
+    rdfs:label "PROV-O Audited Kinetic Action"@en .
+
+# ─── Object Properties ────────────────────────────────────────────────────────
+
+brick:hasLocation a owl:ObjectProperty ;
+    rdfs:domain aas:AssetAdministrationShell ;
+    rdfs:range fact:ProductionLine .
+
+brick:hasPart a owl:ObjectProperty ;
+    rdfs:domain aas:AssetAdministrationShell ;
+    rdfs:range fact:ComponentBOM .
+
+aas:hasSubmodelElement a owl:ObjectProperty ;
+    rdfs:domain aas:AssetAdministrationShell ;
+    rdfs:range aas:SubmodelElement .
+
+sosa:hasFeatureOfInterest a owl:ObjectProperty ;
+    rdfs:domain sosa:Observation ;
+    rdfs:range aas:AssetAdministrationShell .
+
+fact:requiresSparePart a owl:ObjectProperty ;
+    rdfs:domain fact:ComponentBOM ;
+    rdfs:range fact:SparePart .
+
+fact:assignedToAsset a owl:ObjectProperty ;
+    rdfs:domain fact:ProductionOrder ;
+    rdfs:range aas:AssetAdministrationShell .
+
+fact:scheduledOnLine a owl:ObjectProperty ;
+    rdfs:domain fact:ProductionOrder ;
+    rdfs:range fact:ProductionLine .
+
+fact:maintainsAsset a owl:ObjectProperty ;
+    rdfs:domain fact:MaintenanceWorkOrder ;
+    rdfs:range aas:AssetAdministrationShell .
+
+fact:assignedTechnician a owl:ObjectProperty ;
+    rdfs:domain fact:MaintenanceWorkOrder ;
+    rdfs:range fact:Technician .
+
+fact:consumesSparePart a owl:ObjectProperty ;
+    rdfs:domain fact:MaintenanceWorkOrder ;
+    rdfs:range fact:SparePart .
+
+# ─── Datatype Properties ──────────────────────────────────────────────────────
+
+fact:assetId a owl:DatatypeProperty ; rdfs:range xsd:string .
+aas:idShort a owl:DatatypeProperty ; rdfs:range xsd:string .
+aas:aasIdentifier a owl:DatatypeProperty ; rdfs:range xsd:string .
+aas:globalAssetId a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:assetName a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:assetType a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:stationCode a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:manufacturer a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:serialNumber a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:ratedPowerKw a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:commissionedYear a owl:DatatypeProperty ; rdfs:range xsd:integer .
+fact:backupCapable a owl:DatatypeProperty ; rdfs:range xsd:boolean .
+fact:assetStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:aasFileName a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+aas:submodelIdShort a owl:DatatypeProperty ; rdfs:range xsd:string .
+aas:submodelSemanticId a owl:DatatypeProperty ; rdfs:range xsd:string .
+aas:elementValue a owl:DatatypeProperty ; rdfs:range xsd:string .
+aas:unit a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+fact:componentName a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:criticality a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:installHours a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:ratedLifeHours a owl:DatatypeProperty ; rdfs:range xsd:double .
+
+fact:spindleVibRmsMms a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:statorTempC a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:loadPct a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:healthIndex a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:rulHours a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:riskLevel a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:shockActive a owl:DatatypeProperty ; rdfs:range xsd:boolean .
+sosa:resultTime a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
+
+fact:lineName a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:zoneCode a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:targetOeePct a owl:DatatypeProperty ; rdfs:range xsd:double .
+
+fact:orderId a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:customerName a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:productSku a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:priority a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:dueInHours a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:orderValueKusd a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:orderStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+fact:partSku a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:partName a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:compatibleAssetType a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:warehouseBin a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:stockQty a owl:DatatypeProperty ; rdfs:range xsd:integer .
+fact:reservedQty a owl:DatatypeProperty ; rdfs:range xsd:integer .
+fact:unitCostUsd a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:leadTimeDays a owl:DatatypeProperty ; rdfs:range xsd:integer .
+
+fact:technicianId a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:technicianName a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:certificationCode a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:certifiedAssetTypes a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:shiftStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:isAvailable a owl:DatatypeProperty ; rdfs:range xsd:boolean .
+
+fact:workOrderId a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:windowStartH a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:windowDurationH a owl:DatatypeProperty ; rdfs:range xsd:double .
+fact:maintenanceActionType a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:workOrderStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+fact:opId a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:opType a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:actor a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:opSummary a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:opHash a owl:DatatypeProperty ; rdfs:range xsd:string .
+fact:rolledBack a owl:DatatypeProperty ; rdfs:range xsd:boolean .

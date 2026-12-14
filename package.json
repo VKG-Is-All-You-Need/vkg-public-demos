@@ -1,0 +1,32 @@
+{
+  "name": "vkg-public-demos",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Browser-native Virtual Knowledge Graph (VKG / OBDA) & Dynamic Ontology 3D industrial demos powered by PGlite WASM, PostGIS WASM, EPANET WASM, W3C SHACL, PROV-O, and Three.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/VKG-Is-All-You-Need/vkg-public-demos.git"
+  },
+  "homepage": "https://vkg-is-all-you-need.github.io/vkg-public-demos/",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "demos/*/web"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build:demos": "node scripts/build-site.mjs --demos-only",
+    "build:site": "node scripts/build-site.mjs",
+    "preview:site": "node scripts/serve-site.mjs",
+    "verify:hygiene": "node scripts/verify-hygiene.mjs",
+    "verify:browser": "node scripts/verify-browser.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.56.0"
+  }
+}

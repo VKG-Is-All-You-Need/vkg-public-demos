@@ -1,0 +1,76 @@
+@prefix sh:      <http://www.w3.org/ns/shacl#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix s4watr:  <https://saref.etsi.org/saref4watr/> .
+@prefix water:   <https://vkg.city/water#> .
+
+# =============================================================================
+# SHACL Guardrails v1.0 - Urban Lifeline Kinetic Safety Constraints
+# =============================================================================
+
+# Rule 1: Critical Facilities (Hospitals & Fire Hydrants) MUST retain >= 15.0 mH2O
+# after any simulated valve closure / pump adjustment action.
+water:CriticalFacilityPressureShape a sh:NodeShape ;
+    sh:targetClass water:CriticalFacility ;
+    sh:severity sh:Violation ;
+    sh:property water:CriticalFacilityMinPressureProp .
+
+water:CriticalFacilityMinPressureProp a sh:PropertyShape ;
+    sh:path water:simulatedPressureM ;
+    sh:datatype xsd:double ;
+    sh:minInclusive 15.0 ;
+    sh:minCount 1 ;
+    sh:message "SHACL 保压护栏违例：关键保障设施（三甲医院/消防栓）在拟议关阀方案下的仿真水压低于 15.0 mH2O 生命线红线，已自动阻断并回滚事务。"@zh .
+
+# Rule 2: Pump speed multiplier must stay within safe mechanical limits [0.0, 1.35]
+water:PumpSpeedSafetyShape a sh:NodeShape ;
+    sh:targetClass s4watr:Pump ;
+    sh:severity sh:Violation ;
+    sh:property water:PumpMaxSpeedProp .
+
+water:PumpMaxSpeedProp a sh:PropertyShape ;
+    sh:path water:speedMultiplier ;
+    sh:datatype xsd:double ;
+    sh:minInclusive 0.0 ;
+    sh:maxInclusive 1.35 ;
+    sh:message "SHACL 水泵安全护栏违例：水泵增压倍率超过 1.35x 机械上限（防爆管二次冲击），操作已拒绝。"@zh .
+
+# Rule 3: Dispatched repair crew must be IDLE prior to assignment
+water:RepairCrewDispatchShape a sh:NodeShape ;
+    sh:targetClass water:DispatchCandidateCrew ;
+    sh:severity sh:Violation ;
+    sh:property water:RepairCrewIdleProp .
+
+water:RepairCrewIdleProp a sh:PropertyShape ;
+    sh:path water:priorStatus ;
+    sh:in ( "IDLE" ) ;
+    sh:message "SHACL 调度护栏违例：所选抢修车队当前非空闲状态（非 IDLE），无法重复派单。"@zh .
+
+# Rule 4: Closed isolation valves must not leave junctions with severe under-pressure / siphon risk
+water:NodeHydraulicStabilityShape a sh:NodeShape ;
+    sh:targetClass water:MonitoredJunction ;
+    sh:severity sh:Violation ;
+    sh:property water:JunctionMinPressureProp .
+
+water:JunctionMinPressureProp a sh:PropertyShape ;
+    sh:path water:simulatedPressureM ;
+    sh:datatype xsd:double ;
+    sh:minInclusive 5.0 ;
+    sh:message "SHACL 管网负压护栏违例：拟议方案导致片区管网节点出现低于 5.0 mH2O 失压/虹吸污染风险。"@zh .
+
+
+# =============================================================================
+# Online Schema Evolution SHACL Guardrail (v1.1):
+# Coupled Stormwater Flooding & Water Main Joint-Defense Rule
+# =============================================================================
+
+water:StormwaterDrainFloodGuardShape a sh:NodeShape ;
+    sh:targetClass s4watr:StormwaterDrain ;
+    sh:severity sh:Violation ;
+    sh:property water:StormwaterMaxLevelProp .
+
+water:StormwaterMaxLevelProp a sh:PropertyShape ;
+    sh:path water:waterLevelCm ;
+    sh:datatype xsd:double ;
+    sh:maxExclusive 120.0 ;
+    sh:message "SHACL 内涝联防违例 (v1.1)：排水井监测液位达到或超过 120.0 cm 暴雨内涝警戒红线，需立即启动供排水联防排涝并禁止在周边开展开挖降压作业。"@zh .

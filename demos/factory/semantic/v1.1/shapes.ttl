@@ -1,0 +1,122 @@
+@prefix aas:  <https://admin-shell.io/aas/3/0/> .
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix fact: <https://vkg-demo.industrial/factory#> .
+
+# ─── Guardrail 1: Preventive Maintenance Scheduling Action ────────────────────
+
+fact:MaintenanceActionShape
+    a sh:NodeShape ;
+    sh:targetClass fact:ProposedMaintenanceAction ;
+    sh:property [
+        sh:path fact:blockingUrgentOrderCount ;
+        sh:datatype xsd:integer ;
+        sh:maxInclusive 0 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [ORDER-DEADLINE]: 目标设备仍有即将撞交付死线的加急在制订单，禁止直接停机维护；必须先将该订单改派至产线 2 备用机台。" ;
+    ] ;
+    sh:property [
+        sh:path fact:technicianCertified ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [TECH-CERT]: 所指派维修技师不具备目标设备类型的上岗认证资质（例如缺少五轴 CNC 资质），拒绝派单。" ;
+    ] ;
+    sh:property [
+        sh:path fact:technicianAvailable ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [TECH-SHIFT]: 所指派维修技师当前未在班或不可调度，请选择当班可用持证技师。" ;
+    ] ;
+    sh:property [
+        sh:path fact:postReservePartStock ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [SPARE-STOCK]: 所需核心备件可用库存不足（扣减预留后将低于 0），无法锁定备件并排定换件工单。" ;
+    ] ;
+    sh:property [
+        sh:path fact:partCompatible ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [PART-COMPAT]: 选定备件型号与目标设备类型不兼容，请核对 BOM 备件编码。" ;
+    ] ;
+    sh:property [
+        sh:path fact:windowDurationHours ;
+        sh:datatype xsd:double ;
+        sh:minInclusive 2.0 ;
+        sh:maxInclusive 48.0 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [WINDOW-BOUNDS]: 计划停机维护窗口时长必须在 2.0 至 48.0 小时之间。" ;
+    ] .
+
+# ─── Guardrail 2: Production Order Rerouting Action ───────────────────────────
+
+fact:OrderRerouteActionShape
+    a sh:NodeShape ;
+    sh:targetClass fact:ProposedOrderRerouteAction ;
+    sh:property [
+        sh:path fact:targetAssetHealthy ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [TARGET-RUL]: 承接转产的目标机台健康度不足（RUL 低于 48h 或处于停机维护状态），禁止转入高优订单。" ;
+    ] ;
+    sh:property [
+        sh:path fact:targetAssetBackupCapable ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [TARGET-BACKUP]: 目标机台不具备柔性替补加工能力，请选择产线 2 认证备用机台。" ;
+    ] ;
+    sh:property [
+        sh:path fact:sameAssetReroute ;
+        sh:datatype xsd:boolean ;
+        sh:hasValue false ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [SAME-ASSET]: 订单改派目标机台不能与当前故障机台相同。" ;
+    ] .
+
+# ─── Guardrail 3: Spare Part Reservation Action ───────────────────────────────
+
+fact:SparePartReserveShape
+    a sh:NodeShape ;
+    sh:targetClass fact:ProposedSparePartReserveAction ;
+    sh:property [
+        sh:path fact:postReservePartStock ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [SPARE-STOCK]: 备件在库可用余量不足，锁定数量超出可用库存。" ;
+    ] ;
+    sh:property [
+        sh:path fact:reserveQty ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 1 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [RESERVE-QTY]: 备件预留数量必须为正整数（至少 1 件）。" ;
+    ] .
+
+
+# ─── Guardrail 4 (v1.1 Evolution): Shift Peak Power & Carbon Footprint Cap ───
+# Source table: aas_ext.energy_carbon_meters
+
+fact:CarbonFootprintSubmodelShape
+    a sh:NodeShape ;
+    sh:targetClass aas:CarbonFootprintSubmodel ;
+    sh:property [
+        sh:path fact:shiftPeakPowerKw ;
+        sh:datatype xsd:double ;
+        sh:maxInclusive 120.0 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [ESG-PEAK-POWER]: 单班次机台峰值功耗超过 120.0 kW 上限，触发产线能耗红线约束。" ;
+    ] ;
+    sh:property [
+        sh:path fact:unitCarbonKgCo2e ;
+        sh:datatype xsd:double ;
+        sh:maxInclusive 0.85 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [ESG-CARBON-CAP]: 单位产值碳排放强度超过 0.85 kgCO2e/unit 上限，违反绿色制造碳排合规要求。" ;
+    ] .

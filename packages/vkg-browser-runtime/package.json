@@ -1,0 +1,37 @@
+{
+  "name": "vkg-browser-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared browser-native VKG runtime: in-browser PostgreSQL (PGlite), W3C SHACL validation (shacl-engine), deterministic PROV-O SHA-256 audit chain (@noble/hashes), and versioned precompiled Ontop semantic catalog",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pgRuntime": "./src/pgRuntime.ts",
+    "./provChain": "./src/provChain.ts",
+    "./semanticCatalog": "./src/semanticCatalog.ts",
+    "./shaclRuntime": "./src/shaclRuntime.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@noble/hashes": "2.4.0",
+    "@rdfjs/data-model": "2.1.2",
+    "@rdfjs/dataset": "2.0.3",
+    "n3": "2.13.12",
+    "shacl-engine": "0.1.5"
+  },
+  "devDependencies": {
+    "@rdfjs/types": "^2.0.1",
+    "@types/n3": "^1.26.6",
+    "@types/rdfjs__data-model": "^2.0.9",
+    "@types/rdfjs__dataset": "^2.0.7",
+    "typescript": "5.9.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
+  }
+}

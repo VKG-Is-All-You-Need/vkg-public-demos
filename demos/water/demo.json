@@ -1,0 +1,30 @@
+{
+  "slug": "water",
+  "title": "GeoSPARQL Pipe-Burst Isolation & Hydraulic Guardrails",
+  "subtitle": "城市生命线智慧供水管网爆管空间推演与保压调度",
+  "domain": "Urban Lifeline Water Network",
+  "description": "In-browser PostGIS 3.7 WASM + EPANET 2.2 WASM pressure-driven hydraulic simulation implementing OGC GeoSPARQL, SAREF4WATR, and NGSI-LD queries, critical hospital/hydrant pressure SHACL guardrails, PROV-O rollback, and stormwater drain v1.1 evolution.",
+  "tags": [
+    "OGC GeoSPARQL",
+    "SAREF4WATR",
+    "NGSI-LD",
+    "W3C SHACL",
+    "PROV-O"
+  ],
+  "engines": [
+    "PGlite 0.6.1 WASM",
+    "PostGIS 3.7 WASM",
+    "EPANET 2.2 WASM",
+    "Ontop Precompiled SQL",
+    "Three.js"
+  ],
+  "highlights": [
+    "Live PostGIS ST_DistanceSphere, ST_Intersects, and ST_Within spatial queries",
+    "Real EPANET 2.2 Net1.inp PDD solver with <0.001 mH2O parity vs. WNTR",
+    "SHACL blocking reckless trunk shutoff (<15 mH2O hospital violation)",
+    "Live v1.0 -> v1.1 stormwater drainage joint-defense onboarding"
+  ],
+  "order": 3,
+  "hasBackend": true,
+  "defaultMode": "static"
+}

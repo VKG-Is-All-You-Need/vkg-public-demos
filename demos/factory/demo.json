@@ -1,0 +1,30 @@
+{
+  "slug": "factory",
+  "title": "IEC 63278 AAS Predictive Maintenance & Carbon Evolution",
+  "subtitle": "智能工厂数字孪生预测性维护与产线排产闭环",
+  "domain": "Smart Manufacturing & Industry 4.0",
+  "description": "Browser-native IEC 63278 AAS v3 submodel parsing paired with W3C SOSA and Brick Schema virtualization, deterministic bearing degradation telemetry, SHACL order-reroute/spare-part/technician guardrails, and ESG energy/carbon v1.1 evolution.",
+  "tags": [
+    "IEC 63278 AAS v3",
+    "W3C SOSA",
+    "Brick Schema",
+    "W3C SHACL",
+    "PROV-O"
+  ],
+  "engines": [
+    "PGlite 0.6.1 WASM",
+    "AAS v3 Parser",
+    "Ontop Precompiled SQL",
+    "shacl-engine",
+    "Three.js"
+  ],
+  "highlights": [
+    "Live in-browser IEC 63278 AAS v3 JSON submodel ingestion (6 industrial assets)",
+    "Cross-schema federated queries across aas, telemetry, mes, erp, and audit",
+    "4-violation SHACL blocking vs. compliant order reroute + maintenance lock",
+    "Live v1.0 -> v1.1 ESG energy & carbon footprint submodel evolution"
+  ],
+  "order": 4,
+  "hasBackend": true,
+  "defaultMode": "static"
+}

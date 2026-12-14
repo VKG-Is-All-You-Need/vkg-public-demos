@@ -1,0 +1,187 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix cim:  <http://iec.ch/TC57/CIM100#> .
+@prefix grid: <http://vkg.demo/grid#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<http://vkg.demo/grid/ontology/v1.0> a owl:Ontology ;
+    rdfs:label "Smart Distribution Grid IEC CIM Subset Ontology (v1.0)"@en ;
+    rdfs:comment "Strict OWL 2 QL ontology covering IEC 61970/61968 CIM distribution assets, pandapower SCADA telemetry, ERP maintenance resources, and PROV-O operational provenance."@en ;
+    owl:versionInfo "v1.0" .
+
+# ---------------------------------------------------------------------------
+# Classes (IEC 61970 / 61968 CIM Subset + PROV-O)
+# ---------------------------------------------------------------------------
+cim:IdentifiedObject a owl:Class ;
+    rdfs:label "IdentifiedObject" .
+
+cim:PowerSystemResource a owl:Class ;
+    rdfs:subClassOf cim:IdentifiedObject ;
+    rdfs:label "PowerSystemResource" .
+
+cim:Substation a owl:Class ;
+    rdfs:subClassOf cim:PowerSystemResource ;
+    rdfs:label "Substation" .
+
+cim:ConnectivityNode a owl:Class ;
+    rdfs:subClassOf cim:IdentifiedObject ;
+    rdfs:label "Distribution Bus / ConnectivityNode" .
+
+cim:ConductingEquipment a owl:Class ;
+    rdfs:subClassOf cim:PowerSystemResource ;
+    rdfs:label "ConductingEquipment" .
+
+cim:ACLineSegment a owl:Class ;
+    rdfs:subClassOf cim:ConductingEquipment ;
+    rdfs:label "ACLineSegment" .
+
+grid:GridEvent a owl:Class ;
+    rdfs:label "SCADA Grid Event" .
+
+cim:Crew a owl:Class ;
+    rdfs:subClassOf cim:IdentifiedObject ;
+    rdfs:label "Field Maintenance Crew" .
+
+grid:SparePart a owl:Class ;
+    rdfs:subClassOf cim:IdentifiedObject ;
+    rdfs:label "ERP Spare Part Inventory" .
+
+cim:Work a owl:Class ;
+    rdfs:subClassOf cim:IdentifiedObject ;
+    rdfs:label "Maintenance Work Order" .
+
+prov:Activity a owl:Class ;
+    rdfs:label "PROV-O Operational Activity" .
+
+# ---------------------------------------------------------------------------
+# Object Properties (strict OWL 2 QL)
+# ---------------------------------------------------------------------------
+grid:belongsToSubstation a owl:ObjectProperty ;
+    rdfs:domain cim:ConnectivityNode ;
+    rdfs:range cim:Substation .
+
+grid:fromBus a owl:ObjectProperty ;
+    rdfs:domain cim:ACLineSegment ;
+    rdfs:range cim:ConnectivityNode .
+
+grid:toBus a owl:ObjectProperty ;
+    rdfs:domain cim:ACLineSegment ;
+    rdfs:range cim:ConnectivityNode .
+
+grid:assignedCrew a owl:ObjectProperty ;
+    rdfs:domain cim:Work ;
+    rdfs:range cim:Crew .
+
+grid:usesSparePart a owl:ObjectProperty ;
+    rdfs:domain cim:Work ;
+    rdfs:range grid:SparePart .
+
+grid:targetsLine a owl:ObjectProperty ;
+    rdfs:domain cim:Work ;
+    rdfs:range cim:ACLineSegment .
+
+grid:targetsBus a owl:ObjectProperty ;
+    rdfs:domain cim:Work ;
+    rdfs:range cim:ConnectivityNode .
+
+# ---------------------------------------------------------------------------
+# Data Properties (datatypes enforced at R2RML mapping level for pure OWL 2 QL)
+# ---------------------------------------------------------------------------
+cim:IdentifiedObject.mRID a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+
+cim:IdentifiedObject.name a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+
+grid:nominalKv a owl:DatatypeProperty .
+grid:ratedMva a owl:DatatypeProperty .
+grid:region a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:busId a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+grid:lineId a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+grid:feederZone a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:loadTier a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+grid:customerName a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:customerType a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:basePMw a owl:DatatypeProperty .
+grid:curtailableMw a owl:DatatypeProperty .
+grid:lengthKm a owl:DatatypeProperty .
+grid:maxIKa a owl:DatatypeProperty .
+grid:isTieSwitch a owl:DatatypeProperty .
+grid:normalClosed a owl:DatatypeProperty .
+
+# SCADA Telemetry Properties
+grid:voltagePu a owl:DatatypeProperty .
+grid:voltageAngleDeg a owl:DatatypeProperty .
+grid:activePowerMw a owl:DatatypeProperty .
+grid:reactivePowerMvar a owl:DatatypeProperty .
+grid:voltageStatus a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:isEnergized a owl:DatatypeProperty .
+grid:isClosed a owl:DatatypeProperty .
+grid:loadingPercent a owl:DatatypeProperty .
+grid:currentFromKa a owl:DatatypeProperty .
+grid:powerFromMw a owl:DatatypeProperty .
+grid:powerLossMw a owl:DatatypeProperty .
+grid:lineStatus a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+
+# SCADA Events
+grid:eventCode a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:severity a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:targetType a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:targetId a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:description a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:metricValue a owl:DatatypeProperty .
+
+# ERP Resources
+grid:qualification a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:stationZone a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:onDuty a owl:DatatypeProperty .
+grid:available a owl:DatatypeProperty .
+grid:etaMinutes a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+grid:partType a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:warehouse a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:stockQty a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+grid:unitCostCny a owl:DatatypeProperty .
+grid:priority a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:orderStatus a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:partQty a owl:DatatypeProperty ;
+    rdfs:range xsd:integer .
+grid:summary a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+
+# PROV-O Audit Properties
+grid:opId a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:actionType a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:opStatus a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:semanticVersion a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:opHash a owl:DatatypeProperty ;
+    rdfs:range xsd:string .
+grid:prevHash a owl:DatatypeProperty ;
+    rdfs:range xsd:string .

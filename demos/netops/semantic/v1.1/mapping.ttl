@@ -1,0 +1,270 @@
+@prefix rr:     <http://www.w3.org/ns/r2rml#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix noria:  <https://w3id.org/noria/ontology/> .
+@prefix otel:   <https://opentelemetry.io/semantic-conventions/> .
+@prefix prov:   <http://www.w3.org/ns/prov#> .
+@prefix netops: <https://netops.vkg.local/ontology/> .
+@prefix map:    <https://netops.vkg.local/mapping/> .
+
+# =============================================================================
+# 1. CMDB Structural: Network Devices -> noria:Resource
+# =============================================================================
+map:DeviceMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"cmdb\".\"network_devices\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/device/{device_id}" ;
+        rr:class noria:Resource
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:deviceId ; rr:objectMap [ rr:column "device_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate noria:resourceHostName ; rr:objectMap [ rr:column "hostname" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:deviceRole ; rr:objectMap [ rr:column "device_role" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:vendor ; rr:objectMap [ rr:column "vendor" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:model ; rr:objectMap [ rr:column "model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:rackId ; rr:objectMap [ rr:column "rack_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:zone ; rr:objectMap [ rr:column "zone" ] ] ;
+    rr:predicateObjectMap [ rr:predicate noria:resourceOperationalState ; rr:objectMap [ rr:column "operational_status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate noria:resourceAdministrativeState ; rr:objectMap [ rr:column "admin_status" ] ] .
+
+# =============================================================================
+# 2. CMDB Structural: Network Interfaces -> noria:NetworkInterface
+# =============================================================================
+map:InterfaceMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"cmdb\".\"network_interfaces\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/interface/{interface_id}" ;
+        rr:class noria:NetworkInterface
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:interfaceId ; rr:objectMap [ rr:column "interface_id" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:networkInterfaceOf ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{device_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:interfaceName ; rr:objectMap [ rr:column "if_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:speedGbps ; rr:objectMap [ rr:column "speed_gbps" ; rr:datatype xsd:integer ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:opticalModuleSerial ; rr:objectMap [ rr:column "optical_module_serial" ] ] ;
+    rr:predicateObjectMap [ rr:predicate noria:resourceOperationalState ; rr:objectMap [ rr:column "operational_status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate noria:resourceAdministrativeState ; rr:objectMap [ rr:column "admin_status" ] ] .
+
+# =============================================================================
+# 3. CMDB Structural: Optical Network Links -> noria:NetworkLink
+# =============================================================================
+map:LinkMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"cmdb\".\"network_links\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/link/{link_id}" ;
+        rr:class noria:NetworkLink
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:linkId ; rr:objectMap [ rr:column "link_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:linkName ; rr:objectMap [ rr:column "link_name" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:networkLinkTerminationResourceOrigin ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{src_device_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:networkLinkTerminationResourceDestination ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{dst_device_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:networkLinkTerminationInterfaceOrigin ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/interface/{src_interface_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:networkLinkTerminationInterfaceDestination ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/interface/{dst_interface_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:capacityGbps ; rr:objectMap [ rr:column "capacity_gbps" ; rr:datatype xsd:integer ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:trafficRole ; rr:objectMap [ rr:column "traffic_role" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:linkStatus ; rr:objectMap [ rr:column "link_status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate otel:utilizationPct ; rr:objectMap [ rr:column "utilization_pct" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate otel:opticalRxDbm ; rr:objectMap [ rr:column "optical_rx_dbm" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate otel:packetLossPct ; rr:objectMap [ rr:column "packet_loss_pct" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate otel:latencyMs ; rr:objectMap [ rr:column "latency_ms" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:redundancyGroup ; rr:objectMap [ rr:column "redundancy_group" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:isActiveForwarding ; rr:objectMap [ rr:column "is_active_forwarding" ; rr:datatype xsd:boolean ] ] .
+
+# =============================================================================
+# 4. CMDB Functional: Applications / SLA Slices -> noria:Application
+# =============================================================================
+map:ApplicationMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"cmdb\".\"applications\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/app/{app_id}" ;
+        rr:class noria:Application
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:appId ; rr:objectMap [ rr:column "app_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:appName ; rr:objectMap [ rr:column "app_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:slaTier ; rr:objectMap [ rr:column "sla_tier" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:minActiveUplinks ; rr:objectMap [ rr:column "min_active_uplinks" ; rr:datatype xsd:integer ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:maxLatencySlaMs ; rr:objectMap [ rr:column "max_latency_sla_ms" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ownerTeam ; rr:objectMap [ rr:column "owner_team" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:appStatus ; rr:objectMap [ rr:column "current_status" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:primaryLeafDevice ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{primary_leaf_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:backupLeafDevice ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{backup_leaf_id}" ; rr:termType rr:IRI ]
+    ] .
+
+map:AppLinkDepMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"cmdb\".\"application_link_deps\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/dep/{dep_id}" ;
+        rr:class netops:ApplicationLinkDependency
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:dependsOnApplication ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/app/{app_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:dependsOnLink ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{link_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:dependencyRole ; rr:objectMap [ rr:column "dependency_role" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:trafficSharePct ; rr:objectMap [ rr:column "traffic_share_pct" ; rr:datatype xsd:double ] ] .
+
+# =============================================================================
+# 5. Telemetry Dynamic: Cascade Alarms -> noria:EventRecord
+# =============================================================================
+map:EventRecordMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"telemetry\".\"event_records\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/event/{event_id}" ;
+        rr:class noria:EventRecord
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:eventId ; rr:objectMap [ rr:column "event_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:eventType ; rr:objectMap [ rr:column "event_type" ] ] ;
+    rr:predicateObjectMap [ rr:predicate noria:alarmSeverity ; rr:objectMap [ rr:column "severity" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:isRootCause ; rr:objectMap [ rr:column "is_root_cause" ; rr:datatype xsd:boolean ] ] ;
+    rr:predicateObjectMap [ rr:predicate otel:traceId ; rr:objectMap [ rr:column "otel_trace_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:eventMessage ; rr:objectMap [ rr:column "message" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:eventStatus ; rr:objectMap [ rr:column "status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:detectedAt ; rr:objectMap [ rr:column "detected_at" ; rr:datatype xsd:dateTime ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:logOriginatingManagedObject ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{link_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:rootCauseLink ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{root_cause_link_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:impactsApplication ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/app/{app_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:correlatedChangeRequest ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/cr/{correlated_change_id}" ; rr:termType rr:IRI ]
+    ] .
+
+# =============================================================================
+# 6. ITSM Procedural: SRE Teams, Change Requests & Trouble Tickets
+# =============================================================================
+map:SreTeamMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"itsm\".\"sre_teams\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/team/{team_id}" ;
+        rr:class netops:SreTeam
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:teamName ; rr:objectMap [ rr:column "team_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:onCallEngineer ; rr:objectMap [ rr:column "on_call_engineer" ] ] .
+
+map:ChangeRequestMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"itsm\".\"change_requests\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/cr/{cr_id}" ;
+        rr:class noria:ChangeRequest
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:crId ; rr:objectMap [ rr:column "cr_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:crTitle ; rr:objectMap [ rr:column "title" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:changeType ; rr:objectMap [ rr:column "change_type" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:riskLevel ; rr:objectMap [ rr:column "risk_level" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:crStatus ; rr:objectMap [ rr:column "status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:executedBy ; rr:objectMap [ rr:column "executed_by" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:executedAt ; rr:objectMap [ rr:column "executed_at" ; rr:datatype xsd:dateTime ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:changeRequestImpactResource ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{target_device_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:changeTargetLink ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{target_link_id}" ; rr:termType rr:IRI ]
+    ] .
+
+map:TroubleTicketMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"itsm\".\"trouble_tickets\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/ticket/{ticket_id}" ;
+        rr:class noria:TroubleTicket
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ticketId ; rr:objectMap [ rr:column "ticket_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ticketTitle ; rr:objectMap [ rr:column "title" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ticketSeverity ; rr:objectMap [ rr:column "severity" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ticketStatus ; rr:objectMap [ rr:column "status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ticketSummary ; rr:objectMap [ rr:column "summary" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:troubleTicketRelatedService ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/app/{primary_app_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate noria:troubleTicketTrigger ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{root_cause_link_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:suspectedChangeRequest ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/cr/{suspected_cr_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:assignedTeam ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/team/{assigned_team_id}" ; rr:termType rr:IRI ]
+    ] .
+
+# =============================================================================
+# 7. Audit Procedural: PROV-O Operations -> prov:Activity
+# =============================================================================
+map:ProvOperationMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"audit\".\"prov_operations\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/op/{op_id}" ;
+        rr:class prov:Activity
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:opId ; rr:objectMap [ rr:column "op_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:actionType ; rr:objectMap [ rr:column "action_type" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:actor ; rr:objectMap [ rr:column "actor" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:semanticVersion ; rr:objectMap [ rr:column "semantic_version" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:opStatus ; rr:objectMap [ rr:column "status" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:opHash ; rr:objectMap [ rr:column "op_hash" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:prevHash ; rr:objectMap [ rr:column "prev_hash" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate prov:wasDerivedFrom ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/op/{undoes_op_id}" ; rr:termType rr:IRI ]
+    ] .
+
+# =============================================================================
+# 8. Online Evolution (v1.1): ai_fabric.rdma_gpu_slices -> noria:RdmaGpuSlice
+# Discovered PK: slice_id | Discovered columns: slice_id, slice_name, gpu_cluster_model, gpu_count, leaf_device_id, uplink_link_id, roce_version, ecn_drop_threshold_pct, current_ecn_drop_pct, pfc_pause_rate, slice_status, rack_x, rack_z, row_version
+# =============================================================================
+map:RdmaGpuSliceMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"ai_fabric\".\"rdma_gpu_slices\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/rdma/{slice_id}" ;
+        rr:class noria:RdmaGpuSlice
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:sliceId ; rr:objectMap [ rr:column "slice_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:sliceName ; rr:objectMap [ rr:column "slice_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:gpuClusterModel ; rr:objectMap [ rr:column "gpu_cluster_model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:gpuCount ; rr:objectMap [ rr:column "gpu_count" ; rr:datatype xsd:integer ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:roceVersion ; rr:objectMap [ rr:column "roce_version" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ecnDropThresholdPct ; rr:objectMap [ rr:column "ecn_drop_threshold_pct" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:currentEcnDropPct ; rr:objectMap [ rr:column "current_ecn_drop_pct" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:pfcPauseRate ; rr:objectMap [ rr:column "pfc_pause_rate" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:sliceStatus ; rr:objectMap [ rr:column "slice_status" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:attachedLeafDevice ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{leaf_device_id}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:attachedUplink ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{uplink_link_id}" ; rr:termType rr:IRI ]
+    ] .

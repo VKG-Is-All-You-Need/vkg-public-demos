@@ -1,0 +1,28 @@
+
+# =============================================================================
+# 8. Online Evolution ({target_version}): {schema_name}.{table_name} -> noria:RdmaGpuSlice
+# Discovered PK: {pk_column} | Discovered columns: {discovered_columns_csv}
+# =============================================================================
+map:RdmaGpuSliceMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "\"{schema_name}\".\"{table_name}\"" ] ;
+    rr:subjectMap [
+        rr:template "https://netops.vkg.local/resource/rdma/{{{pk_column}}}" ;
+        rr:class noria:RdmaGpuSlice
+    ] ;
+    rr:predicateObjectMap [ rr:predicate netops:sliceId ; rr:objectMap [ rr:column "{pk_column}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:sliceName ; rr:objectMap [ rr:column "slice_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:gpuClusterModel ; rr:objectMap [ rr:column "gpu_cluster_model" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:gpuCount ; rr:objectMap [ rr:column "gpu_count" ; rr:datatype xsd:integer ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:roceVersion ; rr:objectMap [ rr:column "roce_version" ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:ecnDropThresholdPct ; rr:objectMap [ rr:column "ecn_drop_threshold_pct" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:currentEcnDropPct ; rr:objectMap [ rr:column "current_ecn_drop_pct" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:pfcPauseRate ; rr:objectMap [ rr:column "pfc_pause_rate" ; rr:datatype xsd:double ] ] ;
+    rr:predicateObjectMap [ rr:predicate netops:sliceStatus ; rr:objectMap [ rr:column "slice_status" ] ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:attachedLeafDevice ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/device/{{leaf_device_id}}" ; rr:termType rr:IRI ]
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate netops:attachedUplink ;
+        rr:objectMap [ rr:template "https://netops.vkg.local/resource/link/{{uplink_link_id}}" ; rr:termType rr:IRI ]
+    ] .

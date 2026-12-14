@@ -1,0 +1,18 @@
+[project]
+name = "demo-netops"
+version = "0.1.0"
+description = "AI Data Center & Telco Network Self-Healing VKG + Dynamic Ontology 3D Industrial Demo (NORIA-O + Ontop 5.2.1 + SHACL + PROV-O)"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.6",
+    "uvicorn[standard]>=0.32.1",
+    "pydantic>=2.10.3",
+    "httpx>=0.28.1",
+    "psycopg[binary]>=3.2.3",
+    "rdflib>=7.1.1",
+    "pyshacl>=0.29.1",
+    "loguru>=0.7.3",
+]
+
+[tool.uv]
+package = false

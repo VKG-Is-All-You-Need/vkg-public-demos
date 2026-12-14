@@ -1,0 +1,34 @@
+# ─── v1.1 Online Schema Evolution Extension (Discovered from information_schema) ──
+# Source table: {schema_name}.{table_name}
+# Discovered columns: {columns_summary}
+
+aas:CarbonFootprintSubmodel a owl:Class ;
+    rdfs:label "AAS Carbon Footprint & Energy Submodel (IEC 63278 ESG Extension)"@en .
+
+aas:hasCarbonFootprint a owl:ObjectProperty ;
+    rdfs:domain aas:AssetAdministrationShell ;
+    rdfs:range aas:CarbonFootprintSubmodel .
+
+fact:livePowerKw a owl:DatatypeProperty ;
+    rdfs:domain aas:CarbonFootprintSubmodel ;
+    rdfs:range xsd:double .
+
+fact:shiftPeakPowerKw a owl:DatatypeProperty ;
+    rdfs:domain aas:CarbonFootprintSubmodel ;
+    rdfs:range xsd:double .
+
+fact:carbonFactorKgPerKwh a owl:DatatypeProperty ;
+    rdfs:domain aas:CarbonFootprintSubmodel ;
+    rdfs:range xsd:double .
+
+fact:unitCarbonKgCo2e a owl:DatatypeProperty ;
+    rdfs:domain aas:CarbonFootprintSubmodel ;
+    rdfs:range xsd:double .
+
+fact:meterZone a owl:DatatypeProperty ;
+    rdfs:domain aas:CarbonFootprintSubmodel ;
+    rdfs:range xsd:string .
+
+fact:meterTimestamp a owl:DatatypeProperty ;
+    rdfs:domain aas:CarbonFootprintSubmodel ;
+    rdfs:range xsd:dateTime .

@@ -1,0 +1,205 @@
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix geo:     <http://www.opengis.net/ont/geosparql#> .
+@prefix s4watr:  <https://saref.etsi.org/saref4watr/> .
+@prefix ngsi-ld: <https://uri.etsi.org/ngsi-ld/> .
+@prefix prov:    <http://www.w3.org/ns/prov#> .
+@prefix water:   <https://vkg.city/water#> .
+
+<https://vkg.city/water/ontology/v1.1> a owl:Ontology ;
+    owl:versionInfo "v1.1" ;
+    rdfs:label "Urban Lifeline Smart Water Network Ontology (v1.1)"@en ,
+               "城市生命线智慧供水管网本体 (v1.1)"@zh ;
+    rdfs:comment "OWL 2 QL subset integrating SAREF4WATR, NGSI-LD, OGC GeoSPARQL, and W3C PROV-O for virtual knowledge graph querying over PostGIS."@en .
+
+# =============================================================================
+# Core Standard Alignment Classes (GeoSPARQL, SAREF4WATR, NGSI-LD, PROV-O)
+# =============================================================================
+
+geo:SpatialObject a owl:Class .
+geo:Feature a owl:Class ;
+    rdfs:subClassOf geo:SpatialObject .
+geo:Geometry a owl:Class ;
+    rdfs:subClassOf geo:SpatialObject .
+
+s4watr:WaterInfrastructure a owl:Class ;
+    rdfs:subClassOf geo:Feature .
+s4watr:Pipe a owl:Class ;
+    rdfs:subClassOf s4watr:WaterInfrastructure .
+s4watr:Valve a owl:Class ;
+    rdfs:subClassOf s4watr:WaterInfrastructure .
+s4watr:Pump a owl:Class ;
+    rdfs:subClassOf s4watr:WaterInfrastructure .
+s4watr:WaterAsset a owl:Class ;
+    rdfs:subClassOf s4watr:WaterInfrastructure .
+s4watr:Tank a owl:Class ;
+    rdfs:subClassOf s4watr:WaterAsset .
+s4watr:Reservoir a owl:Class ;
+    rdfs:subClassOf s4watr:WaterAsset .
+s4watr:Junction a owl:Class ;
+    rdfs:subClassOf s4watr:WaterAsset .
+
+ngsi-ld:Entity a owl:Class .
+prov:Entity a owl:Class .
+prov:Activity a owl:Class .
+prov:Agent a owl:Class .
+
+# =============================================================================
+# Domain Hierarchy (OWL 2 QL reasoning targets)
+# =============================================================================
+
+water:ServiceZone a owl:Class ;
+    rdfs:subClassOf geo:Feature , ngsi-ld:Entity ;
+    rdfs:label "供水片区"@zh , "Water Service Zone"@en .
+
+water:SensitiveFacility a owl:Class ;
+    rdfs:subClassOf geo:Feature , ngsi-ld:Entity ;
+    rdfs:label "地表敏感建筑与设施"@zh , "Sensitive Surface Facility"@en .
+
+water:CriticalFacility a owl:Class ;
+    rdfs:subClassOf water:SensitiveFacility ;
+    rdfs:label "关键保压保障设施"@zh , "Critical Pressure-Protected Facility"@en .
+
+water:Hospital a owl:Class ;
+    rdfs:subClassOf water:CriticalFacility ;
+    rdfs:label "医院"@zh , "Hospital"@en .
+
+water:FireHydrant a owl:Class ;
+    rdfs:subClassOf water:CriticalFacility ;
+    rdfs:label "消防栓"@zh , "Fire Hydrant"@en .
+
+water:School a owl:Class ;
+    rdfs:subClassOf water:SensitiveFacility ;
+    rdfs:label "学校"@zh , "School"@en .
+
+water:ResidentialComplex a owl:Class ;
+    rdfs:subClassOf water:SensitiveFacility ;
+    rdfs:label "居民小区"@zh , "Residential Complex"@en .
+
+water:WaterPlant a owl:Class ;
+    rdfs:subClassOf water:CriticalFacility , s4watr:WaterInfrastructure ;
+    rdfs:label "水厂"@zh , "Water Treatment Plant"@en .
+
+water:LeakEvent a owl:Class ;
+    rdfs:subClassOf geo:Feature , ngsi-ld:Entity ;
+    rdfs:label "爆管漏损告警"@zh , "Pipe Burst Leak Event"@en .
+
+water:RepairCrew a owl:Class ;
+    rdfs:subClassOf geo:Feature , prov:Agent , ngsi-ld:Entity ;
+    rdfs:label "市政抢修车队"@zh , "Municipal Repair Crew"@en .
+
+water:WorkOrder a owl:Class ;
+    rdfs:subClassOf prov:Entity , ngsi-ld:Entity ;
+    rdfs:label "应急抢修工单"@zh , "Emergency Work Order"@en .
+
+water:AuditOperation a owl:Class ;
+    rdfs:subClassOf prov:Activity ;
+    rdfs:label "PROV-O 审计操作"@zh , "PROV-O Audited Operation"@en .
+
+# =============================================================================
+# Object Properties
+# =============================================================================
+
+geo:hasGeometry a owl:ObjectProperty ;
+    rdfs:domain geo:Feature ;
+    rdfs:range geo:Geometry .
+
+water:hasFootprint a owl:ObjectProperty ;
+    rdfs:domain geo:Feature ;
+    rdfs:range geo:Geometry .
+
+water:inServiceZone a owl:ObjectProperty ;
+    rdfs:range water:ServiceZone .
+
+water:connectsFrom a owl:ObjectProperty ;
+    rdfs:domain s4watr:Pipe ;
+    rdfs:range s4watr:WaterAsset .
+
+water:connectsTo a owl:ObjectProperty ;
+    rdfs:domain s4watr:Pipe ;
+    rdfs:range s4watr:WaterAsset .
+
+water:controlsPipe a owl:ObjectProperty ;
+    rdfs:domain s4watr:Valve ;
+    rdfs:range s4watr:Pipe .
+
+water:servedByNode a owl:ObjectProperty ;
+    rdfs:domain water:SensitiveFacility ;
+    rdfs:range s4watr:WaterAsset .
+
+water:affectsPipe a owl:ObjectProperty ;
+    rdfs:domain water:LeakEvent ;
+    rdfs:range s4watr:Pipe .
+
+water:nearNode a owl:ObjectProperty ;
+    rdfs:domain water:LeakEvent ;
+    rdfs:range s4watr:WaterAsset .
+
+water:assignedCrew a owl:ObjectProperty ;
+    rdfs:domain water:WorkOrder ;
+    rdfs:range water:RepairCrew .
+
+# =============================================================================
+# Datatype Properties
+# =============================================================================
+
+geo:asWKT a owl:DatatypeProperty ;
+    rdfs:domain geo:Geometry .
+
+water:entityId a owl:DatatypeProperty .
+water:name a owl:DatatypeProperty .
+water:status a owl:DatatypeProperty .
+water:facilityType a owl:DatatypeProperty .
+water:isCritical a owl:DatatypeProperty .
+water:minPressureM a owl:DatatypeProperty .
+water:heightM a owl:DatatypeProperty .
+water:population a owl:DatatypeProperty .
+
+water:pressureM a owl:DatatypeProperty .
+water:headM a owl:DatatypeProperty .
+water:demandLps a owl:DatatypeProperty .
+water:baselinePressureM a owl:DatatypeProperty .
+water:pressureDropM a owl:DatatypeProperty .
+water:alertLevel a owl:DatatypeProperty .
+
+water:diameterMm a owl:DatatypeProperty .
+water:lengthM a owl:DatatypeProperty .
+water:material a owl:DatatypeProperty .
+water:pipeClass a owl:DatatypeProperty .
+water:flowLps a owl:DatatypeProperty .
+water:velocityMs a owl:DatatypeProperty .
+water:pressureGradient a owl:DatatypeProperty .
+water:isLowPressureRisk a owl:DatatypeProperty .
+
+water:valveRole a owl:DatatypeProperty .
+water:crewTeam a owl:DatatypeProperty .
+water:speedMultiplier a owl:DatatypeProperty .
+water:maxSpeed a owl:DatatypeProperty .
+
+water:leakAreaM2 a owl:DatatypeProperty .
+water:leakFlowLps a owl:DatatypeProperty .
+water:severity a owl:DatatypeProperty .
+
+water:teamCode a owl:DatatypeProperty .
+water:specialty a owl:DatatypeProperty .
+water:actionType a owl:DatatypeProperty .
+water:opHash a owl:DatatypeProperty .
+water:prevHash a owl:DatatypeProperty .
+
+
+# =============================================================================
+# Online Schema Evolution Extension (v1.1):
+# Discovered from PostGIS table hydro.stormwater_drain_nodes
+# =============================================================================
+
+s4watr:StormwaterDrain a owl:Class ;
+    rdfs:subClassOf s4watr:WaterInfrastructure , geo:Feature , ngsi-ld:Entity ;
+    rdfs:label "暴雨内涝排水井"@zh , "Stormwater Drain Node"@en ;
+    rdfs:comment "Dynamically evolved SAREF4WATR stormwater drainage monitoring entity discovered from hydro.stormwater_drain_nodes."@en .
+
+water:waterLevelCm a owl:DatatypeProperty .
+water:floodRiskThresholdCm a owl:DatatypeProperty .
+water:drainStatus a owl:DatatypeProperty .
+water:rainfallMmHr a owl:DatatypeProperty .

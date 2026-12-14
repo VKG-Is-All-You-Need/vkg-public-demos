@@ -1,0 +1,238 @@
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix noria:  <https://w3id.org/noria/ontology/> .
+@prefix otel:   <https://opentelemetry.io/semantic-conventions/> .
+@prefix prov:   <http://www.w3.org/ns/prov#> .
+@prefix netops: <https://netops.vkg.local/ontology/> .
+
+<https://netops.vkg.local/ontology/v1.0>
+    a owl:Ontology ;
+    rdfs:label "NetOps AIOps VKG Ontology v1.0 (NORIA-O + OpenTelemetry + PROV-O)"@en ;
+    rdfs:comment "Immutable v1.0 OWL 2 QL ontology covering NORIA-O Structural, Functional, Dynamic, and Procedural dimensions for AI Data Center / Telco Network Self-Healing."@en ;
+    owl:versionInfo "v1.0" .
+
+# =============================================================================
+# NORIA-O Four-Dimensional Core Classes
+# =============================================================================
+
+# --- Structural Dimension (cmdb) ---
+noria:StructuralElement a owl:Class ;
+    rdfs:label "NORIA Structural Element"@en .
+
+noria:Resource a owl:Class ;
+    rdfs:subClassOf noria:StructuralElement ;
+    rdfs:label "Network Resource (Device)"@en .
+
+noria:NetworkInterface a owl:Class ;
+    rdfs:subClassOf noria:StructuralElement ;
+    rdfs:label "Network Interface"@en .
+
+noria:NetworkLink a owl:Class ;
+    rdfs:subClassOf noria:StructuralElement ;
+    rdfs:label "Optical Network Link"@en .
+
+# --- Functional Dimension (cmdb) ---
+noria:FunctionalElement a owl:Class ;
+    rdfs:label "NORIA Functional Element"@en .
+
+noria:Application a owl:Class ;
+    rdfs:subClassOf noria:FunctionalElement ;
+    rdfs:label "Business Application / SLA Slice"@en .
+
+netops:ApplicationLinkDependency a owl:Class ;
+    rdfs:subClassOf noria:FunctionalElement ;
+    rdfs:label "Application to Link Routing Dependency"@en .
+
+# --- Dynamic Dimension (telemetry) ---
+noria:DynamicElement a owl:Class ;
+    rdfs:label "NORIA Dynamic Element"@en .
+
+noria:EventRecord a owl:Class ;
+    rdfs:subClassOf noria:DynamicElement ;
+    rdfs:label "Telemetry Alarm / Event Record"@en .
+
+# --- Procedural Dimension (itsm + audit) ---
+noria:ProceduralElement a owl:Class ;
+    rdfs:label "NORIA Procedural Element"@en .
+
+noria:TroubleTicket a owl:Class ;
+    rdfs:subClassOf noria:ProceduralElement ;
+    rdfs:label "ITSM Trouble Ticket"@en .
+
+noria:ChangeRequest a owl:Class ;
+    rdfs:subClassOf noria:ProceduralElement ;
+    rdfs:label "ITSM Change Request"@en .
+
+netops:SreTeam a owl:Class ;
+    rdfs:subClassOf noria:ProceduralElement ;
+    rdfs:label "On-Call SRE Team"@en .
+
+prov:Activity a owl:Class ;
+    rdfs:subClassOf noria:ProceduralElement ;
+    rdfs:label "PROV-O Audited Remediation Activity"@en .
+
+# =============================================================================
+# Object Properties (Cross-Schema Links)
+# =============================================================================
+
+noria:networkInterfaceOf a owl:ObjectProperty ;
+    rdfs:domain noria:NetworkInterface ;
+    rdfs:range noria:Resource .
+
+noria:networkLinkTerminationResourceOrigin a owl:ObjectProperty ;
+    rdfs:domain noria:NetworkLink ;
+    rdfs:range noria:Resource .
+
+noria:networkLinkTerminationResourceDestination a owl:ObjectProperty ;
+    rdfs:domain noria:NetworkLink ;
+    rdfs:range noria:Resource .
+
+noria:networkLinkTerminationInterfaceOrigin a owl:ObjectProperty ;
+    rdfs:domain noria:NetworkLink ;
+    rdfs:range noria:NetworkInterface .
+
+noria:networkLinkTerminationInterfaceDestination a owl:ObjectProperty ;
+    rdfs:domain noria:NetworkLink ;
+    rdfs:range noria:NetworkInterface .
+
+noria:resourceForApplication a owl:ObjectProperty ;
+    rdfs:domain noria:Resource ;
+    rdfs:range noria:Application .
+
+netops:primaryLeafDevice a owl:ObjectProperty ;
+    rdfs:domain noria:Application ;
+    rdfs:range noria:Resource .
+
+netops:backupLeafDevice a owl:ObjectProperty ;
+    rdfs:domain noria:Application ;
+    rdfs:range noria:Resource .
+
+netops:dependsOnApplication a owl:ObjectProperty ;
+    rdfs:domain netops:ApplicationLinkDependency ;
+    rdfs:range noria:Application .
+
+netops:dependsOnLink a owl:ObjectProperty ;
+    rdfs:domain netops:ApplicationLinkDependency ;
+    rdfs:range noria:NetworkLink .
+
+noria:logOriginatingManagedObject a owl:ObjectProperty ;
+    rdfs:domain noria:EventRecord ;
+    rdfs:range noria:NetworkLink .
+
+netops:rootCauseLink a owl:ObjectProperty ;
+    rdfs:domain noria:EventRecord ;
+    rdfs:range noria:NetworkLink .
+
+netops:impactsApplication a owl:ObjectProperty ;
+    rdfs:domain noria:EventRecord ;
+    rdfs:range noria:Application .
+
+netops:correlatedChangeRequest a owl:ObjectProperty ;
+    rdfs:domain noria:EventRecord ;
+    rdfs:range noria:ChangeRequest .
+
+noria:changeRequestImpactResource a owl:ObjectProperty ;
+    rdfs:domain noria:ChangeRequest ;
+    rdfs:range noria:Resource .
+
+netops:changeTargetLink a owl:ObjectProperty ;
+    rdfs:domain noria:ChangeRequest ;
+    rdfs:range noria:NetworkLink .
+
+noria:troubleTicketRelatedService a owl:ObjectProperty ;
+    rdfs:domain noria:TroubleTicket ;
+    rdfs:range noria:Application .
+
+noria:troubleTicketTrigger a owl:ObjectProperty ;
+    rdfs:domain noria:TroubleTicket ;
+    rdfs:range noria:NetworkLink .
+
+netops:suspectedChangeRequest a owl:ObjectProperty ;
+    rdfs:domain noria:TroubleTicket ;
+    rdfs:range noria:ChangeRequest .
+
+netops:assignedTeam a owl:ObjectProperty ;
+    rdfs:domain noria:TroubleTicket ;
+    rdfs:range netops:SreTeam .
+
+prov:wasDerivedFrom a owl:ObjectProperty ;
+    rdfs:domain prov:Activity ;
+    rdfs:range prov:Activity .
+
+# =============================================================================
+# Datatype Properties (NORIA-O + OpenTelemetry + PROV-O)
+# =============================================================================
+
+noria:resourceHostName a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:deviceId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:deviceRole a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:vendor a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:model a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:rackId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:zone a owl:DatatypeProperty ; rdfs:range xsd:string .
+noria:resourceOperationalState a owl:DatatypeProperty ; rdfs:range xsd:string .
+noria:resourceAdministrativeState a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+netops:interfaceId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:interfaceName a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:speedGbps a owl:DatatypeProperty ; rdfs:range xsd:integer .
+netops:opticalModuleSerial a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+netops:linkId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:linkName a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:capacityGbps a owl:DatatypeProperty ; rdfs:range xsd:integer .
+netops:trafficRole a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:linkStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:redundancyGroup a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:isActiveForwarding a owl:DatatypeProperty .
+
+otel:utilizationPct a owl:DatatypeProperty .
+otel:opticalRxDbm a owl:DatatypeProperty .
+otel:packetLossPct a owl:DatatypeProperty .
+otel:latencyMs a owl:DatatypeProperty .
+otel:traceId a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+netops:appId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:appName a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:slaTier a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:minActiveUplinks a owl:DatatypeProperty ; rdfs:range xsd:integer .
+netops:maxLatencySlaMs a owl:DatatypeProperty .
+netops:ownerTeam a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:appStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:dependencyRole a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:trafficSharePct a owl:DatatypeProperty .
+
+netops:eventId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:eventType a owl:DatatypeProperty ; rdfs:range xsd:string .
+noria:alarmSeverity a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:isRootCause a owl:DatatypeProperty .
+netops:eventMessage a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:eventStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:detectedAt a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
+
+netops:crId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:crTitle a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:changeType a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:riskLevel a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:crStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:executedBy a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:executedAt a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
+
+netops:ticketId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:ticketTitle a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:ticketSeverity a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:ticketStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:ticketSummary a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+netops:teamName a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:onCallEngineer a owl:DatatypeProperty ; rdfs:range xsd:string .
+
+netops:opId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:actionType a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:actor a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:semanticVersion a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:opStatus a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:opHash a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:prevHash a owl:DatatypeProperty ; rdfs:range xsd:string .

@@ -1,0 +1,7 @@
+# Local ignores strictly scoped to demos/water/
+.runtime/
+.venv/
+__pycache__/
+*.pyc
+web/node_modules/
+web/dist/

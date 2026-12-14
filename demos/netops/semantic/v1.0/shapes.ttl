@@ -1,0 +1,90 @@
+@prefix sh:     <http://www.w3.org/ns/shacl#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix noria:  <https://w3id.org/noria/ontology/> .
+@prefix otel:   <https://opentelemetry.io/semantic-conventions/> .
+@prefix netops: <https://netops.vkg.local/ontology/> .
+
+# =============================================================================
+# SHACL Kinetic Guardrails — v1.0
+# Evaluated in-process via rdflib + pyshacl inside the psycopg FOR UPDATE tx.
+# =============================================================================
+
+# Guardrail 1: Tier-1 SLA Redundancy Protection
+# Isolating a link MUST NOT leave any affected Tier-1 application with 0 healthy active uplinks.
+netops:Tier1RedundancyShape
+    a sh:NodeShape ;
+    sh:targetClass netops:Tier1ImpactProjection ;
+    sh:name "Tier-1 SLA 单点中断护栏 (Tier1RedundancyShape)" ;
+    sh:property [
+        sh:path netops:remainingHealthyActiveUplinks ;
+        sh:datatype xsd:integer ;
+        sh:minCount 1 ;
+        sh:minInclusive 1 ;
+        sh:severity sh:Violation ;
+        sh:message "禁止直接隔离该链路：拟变更后 Tier-1 核心业务切片剩余可用活跃上联数将降为 0，存在单点中断风险。请先执行 reroute_traffic_backup 将业务流量切至健康备用链路。"
+    ] .
+
+# Guardrail 2: Backup Path Capacity Ceiling (<= 85%)
+# Rerouting traffic onto a backup link MUST NOT push its projected utilization above 85.0%.
+netops:BackupCapacityThresholdShape
+    a sh:NodeShape ;
+    sh:targetClass netops:ProposedTrafficReroute ;
+    sh:name "备用链路容量阈值护栏 (BackupCapacityThresholdShape)" ;
+    sh:property [
+        sh:path netops:projectedUtilizationPct ;
+        sh:datatype xsd:double ;
+        sh:minCount 1 ;
+        sh:maxInclusive "85.0"^^xsd:double ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝切流：目标备用链路切换后预计利用率超过 85.0% 拥塞安全红线，可能引发二级队列丢包与 SLA 劣化。"
+    ] ;
+    sh:property [
+        sh:path netops:targetLinkStatus ;
+        sh:datatype xsd:string ;
+        sh:hasValue "HEALTHY" ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝切流：目标备用链路当前非 HEALTHY 状态，禁止将主干流量切换至已劣化或故障链路。"
+    ] ;
+    sh:property [
+        sh:path otel:opticalRxDbm ;
+        sh:datatype xsd:double ;
+        sh:minCount 1 ;
+        sh:minInclusive "-12.0"^^xsd:double ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝切流：目标备用链路光模块接收光功率低于 -12.0 dBm 告警阈值，存在光衰隐患。"
+    ] .
+
+# Guardrail 3: Change Freeze Governance
+# Destructive link isolation during a CHANGE_FREEZE window requires an active P1 TroubleTicket authorization.
+netops:ChangeFreezeGuardShape
+    a sh:NodeShape ;
+    sh:targetClass netops:ProposedActionGovernance ;
+    sh:name "变更冻结窗口审批护栏 (ChangeFreezeGuardShape)" ;
+    sh:property [
+        sh:path netops:freezePolicySatisfied ;
+        sh:datatype xsd:boolean ;
+        sh:minCount 1 ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝执行：当前区域处于变更冻结窗口 (CHANGE_FREEZE) 且缺少关联 P1 故障应急工单授权。"
+    ] .
+
+# Guardrail 4: Change Request Rollback Eligibility
+netops:ChangeRollbackGuardShape
+    a sh:NodeShape ;
+    sh:targetClass netops:ProposedChangeRollback ;
+    sh:name "变更回滚就绪度护栏 (ChangeRollbackGuardShape)" ;
+    sh:property [
+        sh:path netops:rollbackReady ;
+        sh:datatype xsd:boolean ;
+        sh:minCount 1 ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝回滚：目标变更单未处于可安全回滚状态 (rollback_ready = false)。"
+    ] ;
+    sh:property [
+        sh:path netops:crStatus ;
+        sh:in ( "DEPLOYED" "SUSPECTED_ROOT_CAUSE" ) ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝回滚：变更单已回滚或未处于已发布状态，避免重复回滚引发配置漂移。"
+    ] .

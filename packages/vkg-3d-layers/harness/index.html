@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>vkg-3d-layers · 四层 3D VKG 引擎校验台</title>
+  </head>
+  <body>
+    <main class="vkg-xp" id="xp-root" data-view="layers">
+      <div class="stage is-ready" id="stage-root">
+        <div class="viewport" id="viewport">
+          <div class="pins" id="pin-layer"></div>
+        </div>
+
+        <ol class="steps" id="phase-steps" aria-label="VKG 查询执行阶段">
+          <li data-phase="0"><span>1</span>本体推理</li>
+          <li data-phase="1"><span>2</span>映射改写</li>
+          <li data-phase="2"><span>3</span>联邦 SQL</li>
+          <li data-phase="3"><span>4</span>返回结果</li>
+        </ol>
+
+        <aside class="harness-panel harness-left" data-tour-hide>
+          <div class="harness-eyebrow">vkg-3d-layers · 9b4614b 忠实移植</div>
+          <h1>VKG 四层引擎校验台</h1>
+
+          <section class="harness-section">
+            <div class="harness-label">导视讲解 (Tour)</div>
+            <div class="harness-row">
+              <button id="btn-tour-start" type="button" class="tour-button">开始 / 重播导览</button>
+              <button id="btn-tour-reset-seen" type="button">重置首访标记</button>
+            </div>
+            <div class="harness-meta">tourSeen: <code id="tour-seen-readout">false</code></div>
+          </section>
+
+          <section class="harness-section">
+            <div class="harness-label">视图与主题</div>
+            <div class="harness-row">
+              <button id="btn-view" type="button" class="is-active">分层视图 (mix=1)</button>
+              <button id="btn-mode" type="button">深色 / 浅色</button>
+            </div>
+            <div class="harness-meta">mix: <code id="mix-readout">1.00</code></div>
+          </section>
+
+          <section class="harness-section">
+            <div class="harness-label">数据源与动态本体演化</div>
+            <div class="harness-row">
+              <button id="btn-evolve" type="button">切换演化 v1.0 → v1.1 (+V2G)</button>
+            </div>
+            <div class="harness-sources" id="source-toggles"></div>
+          </section>
+
+          <section class="harness-section">
+            <div class="harness-label">四阶段查询演示</div>
+            <div class="harness-stack">
+              <button id="btn-q1" type="button">Q1 · 多源融合故障溯源</button>
+              <button id="btn-q2" type="button">Q2 · v1.1 V2G 并网联动</button>
+              <button id="btn-q-clear" type="button">清空查询</button>
+            </div>
+          </section>
+
+          <section class="harness-section">
+            <div class="harness-label">点选资产对应链 (select)</div>
+            <div class="harness-row">
+              <button id="btn-sel-tx" type="button">选中主变 #T-01</button>
+              <button id="btn-sel-ev" type="button">选中 V2G 站 #EV-01</button>
+              <button id="btn-sel-clear" type="button">清除选中</button>
+            </div>
+          </section>
+
+          <section class="harness-section">
+            <div class="harness-label">生命周期</div>
+            <div class="harness-row">
+              <button id="btn-dispose" type="button">Dispose 引擎</button>
+              <button id="btn-remount" type="button">重新挂载</button>
+            </div>
+          </section>
+        </aside>
+
+        <aside class="harness-panel harness-right" data-tour-hide>
+          <div class="harness-label">交互事件 / 信息检查</div>
+          <div class="harness-info" id="info-readout">点击 3D 中的数据源柱体、本体类或层标签查看回调事件。</div>
+          <ul class="layer-legend">
+            <li><i class="swatch swatch-onto"></i><b>本体层 (Y=570)</b><span>TBox 类层次与动态演化新类</span></li>
+            <li><i class="swatch swatch-graph"></i><b>虚拟知识图谱 (Y=380)</b><span>跨源融合实体与拱形关系曲线</span></li>
+            <li><i class="swatch swatch-map"></i><b>映射层 (Y=190)</b><span>R2RML 映射门与按源着色连线</span></li>
+            <li><i class="swatch swatch-data"></i><b>数据源层 (Y=0)</b><span>三层叠盘柱体与物理底盘共存</span></li>
+          </ul>
+        </aside>
+
+        <section class="tour" id="tour-box" data-tour hidden aria-live="polite">
+          <div class="tour-progress" aria-hidden="true">
+            <span id="tour-bar" data-tour-bar></span>
+          </div>
+          <div class="tour-scenarios" id="tour-scenarios" role="group" aria-label="演示剧本切换"></div>
+          <div class="tour-head">
+            <p class="tour-step" id="tour-step" data-tour-step></p>
+            <button
+              type="button"
+              class="tour-mode-toggle"
+              id="tour-mode-toggle"
+              aria-pressed="false"
+            >
+              👆 手动引导
+            </button>
+          </div>
+          <h3 class="tour-title" id="tour-title" data-tour-title></h3>
+          <p class="tour-text" id="tour-text" data-tour-text></p>
+          <div class="tour-banner" id="tour-banner" hidden></div>
+          <div class="tour-metrics" id="tour-metrics" hidden></div>
+          <div class="tour-status" id="tour-status" hidden></div>
+          <div class="tour-cta-row" id="tour-cta-row" hidden>
+            <button type="button" class="tour-cta" id="tour-cta"></button>
+          </div>
+          <div class="tour-actions">
+            <button type="button" class="tour-skip" id="tour-skip" data-tour-skip>跳过 (Esc)</button>
+            <button type="button" class="tour-prev" id="tour-prev" data-tour-prev>上一步</button>
+            <button type="button" class="tour-pause" id="tour-pause" data-tour-pause aria-pressed="false">
+              暂停
+            </button>
+            <button type="button" class="tour-next" id="tour-next" data-tour-next>下一步</button>
+          </div>
+        </section>
+
+        <aside class="harness-dock" id="harness-dock" aria-label="业务交互动作与主题核验">
+          <div class="harness-dock-head">
+            <span class="harness-dock-title">交互动作台</span>
+            <button id="btn-theme-quick" type="button" class="harness-theme-btn">☀ 浅色主题</button>
+          </div>
+          <div class="harness-stack">
+            <button id="btn-action-shacl" type="button" data-tour-target="action-shacl-guard">
+              试探 SHACL 红线（直接拉闸）
+            </button>
+            <button id="btn-action-tie32" type="button" data-tour-target="action-tie32">
+              合规转供写回（TIE-32）
+            </button>
+            <button id="btn-action-v11" type="button" data-tour-target="action-v11-hotswap">
+              热切本体 v1.1（+V2G）
+            </button>
+          </div>
+        </aside>
+
+        <aside class="vkg-flywheel" id="vkg-flywheel" aria-label="动态本体数据飞轮与业务闭环">
+          <div class="vkg-flywheel-head">
+            <span class="vkg-flywheel-title">数据飞轮 · 业务闭环</span>
+            <span class="vkg-flywheel-loops" id="flywheel-loops">已完成 0 轮</span>
+          </div>
+          <svg
+            class="vkg-flywheel-svg"
+            id="flywheel-svg"
+            viewBox="-22 -8 244 202"
+            role="img"
+            aria-label="五环数据飞轮"
+          ></svg>
+          <p class="vkg-flywheel-caption" id="flywheel-caption">
+            <b>就绪</b>点击导览或飞轮节点查看 5 环闭环。
+          </p>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,468 @@
+@prefix rr:    <http://www.w3.org/ns/r2rml#> .
+@prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
+@prefix aas:   <https://admin-shell.io/aas/3/0/> .
+@prefix sosa:  <http://www.w3.org/ns/sosa/> .
+@prefix brick: <https://brickschema.org/schema/Brick#> .
+@prefix prov:  <http://www.w3.org/ns/prov#> .
+@prefix fact:  <https://vkg-demo.industrial/factory#> .
+
+# ─── 1. MES Production Lines ──────────────────────────────────────────────────
+
+<#ProductionLineMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "mes.production_lines" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/line/{line_id}" ;
+        rr:class fact:ProductionLine ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:lineName ;
+        rr:objectMap [ rr:column "line_name" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:zoneCode ;
+        rr:objectMap [ rr:column "zone_code" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:targetOeePct ;
+        rr:objectMap [ rr:column "target_oee_pct" ; rr:datatype xsd:double ] ;
+    ] .
+
+# ─── 2. AAS Asset Administration Shells (IEC 63278) ───────────────────────────
+
+<#AssetShellMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas.asset_shells" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/asset/{asset_id}" ;
+        rr:class aas:AssetAdministrationShell ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:assetId ;
+        rr:objectMap [ rr:column "asset_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:aasIdentifier ;
+        rr:objectMap [ rr:column "aas_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:idShort ;
+        rr:objectMap [ rr:column "id_short" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:globalAssetId ;
+        rr:objectMap [ rr:column "global_asset_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:assetName ;
+        rr:objectMap [ rr:column "asset_name" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:assetType ;
+        rr:objectMap [ rr:column "asset_type" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate brick:hasLocation ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/line/{line_id}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:stationCode ;
+        rr:objectMap [ rr:column "station_code" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:manufacturer ;
+        rr:objectMap [ rr:column "manufacturer" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:serialNumber ;
+        rr:objectMap [ rr:column "serial_number" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:ratedPowerKw ;
+        rr:objectMap [ rr:column "rated_power_kw" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:commissionedYear ;
+        rr:objectMap [ rr:column "commissioned_year" ; rr:datatype xsd:integer ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:backupCapable ;
+        rr:objectMap [ rr:column "backup_capable" ; rr:datatype xsd:boolean ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:assetStatus ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:aasFileName ;
+        rr:objectMap [ rr:column "aas_file_name" ; rr:datatype xsd:string ] ;
+    ] .
+
+# ─── 3. AAS Submodel Elements ─────────────────────────────────────────────────
+
+<#SubmodelElementMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas.submodel_elements" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/submodel-element/{element_id}" ;
+        rr:class aas:SubmodelElement ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:submodelIdShort ;
+        rr:objectMap [ rr:column "submodel_id_short" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:submodelSemanticId ;
+        rr:objectMap [ rr:column "submodel_semantic_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:idShort ;
+        rr:objectMap [ rr:column "id_short" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:elementValue ;
+        rr:objectMap [ rr:column "element_value" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:unit ;
+        rr:objectMap [ rr:column "unit" ; rr:datatype xsd:string ] ;
+    ] .
+
+<#AssetSubmodelLinkMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas.submodel_elements" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/asset/{asset_id}" ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:hasSubmodelElement ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/submodel-element/{element_id}" ] ;
+    ] .
+
+# ─── 4. AAS Component BOM ─────────────────────────────────────────────────────
+
+<#ComponentBOMMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas.components_bom" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/component/{component_id}" ;
+        rr:class fact:ComponentBOM ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:componentName ;
+        rr:objectMap [ rr:column "component_name" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:criticality ;
+        rr:objectMap [ rr:column "criticality" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:installHours ;
+        rr:objectMap [ rr:column "install_hours" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:ratedLifeHours ;
+        rr:objectMap [ rr:column "rated_life_hours" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:requiresSparePart ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/part/{part_sku}" ] ;
+    ] .
+
+<#AssetComponentLinkMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas.components_bom" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/asset/{asset_id}" ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate brick:hasPart ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/component/{component_id}" ] ;
+    ] .
+
+# ─── 5. Telemetry Latest Health Observation (SOSA) ────────────────────────────
+
+<#TelemetryLatestMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "telemetry.asset_health_latest" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/observation/{asset_id}" ;
+        rr:class sosa:Observation ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate sosa:hasFeatureOfInterest ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/asset/{asset_id}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate sosa:resultTime ;
+        rr:objectMap [ rr:column "updated_at" ; rr:datatype xsd:dateTime ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:spindleVibRmsMms ;
+        rr:objectMap [ rr:column "spindle_vib_rms_mms" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:statorTempC ;
+        rr:objectMap [ rr:column "stator_temp_c" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:loadPct ;
+        rr:objectMap [ rr:column "load_pct" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:healthIndex ;
+        rr:objectMap [ rr:column "health_index" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:rulHours ;
+        rr:objectMap [ rr:column "rul_hours" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:riskLevel ;
+        rr:objectMap [ rr:column "risk_level" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:shockActive ;
+        rr:objectMap [ rr:column "shock_active" ; rr:datatype xsd:boolean ] ;
+    ] .
+
+# ─── 6. MES Production Orders & Maintenance Windows ───────────────────────────
+
+<#ProductionOrderMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "mes.production_orders" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/order/{order_id}" ;
+        rr:class fact:ProductionOrder ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:orderId ;
+        rr:objectMap [ rr:column "order_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:customerName ;
+        rr:objectMap [ rr:column "customer_name" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:productSku ;
+        rr:objectMap [ rr:column "product_sku" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:assignedToAsset ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/asset/{assigned_asset_id}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:scheduledOnLine ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/line/{line_id}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:priority ;
+        rr:objectMap [ rr:column "priority" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:dueInHours ;
+        rr:objectMap [ rr:column "due_in_hours" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:orderValueKusd ;
+        rr:objectMap [ rr:column "order_value_kusd" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:orderStatus ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ] ;
+    ] .
+
+<#MaintenanceWindowMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "mes.maintenance_windows" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/work-order/{work_order_id}" ;
+        rr:class fact:MaintenanceWorkOrder ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:workOrderId ;
+        rr:objectMap [ rr:column "work_order_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:maintainsAsset ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/asset/{asset_id}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:assignedTechnician ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/technician/{technician_id}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:consumesSparePart ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/part/{part_sku}" ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:windowStartH ;
+        rr:objectMap [ rr:column "window_start_h" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:windowDurationH ;
+        rr:objectMap [ rr:column "window_duration_h" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:maintenanceActionType ;
+        rr:objectMap [ rr:column "action_type" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:workOrderStatus ;
+        rr:objectMap [ rr:column "status" ; rr:datatype xsd:string ] ;
+    ] .
+
+# ─── 7. ERP Spare Parts & Certified Technicians ───────────────────────────────
+
+<#SparePartMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "erp.spare_parts" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/part/{part_sku}" ;
+        rr:class fact:SparePart ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:partSku ;
+        rr:objectMap [ rr:column "part_sku" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:partName ;
+        rr:objectMap [ rr:column "part_name" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:compatibleAssetType ;
+        rr:objectMap [ rr:column "compatible_asset_type" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:warehouseBin ;
+        rr:objectMap [ rr:column "warehouse_bin" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:stockQty ;
+        rr:objectMap [ rr:column "stock_qty" ; rr:datatype xsd:integer ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:reservedQty ;
+        rr:objectMap [ rr:column "reserved_qty" ; rr:datatype xsd:integer ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:unitCostUsd ;
+        rr:objectMap [ rr:column "unit_cost_usd" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:leadTimeDays ;
+        rr:objectMap [ rr:column "lead_time_days" ; rr:datatype xsd:integer ] ;
+    ] .
+
+<#TechnicianMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "erp.technicians" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/technician/{technician_id}" ;
+        rr:class fact:Technician ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:technicianId ;
+        rr:objectMap [ rr:column "technician_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:technicianName ;
+        rr:objectMap [ rr:column "full_name" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:certificationCode ;
+        rr:objectMap [ rr:column "certification_code" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:certifiedAssetTypes ;
+        rr:objectMap [ rr:column "certified_asset_types" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:shiftStatus ;
+        rr:objectMap [ rr:column "shift_status" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:isAvailable ;
+        rr:objectMap [ rr:column "available" ; rr:datatype xsd:boolean ] ;
+    ] .
+
+# ─── 8. PROV-O Audit Trail ────────────────────────────────────────────────────
+
+<#ProvAuditMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "audit.prov_operations" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/audit/{op_id}" ;
+        rr:class prov:Activity ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:opId ;
+        rr:objectMap [ rr:column "op_id" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:opType ;
+        rr:objectMap [ rr:column "op_type" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:actor ;
+        rr:objectMap [ rr:column "actor" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:opSummary ;
+        rr:objectMap [ rr:column "summary" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:opHash ;
+        rr:objectMap [ rr:column "op_hash" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:rolledBack ;
+        rr:objectMap [ rr:column "rolled_back" ; rr:datatype xsd:boolean ] ;
+    ] .
+
+
+# ─── 9. v1.1 Online Schema Evolution: AAS CarbonFootprintSubmodel ─────────────
+# Generated dynamically from PostgreSQL information_schema for aas_ext.energy_carbon_meters
+
+<#CarbonFootprintSubmodelMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas_ext.energy_carbon_meters" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/carbon-submodel/{meter_id}" ;
+        rr:class aas:CarbonFootprintSubmodel ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:meterZone ;
+        rr:objectMap [ rr:column "meter_zone" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:livePowerKw ;
+        rr:objectMap [ rr:column "live_power_kw" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:shiftPeakPowerKw ;
+        rr:objectMap [ rr:column "shift_peak_power_kw" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:carbonFactorKgPerKwh ;
+        rr:objectMap [ rr:column "carbon_factor_kg_per_kwh" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:unitCarbonKgCo2e ;
+        rr:objectMap [ rr:column "unit_carbon_kg_co2e" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:meterTimestamp ;
+        rr:objectMap [ rr:column "measured_at" ; rr:datatype xsd:dateTime ] ;
+    ] .
+
+<#AssetCarbonLinkMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "aas_ext.energy_carbon_meters" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/asset/{asset_id}" ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:hasCarbonFootprint ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/carbon-submodel/{meter_id}" ] ;
+    ] .

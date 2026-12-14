@@ -1,0 +1,45 @@
+# ─── 9. v1.1 Online Schema Evolution: AAS CarbonFootprintSubmodel ─────────────
+# Generated dynamically from PostgreSQL information_schema for {schema_name}.{table_name}
+
+<#CarbonFootprintSubmodelMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "{schema_name}.{table_name}" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/carbon-submodel/{{{pk_col}}}" ;
+        rr:class aas:CarbonFootprintSubmodel ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:meterZone ;
+        rr:objectMap [ rr:column "{zone_col}" ; rr:datatype xsd:string ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:livePowerKw ;
+        rr:objectMap [ rr:column "{live_power_col}" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:shiftPeakPowerKw ;
+        rr:objectMap [ rr:column "{peak_power_col}" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:carbonFactorKgPerKwh ;
+        rr:objectMap [ rr:column "{carbon_factor_col}" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:unitCarbonKgCo2e ;
+        rr:objectMap [ rr:column "{unit_carbon_col}" ; rr:datatype xsd:double ] ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate fact:meterTimestamp ;
+        rr:objectMap [ rr:column "{ts_col}" ; rr:datatype xsd:dateTime ] ;
+    ] .
+
+<#AssetCarbonLinkMap>
+    a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "{schema_name}.{table_name}" ] ;
+    rr:subjectMap [
+        rr:template "https://vkg-demo.industrial/factory/asset/{{{asset_col}}}" ;
+    ] ;
+    rr:predicateObjectMap [
+        rr:predicate aas:hasCarbonFootprint ;
+        rr:objectMap [ rr:template "https://vkg-demo.industrial/factory/carbon-submodel/{{{pk_col}}}" ] ;
+    ] .

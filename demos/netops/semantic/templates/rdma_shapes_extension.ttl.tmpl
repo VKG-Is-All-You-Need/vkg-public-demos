@@ -1,0 +1,25 @@
+
+# =============================================================================
+# Guardrail 5 ({target_version} Evolution): RDMA RoCEv2 Zero-Drop Guardrail
+# Auto-generated for {schema_name}.{table_name} -> noria:RdmaGpuSlice
+# =============================================================================
+netops:RdmaZeroDropGuardShape
+    a sh:NodeShape ;
+    sh:targetClass noria:RdmaGpuSlice ;
+    sh:name "智算 RDMA RoCEv2 零丢包护栏 (RdmaZeroDropGuardShape)" ;
+    sh:property [
+        sh:path netops:projectedEcnDropPct ;
+        sh:datatype xsd:double ;
+        sh:minCount 1 ;
+        sh:maxInclusive "0.010"^^xsd:double ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝操作：智算 RDMA RoCEv2 GPU 训练切片预计 ECN 丢包率超过 0.010% 无损网络红线，将导致 AllReduce 集合通信停滞。"
+    ] ;
+    sh:property [
+        sh:path netops:remainingHealthyActiveUplinks ;
+        sh:datatype xsd:integer ;
+        sh:minCount 1 ;
+        sh:minInclusive 1 ;
+        sh:severity sh:Violation ;
+        sh:message "拒绝操作：目标智算 GPU 训练切片依赖的 Leaf 上联将无剩余健康活跃通道。"
+    ] .

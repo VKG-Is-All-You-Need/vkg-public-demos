@@ -1,0 +1,20 @@
+# ─── Guardrail 4 (v1.1 Evolution): Shift Peak Power & Carbon Footprint Cap ───
+# Source table: {schema_name}.{table_name}
+
+fact:CarbonFootprintSubmodelShape
+    a sh:NodeShape ;
+    sh:targetClass aas:CarbonFootprintSubmodel ;
+    sh:property [
+        sh:path fact:shiftPeakPowerKw ;
+        sh:datatype xsd:double ;
+        sh:maxInclusive 120.0 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [ESG-PEAK-POWER]: 单班次机台峰值功耗超过 120.0 kW 上限，触发产线能耗红线约束。" ;
+    ] ;
+    sh:property [
+        sh:path fact:unitCarbonKgCo2e ;
+        sh:datatype xsd:double ;
+        sh:maxInclusive 0.85 ;
+        sh:severity sh:Violation ;
+        sh:message "SHACL 门禁拦截 [ESG-CARBON-CAP]: 单位产值碳排放强度超过 0.85 kgCO2e/unit 上限，违反绿色制造碳排合规要求。" ;
+    ] .

@@ -1,0 +1,32 @@
+
+# =============================================================================
+# Online Evolution Extension ({target_version}) — Discovered from {schema_name}.{table_name}
+# Generated via information_schema introspection + controlled template
+# =============================================================================
+
+<https://netops.vkg.local/ontology/{target_version}>
+    a owl:Ontology ;
+    rdfs:label "NetOps AIOps VKG Ontology {target_version} (+ AI Fabric RDMA RoCEv2 GPU Slices)"@en ;
+    owl:versionInfo "{target_version}" .
+
+noria:RdmaGpuSlice a owl:Class ;
+    rdfs:subClassOf noria:Application ;
+    rdfs:label "AI Fabric RDMA RoCEv2 GPU Training Slice"@en .
+
+netops:attachedLeafDevice a owl:ObjectProperty ;
+    rdfs:domain noria:RdmaGpuSlice ;
+    rdfs:range noria:Resource .
+
+netops:attachedUplink a owl:ObjectProperty ;
+    rdfs:domain noria:RdmaGpuSlice ;
+    rdfs:range noria:NetworkLink .
+
+netops:sliceId a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:sliceName a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:gpuClusterModel a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:gpuCount a owl:DatatypeProperty ; rdfs:range xsd:integer .
+netops:roceVersion a owl:DatatypeProperty ; rdfs:range xsd:string .
+netops:ecnDropThresholdPct a owl:DatatypeProperty .
+netops:currentEcnDropPct a owl:DatatypeProperty .
+netops:pfcPauseRate a owl:DatatypeProperty .
+netops:sliceStatus a owl:DatatypeProperty ; rdfs:range xsd:string .

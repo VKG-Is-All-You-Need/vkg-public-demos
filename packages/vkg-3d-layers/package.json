@@ -1,0 +1,42 @@
+{
+  "name": "vkg-3d-layers",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reusable 3D VKG four-layer engine extracted from VKG-Is-All-You-Need @ 9b4614b",
+  "exports": {
+    ".": "./src/index.ts",
+    "./stage": "./src/stage.ts",
+    "./util": "./src/util.ts",
+    "./vkgTypes": "./src/vkgTypes.ts",
+    "./vkgLayers": "./src/vkgLayers.ts",
+    "./vkgTour": "./src/vkgTour.ts",
+    "./vkgGuide": "./src/vkgGuide.ts",
+    "./tokens.css": {
+      "types": "./src/style.d.ts",
+      "style": "./src/tokens.css",
+      "default": "./src/tokens.css"
+    },
+    "./vkgLayers.css": {
+      "types": "./src/style.d.ts",
+      "style": "./src/vkgLayers.css",
+      "default": "./src/vkgLayers.css"
+    }
+  },
+  "scripts": {
+    "dev": "vite --port 19090",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.186.0",
+    "typescript": "5.9.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
+  }
+}

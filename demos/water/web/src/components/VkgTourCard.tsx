@@ -1,0 +1,258 @@
+import { useEffect, useRef } from 'react';
+import { createTourGuideOverlay } from 'vkg-3d-layers/vkgGuide';
+import type {
+  VkgTourController,
+  VkgTourGuideOverlay,
+  VkgTourState,
+} from 'vkg-3d-layers/vkgTypes';
+
+export function VkgTourCard({
+  ctrl,
+  state,
+  reducedMotion = false,
+  guideSyncKey,
+}: {
+  ctrl: VkgTourController;
+  state: VkgTourState;
+  reducedMotion?: boolean;
+  guideSyncKey?: string;
+}) {
+  const barRef = useRef<HTMLSpanElement>(null);
+  const guideRef = useRef<VkgTourGuideOverlay | null>(null);
+
+  // 独立 DOM 聚光引导浮层生命周期绑定（绝不混入状态机）
+  useEffect(() => {
+    const overlay = createTourGuideOverlay();
+    guideRef.current = overlay;
+    return () => {
+      overlay.dispose();
+      guideRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const overlay = guideRef.current;
+    if (!overlay) return;
+
+    const targetSelector =
+      state.active && state.status === 'ready' ? state.step?.targetSelector : undefined;
+    if (!targetSelector) {
+      overlay.clear();
+      return;
+    }
+
+    const syncGuide = () => {
+      overlay.update({
+        targetSelector,
+        sourceSelector: '.tour',
+        hint: state.step?.targetHint,
+        phase: state.actionState,
+        reducedMotion,
+      });
+    };
+
+    syncGuide();
+
+    // 当右侧抽屉从收起态以 320ms transform 滑入或异步列表渲染就绪时，补一次坐标对齐
+    const settleTimer = window.setTimeout(syncGuide, 360);
+    const drawerEl = document.querySelector('.workbench-drawer');
+    const onDrawerTransitionEnd = (event: Event) => {
+      if ((event as TransitionEvent).propertyName === 'transform') {
+        syncGuide();
+      }
+    };
+    drawerEl?.addEventListener('transitionend', onDrawerTransitionEnd);
+
+    return () => {
+      window.clearTimeout(settleTimer);
+      drawerEl?.removeEventListener('transitionend', onDrawerTransitionEnd);
+    };
+  }, [
+    state.active,
+    state.status,
+    state.step,
+    state.actionState,
+    reducedMotion,
+    guideSyncKey,
+  ]);
+
+  // 顶部进度条：同步反映普通步 duration 与自动演播动作完成后 postActionHoldMs 停留进度
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el || !state.active || !state.step) return;
+    const isLast = state.index === state.total - 1;
+    el.style.transition = 'none';
+    if (state.status !== 'ready') {
+      el.style.width = '0%';
+      return;
+    }
+    if (state.timerDurationMs <= 0) {
+      el.style.width =
+        isLast && (state.actionState === 'idle' || state.actionState === 'done') ? '100%' : '0%';
+      return;
+    }
+    el.style.width = `${state.progress * 100}%`;
+    if (!state.paused) {
+      const remainingSec = Math.max(0, (state.timerDurationMs / 1000) * (1 - state.progress));
+      void el.offsetWidth;
+      el.style.transition = `width ${remainingSec.toFixed(3)}s linear`;
+      el.style.width = '100%';
+    }
+  }, [
+    state.active,
+    state.actionState,
+    state.index,
+    state.paused,
+    state.progress,
+    state.status,
+    state.step,
+    state.timerDurationMs,
+    state.total,
+  ]);
+
+  if (!state.active || !state.step) return null;
+
+  const isLast = state.index === state.total - 1;
+  const hasCta = Boolean(state.step.ctaLabel || state.step.autoAction);
+  const baseCtaLabel = state.step.ctaLabel ?? '执行本步操作';
+  const ctaText =
+    state.actionState === 'running'
+      ? `正在执行：${baseCtaLabel}…`
+      : state.actionState === 'done'
+        ? `✓ 已完成 · ${baseCtaLabel}`
+        : state.actionState === 'error'
+          ? `重试：${baseCtaLabel}`
+          : baseCtaLabel;
+
+  const canPause =
+    state.status !== 'error' &&
+    (state.status === 'loading' ||
+      state.timerDurationMs > 0 ||
+      Boolean(
+        state.autoDemo &&
+          state.step.autoAction &&
+          (state.actionState === 'guiding' ||
+            state.actionState === 'clicking' ||
+            state.actionState === 'running'),
+      ));
+
+  return (
+    <section className="tour" aria-live="polite">
+      <div className="tour-progress" aria-hidden="true">
+        <span ref={barRef} />
+      </div>
+      {state.scenarios.length > 1 && (
+        <div className="tour-scenarios">
+          {state.scenarios.map((sc) => (
+            <button
+              key={sc.id}
+              type="button"
+              className="tour-scenario-pill"
+              aria-pressed={sc.id === state.activeScenarioId}
+              onClick={() => ctrl.switchScenario(sc.id, 0)}
+            >
+              {sc.label}
+              {sc.tag && <span className="tour-scenario-tag">{sc.tag}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="tour-head">
+        <p className="tour-step">
+          {state.index + 1} / {state.total}
+          {state.step.badge && <span className="tour-badge">{state.step.badge}</span>}
+        </p>
+        <button
+          type="button"
+          className="tour-mode-toggle"
+          aria-pressed={state.autoDemo}
+          onClick={() => ctrl.toggleAutoDemo()}
+        >
+          {state.autoDemo ? '🎬 自动模拟' : '👆 手动引导'}
+        </button>
+      </div>
+      <h3 className="tour-title">{state.step.title}</h3>
+      <p className="tour-text">{state.step.text}</p>
+      {state.runtimeBanner && (
+        <div className="tour-banner" data-status={state.runtimeBanner.status}>
+          {state.runtimeBanner.text}
+        </div>
+      )}
+      {state.runtimeMetrics && state.runtimeMetrics.length > 0 && (
+        <div className="tour-metrics">
+          {state.runtimeMetrics.map((m) => (
+            <span key={m.label} className="tour-metric" data-tone={m.tone ?? 'neutral'}>
+              {m.label}
+              <b>{m.value}</b>
+            </span>
+          ))}
+        </div>
+      )}
+      {state.status === 'loading' && (
+        <div className="tour-status" data-state="loading">
+          {state.loadingText ?? '正在执行实时请求…'}
+        </div>
+      )}
+      {state.status === 'error' && (
+        <div className="tour-status" data-state="error">
+          <span>{state.errorMessage}</span>
+          <button type="button" className="tour-retry" onClick={() => ctrl.retry()}>
+            重试
+          </button>
+        </div>
+      )}
+      {state.status === 'ready' && state.actionState === 'error' && (
+        <div className="tour-status" data-state="error">
+          <span>{state.actionError}</span>
+          <button
+            type="button"
+            className="tour-retry"
+            onClick={() => void ctrl.triggerStepAction()}
+          >
+            重试动作
+          </button>
+        </div>
+      )}
+      {hasCta && state.status === 'ready' && (
+        <div className="tour-cta-row">
+          <button
+            type="button"
+            className="tour-cta"
+            data-state={state.actionState}
+            disabled={
+              state.actionBusy || state.actionState === 'running' || state.actionState === 'done'
+            }
+            onClick={() => void ctrl.triggerStepAction()}
+          >
+            {ctaText}
+          </button>
+        </div>
+      )}
+      <div className="tour-actions">
+        <button type="button" className="tour-skip" onClick={() => ctrl.skip()}>
+          跳过 (Esc)
+        </button>
+        <button
+          type="button"
+          className="tour-prev"
+          disabled={state.index === 0}
+          onClick={() => ctrl.prev()}
+        >
+          上一步
+        </button>
+        <button
+          type="button"
+          className="tour-pause"
+          disabled={!canPause}
+          aria-pressed={state.paused}
+          onClick={() => ctrl.togglePause()}
+        >
+          {state.paused ? '继续' : '暂停'}
+        </button>
+        <button type="button" className="tour-next" onClick={() => ctrl.next()}>
+          {isLast ? '开始探索' : '下一步'}
+        </button>
+      </div>
+    </section>
+  );
+}

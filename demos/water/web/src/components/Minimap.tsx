@@ -1,0 +1,178 @@
+import React, { useEffect, useRef } from 'react';
+import type { PlanView, QueryExecutionResult, Snapshot } from '../types';
+
+interface Props {
+  snapshot: Snapshot | null;
+  planView: PlanView | null;
+  activeQuery: QueryExecutionResult | null;
+  theme: 'dark' | 'light';
+  onFocusPoint: (cityX: number, cityY: number) => void;
+}
+
+export const Minimap: React.FC<Props> = ({
+  snapshot,
+  planView,
+  activeQuery,
+  theme,
+  onFocusPoint,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !snapshot) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const cw = snapshot.world.width_m;
+    const ch = snapshot.world.height_m;
+    const sx = (x: number) => (x / cw) * w;
+    const sy = (y: number) => h - (y / ch) * h;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = theme === 'dark' ? '#090c11' : '#f3f2ed';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle grid
+    ctx.strokeStyle = theme === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(18,20,23,0.07)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo((w * i) / 6, 0);
+      ctx.lineTo((w * i) / 6, h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, (h * i) / 6);
+      ctx.lineTo(w, (h * i) / 6);
+      ctx.stroke();
+    }
+
+    // Search radius ring if query has one
+    const leak = snapshot.leaks[0];
+    const radius = activeQuery?.spatial_focus?.radius_m;
+    if (leak && radius) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(sx(leak.city_x), sy(leak.city_y), (radius / cw) * w, 0, Math.PI * 2);
+      ctx.fillStyle =
+        activeQuery.spatial_focus?.type === 'stormwater_overlay'
+          ? 'rgba(139,124,246,0.14)'
+          : 'rgba(73,187,221,0.13)';
+      ctx.fill();
+      ctx.strokeStyle =
+        activeQuery.spatial_focus?.type === 'stormwater_overlay' ? '#8b7cf6' : '#49bbdd';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pipes
+    for (const p of snapshot.pipes) {
+      ctx.beginPath();
+      ctx.moveTo(sx(p.from_x), sy(p.from_y));
+      ctx.lineTo(sx(p.to_x), sy(p.to_y));
+      ctx.strokeStyle =
+        p.status === 'BURST'
+          ? '#f05252'
+          : p.status === 'CLOSED'
+            ? '#64748b'
+            : p.is_low_pressure_risk
+              ? '#e3bd73'
+              : '#49bbdd';
+      ctx.lineWidth = p.pipe_class === 'trunk' ? 2.4 : 1.5;
+      ctx.stroke();
+    }
+
+    // Facilities
+    for (const f of snapshot.facilities) {
+      const fx = sx(f.city_x);
+      const fy = sy(f.city_y);
+      ctx.fillStyle =
+        f.facility_type === 'hospital'
+          ? '#38bdf8'
+          : f.facility_type === 'fire_hydrant'
+            ? '#fb923c'
+            : f.facility_type === 'water_plant'
+              ? '#e3bd73'
+              : f.facility_type === 'school'
+                ? '#4ade80'
+                : theme === 'dark'
+                  ? '#475569'
+                  : '#94a3b8';
+      ctx.fillRect(fx - 3.5, fy - 3.5, 7, 7);
+    }
+
+    // Evolved v1.1 stormwater drains
+    for (const d of snapshot.drains) {
+      ctx.beginPath();
+      ctx.arc(sx(d.city_x), sy(d.city_y), 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = d.water_level_cm >= d.flood_risk_threshold_cm ? '#a855f7' : '#8b7cf6';
+      ctx.fill();
+    }
+
+    // Repair crews
+    for (const c of snapshot.crews) {
+      ctx.beginPath();
+      ctx.arc(sx(c.city_x), sy(c.city_y), 3, 0, Math.PI * 2);
+      ctx.fillStyle = c.status === 'DISPATCHED' ? '#e3bd73' : '#38c985';
+      ctx.fill();
+    }
+
+    // Active burst marker
+    if (leak) {
+      ctx.beginPath();
+      ctx.arc(sx(leak.city_x), sy(leak.city_y), 5.2, 0, Math.PI * 2);
+      ctx.fillStyle = leak.status === 'ACTIVE' ? '#f05252' : '#38c985';
+      ctx.fill();
+    }
+
+    // Camera frustum indicator
+    if (planView) {
+      const cx = Math.min(w - 8, Math.max(8, sx(planView.x)));
+      const cy = Math.min(h - 8, Math.max(8, sy(planView.y)));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(planView.angle);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-10, -20);
+      ctx.lineTo(10, -20);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(73, 187, 221, 0.28)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#49bbdd';
+      ctx.fill();
+      ctx.restore();
+    }
+  }, [snapshot, planView, activeQuery, theme]);
+
+  const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !snapshot) return;
+    const rect = canvas.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = 1 - (e.clientY - rect.top) / rect.height;
+    onFocusPoint(nx * snapshot.world.width_m, ny * snapshot.world.height_m);
+  };
+
+  return (
+    <figure className="planbox">
+      <canvas
+        ref={canvasRef}
+        data-geo-plan=""
+        width={260}
+        height={196}
+        onClick={handleClick}
+        title="点击平面图联动聚焦 3D 视角"
+      />
+      <figcaption>
+        <span>2D 管网平面联动</span>
+        <span>EPSG:4326 · 点击聚焦</span>
+      </figcaption>
+    </figure>
+  );
+};

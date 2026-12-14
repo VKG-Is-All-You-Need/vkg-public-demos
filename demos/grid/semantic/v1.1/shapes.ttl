@@ -1,0 +1,140 @@
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix grid: <http://vkg.demo/grid#> .
+
+# =============================================================================
+# Kinetic Ontology SHACL Safety Guardrails (v1.1)
+# Evaluated strictly in-transaction by pyshacl before committing DB mutations.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. Tie-Switch Transfer (合环/联络转供安全护栏)
+# -----------------------------------------------------------------------------
+grid:TieSwitchActionShape a sh:NodeShape ;
+    sh:targetClass grid:TieSwitchEvaluation ;
+    rdfs:label "联络开关合环转供安全校验"@zh ;
+    sh:property [
+        sh:path grid:isTieSwitch ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "目标支路并非可遥控联络开关支路，禁止执行转供合闸操作。" ;
+    ] ;
+    sh:property [
+        sh:path grid:powerFlowConverged ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "pandapower 交流潮流预演未收敛，拒绝执行该拓扑变更。" ;
+    ] ;
+    sh:property [
+        sh:path grid:simulatedMaxLoadingPercent ;
+        sh:maxInclusive 85.0 ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：合环转供预演导致备用/上游线路最大负载率超过 85.0% 安全上限，存在热稳定越限风险。" ;
+    ] ;
+    sh:property [
+        sh:path grid:simulatedMinCriticalBusVmPu ;
+        sh:minInclusive 0.93 ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：合环转供预演导致一级关键负荷母线（医院/智算中心等）电压低于 0.93 p.u. 下限。" ;
+    ] ;
+    sh:property [
+        sh:path grid:deenergizedCriticalBusCount ;
+        sh:maxInclusive 0 ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：操作后仍存在一级关键负荷母线处于失电状态。" ;
+    ] .
+
+# -----------------------------------------------------------------------------
+# 2. Non-Critical Load Shedding (非关键负荷切除护栏)
+# -----------------------------------------------------------------------------
+grid:LoadShedActionShape a sh:NodeShape ;
+    sh:targetClass grid:LoadShedEvaluation ;
+    rdfs:label "有序切负荷安全校验"@zh ;
+    sh:property [
+        sh:path grid:targetLoadTier ;
+        sh:minInclusive 2 ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：目标母线挂载一级关键保电负荷（Tier-1，如三甲医院/智算中心），严禁执行切负荷！" ;
+    ] ;
+    sh:property [
+        sh:path grid:shedMw ;
+        sh:minExclusive 0.0 ;
+        sh:severity sh:Violation ;
+        sh:message "切负荷功率必须严格大于 0 MW。" ;
+    ] ;
+    sh:property [
+        sh:path grid:exceedsCurtailable ;
+        sh:hasValue false ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：申请切负荷容量超过该母线可中断负荷合同上限。" ;
+    ] ;
+    sh:property [
+        sh:path grid:powerFlowConverged ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "pandapower 切负荷潮流预演未收敛，拒绝执行。" ;
+    ] .
+
+# -----------------------------------------------------------------------------
+# 3. Maintenance Work Order Dispatch (运维派单与班组/备件联合护栏)
+# -----------------------------------------------------------------------------
+grid:MaintenanceOrderActionShape a sh:NodeShape ;
+    sh:targetClass grid:MaintenanceOrderEvaluation ;
+    rdfs:label "检修工单资源合规校验"@zh ;
+    sh:property [
+        sh:path grid:crewOnDuty ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：所选运维班组当前不在岗（on_duty = false），禁止派发紧急抢修工单。" ;
+    ] ;
+    sh:property [
+        sh:path grid:crewAvailable ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：所选运维班组正在执行其他抢修任务，当前不可调度。" ;
+    ] ;
+    sh:property [
+        sh:path grid:sufficientSpareStock ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "安全护栏拦截：ERP 备品备件库存不足，无法满足工单申领数量。" ;
+    ] ;
+    sh:property [
+        sh:path grid:partQty ;
+        sh:minInclusive 0 ;
+        sh:severity sh:Violation ;
+        sh:message "申领备品备件数量必须为非负整数。" ;
+    ] .
+# -----------------------------------------------------------------------------
+# 4. V2G Reverse Discharge Safety Guardrail (v1.1 Online Evolution)
+# Enforces SOC >= 20% anti-overdischarge, rated discharge cap, and online status.
+# -----------------------------------------------------------------------------
+grid:V2GDischargeActionShape a sh:NodeShape ;
+    sh:targetClass grid:V2GDischargeEvaluation ;
+    rdfs:label "V2G 光储充反向放电安全校验 (v1.1)"@zh ;
+    sh:property [
+        sh:path grid:hubSocPercent ;
+        sh:minInclusive 20.0 ;
+        sh:severity sh:Violation ;
+        sh:message "v1.1 安全护栏拦截：V2G 充电站当前电池 SOC 低于 20.0% 保护下限，严禁执行反向放电！" ;
+    ] ;
+    sh:property [
+        sh:path grid:exceedsMaxDischarge ;
+        sh:hasValue false ;
+        sh:severity sh:Violation ;
+        sh:message "v1.1 安全护栏拦截：请求反向放电功率超过 V2G 充电站额定最大放电功率。" ;
+    ] ;
+    sh:property [
+        sh:path grid:hubOnline ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "v1.1 安全护栏拦截：目标 V2G 充电站未处于 ONLINE 并网运行状态。" ;
+    ] ;
+    sh:property [
+        sh:path grid:powerFlowConverged ;
+        sh:hasValue true ;
+        sh:severity sh:Violation ;
+        sh:message "pandapower V2G 反向放电潮流预演未收敛，拒绝执行。" ;
+    ] .
+

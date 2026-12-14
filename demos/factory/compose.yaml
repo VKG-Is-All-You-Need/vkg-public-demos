@@ -1,0 +1,60 @@
+# Local-dev example placeholder credentials only — override before any non-local deployment
+name: vkg-demo-factory
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vkg-demo-factory-postgres
+    environment:
+      POSTGRES_DB: factory_vkg
+      POSTGRES_USER: factory_admin
+      POSTGRES_PASSWORD: factory_admin_pass
+    ports:
+      - "127.0.0.1:19403:5432"
+    volumes:
+      - factory_pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory_admin -d factory_vkg"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - factory_net
+
+  ontop:
+    image: ontop/ontop:5.2.1
+    container_name: vkg-demo-factory-ontop
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ONTOP_ONTOLOGY_FILE: /opt/ontop/input/ontology.ttl
+      ONTOP_MAPPING_FILE: /opt/ontop/input/mapping.ttl
+      ONTOP_PROPERTIES_FILE: /opt/ontop/input/ontop.properties
+      ONTOP_CORS_ALLOWED_ORIGINS: "*"
+      ONTOP_DEV_MODE: "true"
+      ONTOP_WAIT_FOR: "postgres:5432"
+      ONTOP_WAIT_TIMEOUT: "60"
+      ONTOP_HEALTHCHECK: query
+    ports:
+      - "127.0.0.1:19402:8080"
+    volumes:
+      - ./.runtime/jdbc:/opt/ontop/jdbc:ro
+      - ./semantic/${SEMANTIC_VERSION:-v1.0}:/opt/ontop/input:ro
+    healthcheck:
+      test: ["CMD", "/bin/sh", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - factory_net
+
+volumes:
+  factory_pgdata:
+    name: vkg-demo-factory-pgdata
+
+networks:
+  factory_net:
+    name: vkg-demo-factory-net

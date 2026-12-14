@@ -1,0 +1,1580 @@
+/*
+ * 源自 VKG-Is-All-You-Need (vkg-is-all-you-need.github.io @ 9b4614b)
+ * src/styles/explorer.css + src/components/city/CityExplorer.astro (L1253–1330, L1508–1520)
+ * VKG 四层 3D 视图配套样式：三维标签、四阶段步骤条、层/类/源/实体/映射门/关系标签及图例。
+ * 去除 Astro :global()，限定在 .vkg-xp 或 .xp 容器内，供各工业 Demo 直接复用。
+ */
+
+:is(.vkg-xp, .xp) .stage {
+  position: relative;
+  height: clamp(560px, 78vh, 720px);
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(ellipse at 50% 30%, var(--accent-soft), transparent 60%), var(--bg-elev);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+:is(.vkg-xp, .xp) .viewport {
+  position: absolute;
+  inset: 0;
+}
+
+:is(.vkg-xp, .xp) .viewport canvas:not([data-geo-plan]) {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  touch-action: none;
+}
+
+:is(.vkg-xp, .xp) .stage.is-ready .viewport canvas:not([data-geo-plan]) {
+  animation: vkg-scene-in 1.2s var(--ease);
+}
+
+@keyframes vkg-scene-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+  }
+}
+
+:is(.vkg-xp, .xp) .status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .status:empty {
+  display: none;
+}
+
+/* 三维标签层 */
+:is(.vkg-xp, .xp) .pins {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+:is(.vkg-xp, .xp) .pins .geo-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-hit {
+  border-color: var(--accent);
+  color: var(--ink);
+  box-shadow: 0 0 18px var(--glow);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-hit span,
+:is(.vkg-xp, .xp) .pins .pin-hit b {
+  font-weight: 400;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-hit span {
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-selected {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* 查询执行四阶段步骤条（分层视图顶部） */
+:is(.vkg-xp, .xp) .steps {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 2;
+  translate: -50% 0;
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+:is(.vkg-xp, .xp):is([data-view='city'], [data-view='physical']) .steps,
+:is(.vkg-xp, .xp) :is([data-view='city'], [data-view='physical']) .steps {
+  display: none;
+}
+
+:is(.vkg-xp, .xp) .steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 4px 6px;
+  border-radius: 999px;
+  color: var(--faint);
+  transition:
+    color 0.3s,
+    background-color 0.3s;
+}
+
+:is(.vkg-xp, .xp) .steps li span {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font: 600 10px var(--font-mono);
+}
+
+:is(.vkg-xp, .xp) .steps li.is-done {
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .steps li.is-current {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+:is(.vkg-xp, .xp) .steps li.is-current span {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #041015;
+}
+
+/* 四层左侧角标 */
+:is(.vkg-xp, .xp) .pins .pin-layer {
+  translate: calc(-100% - 10px) -50%;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  text-align: right;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-layer b {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-layer span {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-layer-onto {
+  border-color: color-mix(in srgb, var(--code-var) 60%, transparent);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-layer-map {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* 本体类标签 */
+:is(.vkg-xp, .xp) .pins .pin-class {
+  border-color: color-mix(in srgb, var(--code-var) 70%, transparent);
+  font: 12px var(--font-mono);
+  color: var(--ink);
+  transition:
+    opacity 0.4s,
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-class.is-dim {
+  opacity: 0.35;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-class.is-new {
+  border-color: var(--accent);
+  box-shadow: 0 0 14px var(--glow);
+  animation: vkg-new-pulse 2.2s ease-in-out infinite;
+}
+
+/* 图谱实体与点选对应链标签 */
+:is(.vkg-xp, .xp) .pins .pin-entity {
+  border-color: var(--accent);
+  box-shadow: 0 0 16px var(--glow);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-entity b,
+:is(.vkg-xp, .xp) .pins .pin-selected-graph b {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-entity span,
+:is(.vkg-xp, .xp) .pins .pin-selected-graph span {
+  font: 11px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+/* 映射门标签 */
+:is(.vkg-xp, .xp) .pins .pin-gate {
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-gate code {
+  padding: 0;
+  background: none;
+  font-size: 11px;
+}
+
+/* 数据源标签（顶部品牌色条 + 未接入/演化新增态） */
+:is(.vkg-xp, .xp) .pins .pin-source {
+  translate: -50% 6px;
+  flex-direction: column;
+  gap: 0;
+  padding: 3px 10px;
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--source) 70%, transparent);
+  border-top: 3px solid var(--source);
+  text-align: center;
+  transition:
+    opacity 0.25s,
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-source b {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 11.5px var(--font-mono);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-source span {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-source.is-off {
+  border-color: var(--line);
+  border-top-color: var(--line-strong);
+  opacity: 0.75;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-source.is-off span {
+  color: var(--warn);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-source.is-new {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--source) 55%, transparent);
+  animation: vkg-new-pulse 2.2s ease-in-out infinite;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #041015;
+  font: 700 9.5px/1.5 var(--font-mono);
+  font-style: normal;
+  letter-spacing: 0.04em;
+}
+
+/* 跨多源融合圆点 */
+:is(.vkg-xp, .xp) .pins .dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+:is(.vkg-xp, .xp) .pins .dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+/* 实体关系谓词标签 */
+:is(.vkg-xp, .xp) .pins .pin-relation {
+  padding: 0 6px;
+  border-style: dashed;
+  font-size: 11px;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-relation code {
+  padding: 0;
+  background: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 分层视图中可点击的标签 */
+:is(.vkg-xp, .xp) .pins .pin-source,
+:is(.vkg-xp, .xp) .pins .pin-layer,
+:is(.vkg-xp, .xp) .pins .pin-class {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-source:hover,
+:is(.vkg-xp, .xp) .pins .pin-layer:hover,
+:is(.vkg-xp, .xp) .pins .pin-class:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 14px var(--glow);
+}
+
+/* 四层图例辅助类 */
+:is(.vkg-xp, .xp) .layer-legend {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.vkg-xp, .xp) .layer-legend li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: baseline;
+}
+
+:is(.vkg-xp, .xp) .layer-legend b {
+  font-size: 14px;
+}
+
+:is(.vkg-xp, .xp) .layer-legend span {
+  grid-column: 2;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  transform: translateY(1px);
+}
+
+:is(.vkg-xp, .xp) .swatch-onto {
+  background: var(--code-var);
+}
+
+:is(.vkg-xp, .xp) .swatch-graph {
+  background: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .swatch-map {
+  background: var(--accent);
+}
+
+:is(.vkg-xp, .xp) .swatch-data {
+  background: var(--line-strong);
+  border: 1px solid var(--muted);
+}
+
+/* ── Tour 导视讲解卡片、周边面板柔淡与 3D 脉动提示点（源自 CityExplorer.astro L1699–1870 @ 9b4614b） ── */
+:is(.vkg-xp, .xp) .tour {
+  position: absolute;
+  left: 50%;
+  bottom: 96px;
+  z-index: 4;
+  width: min(560px, calc(100% - 32px));
+  translate: -50% 0;
+  padding: 16px 20px 14px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: vkg-card-in 0.45s var(--ease);
+}
+
+:is(.vkg-xp, .xp) .tour[hidden] {
+  display: none;
+}
+
+:is(.vkg-xp, .xp) .tour-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--line);
+}
+
+:is(.vkg-xp, .xp) .tour-progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+}
+
+:is(.vkg-xp, .xp) .tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+:is(.vkg-xp, .xp) .tour-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 12px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+:is(.vkg-xp, .xp) .tour-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  font: 500 10.5px/1.4 var(--font-mono);
+  color: var(--accent-ink);
+}
+
+/* 顶部自动模拟 / 手动引导切换胶囊（.tour-mode-toggle） */
+:is(.vkg-xp, .xp) button.tour-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent);
+  color: var(--ink-2);
+  font: 600 11.5px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s,
+    color 0.2s,
+    box-shadow 0.2s;
+}
+
+:is(.vkg-xp, .xp) button.tour-mode-toggle:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) button.tour-mode-toggle[aria-pressed='true'] {
+  border-color: #49bbdd;
+  background: rgb(73 187 221 / 0.18);
+  color: #8ee0f8;
+  box-shadow: 0 0 12px rgb(73 187 221 / 0.3);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mode-toggle {
+  border-color: rgb(18 20 23 / 0.22);
+  background: #f0efea;
+  color: #22262b;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mode-toggle[aria-pressed='true'] {
+  border-color: #0c6683;
+  background: #0c6683;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgb(12 102 131 / 0.24);
+}
+
+:is(.vkg-xp, .xp) .tour-title {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-text {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+/* 导览卡内快捷主操作按钮容器与样式（.tour-cta-row / .tour-cta） */
+:is(.vkg-xp, .xp) .tour-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+:is(.vkg-xp, .xp) .tour-cta-row[hidden],
+:is(.vkg-xp, .xp) button.tour-cta[hidden] {
+  display: none;
+}
+
+:is(.vkg-xp, .xp) .tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+:is(.vkg-xp, .xp) .tour-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    background-color 0.2s,
+    box-shadow 0.2s,
+    filter 0.2s,
+    opacity 0.2s;
+}
+
+/* 高权重按钮限定选择器，彻底避免被 .tour-actions button 基线覆盖 */
+:is(.vkg-xp, .xp) .tour-actions button.tour-skip {
+  margin-right: auto;
+  padding-inline: 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-skip:hover {
+  color: var(--ink);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-skip {
+  color: #4a5057;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-skip:hover {
+  color: #121417;
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-prev,
+:is(.vkg-xp, .xp) .tour-actions button.tour-pause {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-prev:hover:not(:disabled),
+:is(.vkg-xp, .xp) .tour-actions button.tour-pause:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-prev,
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-pause {
+  border-color: rgb(18 20 23 / 0.22);
+  background: #f0efea;
+  color: #121417;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-prev:hover:not(:disabled),
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-pause:hover:not(:disabled) {
+  border-color: #0c6683;
+  background: #e6f2f6;
+  color: #0c6683;
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-prev:disabled,
+:is(.vkg-xp, .xp) .tour-actions button.tour-pause:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-pause[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--warn) 68%, transparent);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-pause[aria-pressed='true'] {
+  border-color: #93650c;
+  background: #fcf3de;
+  color: #7a5106;
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-next {
+  border-color: #49bbdd;
+  background: #49bbdd;
+  color: #041015;
+  font-weight: 700;
+  box-shadow: 0 2px 12px rgb(73 187 221 / 0.28);
+}
+
+:is(.vkg-xp, .xp) .tour-actions button.tour-next:hover {
+  background: #62c8e6;
+  border-color: #62c8e6;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-next {
+  border-color: #0c6683;
+  background: #0c6683;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgb(12 102 131 / 0.25);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-next:hover {
+  border-color: #094f66;
+  background: #094f66;
+  color: #ffffff;
+}
+
+/* 导览卡内快捷主操作按钮（支持放在 .tour-cta-row 或 .tour-actions 内） */
+:is(.vkg-xp, .xp) button.tour-cta,
+:is(.vkg-xp, .xp) .tour-actions button.tour-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid #e6c07b;
+  background: #e6c07b;
+  color: #141006;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 14px rgb(230 192 123 / 0.28);
+  transition:
+    background-color 0.2s,
+    border-color 0.2s,
+    color 0.2s,
+    box-shadow 0.2s,
+    opacity 0.2s;
+}
+
+:is(.vkg-xp, .xp) button.tour-cta:hover:not(:disabled),
+:is(.vkg-xp, .xp) .tour-actions button.tour-cta:hover:not(:disabled) {
+  background: #f0cf92;
+  border-color: #f0cf92;
+}
+
+:is(.vkg-xp, .xp) button.tour-cta:disabled,
+:is(.vkg-xp, .xp) .tour-actions button.tour-cta:disabled {
+  cursor: not-allowed;
+}
+
+:is(.vkg-xp, .xp) button.tour-cta[data-state='running'],
+:is(.vkg-xp, .xp) .tour-actions button.tour-cta[data-state='running'] {
+  border-color: #49bbdd;
+  background: rgb(73 187 221 / 0.2);
+  color: #9be4fa;
+  box-shadow: none;
+}
+
+:is(.vkg-xp, .xp) button.tour-cta[data-state='done'],
+:is(.vkg-xp, .xp) .tour-actions button.tour-cta[data-state='done'] {
+  border-color: #4cd392;
+  background: rgb(76 211 146 / 0.16);
+  color: #7aeab4;
+  box-shadow: none;
+}
+
+:is(.vkg-xp, .xp) button.tour-cta[data-state='error'],
+:is(.vkg-xp, .xp) .tour-actions button.tour-cta[data-state='error'] {
+  border-color: #f06a6a;
+  background: rgb(240 106 106 / 0.2);
+  color: #ffd4d4;
+  box-shadow: none;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-cta,
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-cta {
+  border-color: #93580a;
+  background: #93580a;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgb(147 88 10 / 0.25);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-cta:hover:not(:disabled),
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-cta:hover:not(:disabled) {
+  border-color: #774506;
+  background: #774506;
+  color: #ffffff;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-cta[data-state='running'],
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-cta[data-state='running'] {
+  border-color: #0c6683;
+  background: #e2f2f7;
+  color: #084a60;
+  box-shadow: none;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-cta[data-state='done'],
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-cta[data-state='done'] {
+  border-color: #167a4c;
+  background: #e6f6ee;
+  color: #0f5c38;
+  box-shadow: none;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-cta[data-state='error'],
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-actions button.tour-cta[data-state='error'] {
+  border-color: #b83232;
+  background: #fdecec;
+  color: #8f1d1d;
+  box-shadow: none;
+}
+
+:is(.vkg-xp, .xp) .tour-button {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent-ink);
+}
+
+:is(.vkg-xp, .xp) .tour-button:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 多剧本切换胶囊条（.tour-scenarios） */
+:is(.vkg-xp, .xp) .tour-scenarios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+:is(.vkg-xp, .xp) .tour-scenario-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  color: var(--muted);
+  font: 500 11.5px var(--font-sans);
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s,
+    color 0.2s,
+    box-shadow 0.2s;
+}
+
+:is(.vkg-xp, .xp) .tour-scenario-pill:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-scenario-pill[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--glow) 65%, transparent);
+}
+
+:is(.vkg-xp, .xp) .tour-scenario-tag {
+  font: 600 10px var(--font-mono);
+  opacity: 0.85;
+}
+
+/* Agent 实况状态横幅（.tour-banner） */
+:is(.vkg-xp, .xp) .tour-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 82%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-banner::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='triggered'] {
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='triggered']::before {
+  background: var(--warn);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--warn) 70%, transparent);
+  animation: vkg-status-pulse 1.5s ease-in-out infinite;
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='blocked'] {
+  border-color: rgb(240 106 106 / 0.65);
+  background: rgb(240 106 106 / 0.13);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='blocked']::before {
+  background: #f06a6a;
+  box-shadow: 0 0 10px rgb(240 106 106 / 0.65);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='executed'] {
+  border-color: rgb(76 211 146 / 0.6);
+  background: rgb(76 211 146 / 0.12);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='executed']::before {
+  background: #4cd392;
+  box-shadow: 0 0 10px rgb(76 211 146 / 0.55);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='evolved'] {
+  border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--glow) 55%, transparent);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='evolved']::before {
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--glow);
+}
+
+:is(.vkg-xp, .xp) .tour-banner[data-status='info']::before {
+  background: var(--accent-ink);
+}
+
+/* 业务量化指标胶囊行（.tour-metrics） */
+:is(.vkg-xp, .xp) .tour-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+:is(.vkg-xp, .xp) .tour-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .tour-metric b {
+  font: 600 11.5px var(--font-mono);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-metric[data-tone='ok'] {
+  border-color: rgb(76 211 146 / 0.45);
+}
+
+:is(.vkg-xp, .xp) .tour-metric[data-tone='ok'] b {
+  color: #4cd392;
+}
+
+:is(.vkg-xp, .xp) .tour-metric[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+}
+
+:is(.vkg-xp, .xp) .tour-metric[data-tone='warn'] b {
+  color: var(--warn);
+}
+
+:is(.vkg-xp, .xp) .tour-metric[data-tone='danger'] {
+  border-color: rgb(240 106 106 / 0.55);
+}
+
+:is(.vkg-xp, .xp) .tour-metric[data-tone='danger'] b {
+  color: #f06a6a;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-metric[data-tone='ok'] b {
+  color: #167a4c;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-metric[data-tone='danger'] b {
+  color: #b83232;
+}
+
+/* 异步等待与错误重试条（.tour-status / .tour-retry） */
+:is(.vkg-xp, .xp) .tour-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .tour-status[data-state='loading']::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--glow);
+  animation: vkg-status-pulse 1.1s ease-in-out infinite;
+}
+
+:is(.vkg-xp, .xp) .tour-status[data-state='error'] {
+  border-style: solid;
+  border-color: rgb(240 106 106 / 0.6);
+  background: rgb(240 106 106 / 0.11);
+  color: var(--ink);
+}
+
+:is(.vkg-xp, .xp) .tour-retry {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgb(240 106 106 / 0.65);
+  background: rgb(240 106 106 / 0.16);
+  color: var(--ink);
+  font: 600 11.5px var(--font-sans);
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+:is(.vkg-xp, .xp) .tour-retry:hover {
+  background: rgb(240 106 106 / 0.28);
+}
+
+/* ── 数据飞轮 · 业务闭环 5 环玻璃浮卡（.vkg-flywheel） ── */
+:is(.vkg-xp, .xp) .vkg-flywheel {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 4;
+  width: 248px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--shadow);
+  transition:
+    opacity 0.35s var(--ease),
+    border-color 0.25s;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-loops {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+  font: 600 10.5px/1.5 var(--font-mono);
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-track {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-track-flow {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 10 14;
+  stroke-linecap: round;
+  opacity: 0.72;
+  animation: vkg-flywheel-flow 4.5s linear infinite;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-center {
+  fill: var(--muted);
+  font: 600 10px var(--font-mono);
+  text-anchor: middle;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node {
+  cursor: pointer;
+  transition: opacity 0.25s;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node circle {
+  fill: var(--surface-2);
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  transition:
+    fill 0.25s,
+    stroke 0.25s,
+    filter 0.25s;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node:hover circle {
+  stroke: var(--accent);
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node .vkg-fw-idx {
+  fill: var(--muted);
+  font: 600 10px var(--font-mono);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node .vkg-fw-label {
+  fill: var(--muted);
+  font: 500 10.5px var(--font-sans);
+  letter-spacing: 0.02em;
+  text-anchor: middle;
+  transition: fill 0.25s;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-done circle {
+  fill: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  stroke: var(--accent);
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-done .vkg-fw-idx,
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-done .vkg-fw-label {
+  fill: var(--accent-ink);
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-active circle {
+  fill: var(--accent);
+  stroke: var(--accent-ink);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 8px var(--glow));
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-active .vkg-fw-idx {
+  fill: #041015;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .vkg-flywheel-node.is-active .vkg-fw-idx {
+  fill: #ffffff;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-active .vkg-fw-label {
+  fill: var(--ink);
+  font-weight: 600;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked circle {
+  fill: rgb(240 106 106 / 0.24);
+  stroke: #f06a6a;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 8px rgb(240 106 106 / 0.65));
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked .vkg-fw-idx,
+:is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked .vkg-fw-label {
+  fill: #f06a6a;
+  font-weight: 600;
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-caption {
+  margin: 6px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+:is(.vkg-xp, .xp) .vkg-flywheel-caption b {
+  color: var(--ink);
+  margin-right: 4px;
+}
+
+/* 导览期间柔和淡出周边面板，聚焦三维舞台、.tour 讲解卡片与 .vkg-flywheel 数据飞轮 */
+:is(.vkg-xp, .xp) .stage :is([data-tour-hide], .vkg-tour-dim, .panel, .top, .detail-card, .view-hint) {
+  transition: opacity 0.4s var(--ease);
+}
+
+:is(.vkg-xp, .xp) .stage.is-touring :is([data-tour-hide], .vkg-tour-dim, .panel, .top, .detail-card, .view-hint) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+:is(.vkg-xp, .xp) .stage.is-touring .vkg-flywheel {
+  opacity: 1;
+  pointer-events: auto;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+/* 3D 脉动提示点（.pin-marker） */
+:is(.vkg-xp, .xp) .pins .pin-marker {
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  border-color: var(--accent);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 0 24px var(--glow);
+  animation: vkg-marker-in 0.6s var(--ease) 1.2s both;
+}
+
+:is(.vkg-xp, .xp) .pins .pin-marker i {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+:is(.vkg-xp, .xp) .pins .pin-marker i::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  animation: vkg-marker-pulse 1.6s ease-out infinite;
+}
+
+@keyframes vkg-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes vkg-marker-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes vkg-marker-pulse {
+  from {
+    opacity: 0.9;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+
+@keyframes vkg-new-pulse {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.22);
+  }
+}
+
+@keyframes vkg-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes vkg-flywheel-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -120;
+  }
+}
+
+/* ── 全局 DOM 聚光与动画引导浮层（.vkg-guide-*，不限容器，支持暗/浅双主题与静态降级） ── */
+.vkg-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.vkg-guide-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.vkg-guide-arrow-glow {
+  fill: none;
+  stroke: var(--glow, rgb(73 187 221 / 0.38));
+  stroke-width: 7;
+  stroke-linecap: round;
+  opacity: 0.52;
+}
+
+.vkg-guide-arrow {
+  fill: none;
+  stroke: var(--accent, #49bbdd);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 8 6;
+  animation: vkg-guide-dash 1.05s linear infinite;
+}
+
+.vkg-guide-arrowhead {
+  fill: var(--accent, #49bbdd);
+}
+
+.vkg-guide-ring {
+  position: fixed;
+  border-radius: 12px;
+  border: 2px solid var(--accent, #49bbdd);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent, #49bbdd) 22%, transparent),
+    0 0 24px var(--glow, rgb(73 187 221 / 0.42));
+  transition:
+    left 0.16s ease-out,
+    top 0.16s ease-out,
+    width 0.16s ease-out,
+    height 0.16s ease-out,
+    border-color 0.2s,
+    box-shadow 0.2s,
+    opacity 0.2s;
+}
+
+.vkg-guide-overlay[data-phase='guiding'] .vkg-guide-ring {
+  animation: vkg-guide-ring-pulse 1.6s ease-in-out infinite;
+}
+
+.vkg-guide-overlay[data-phase='clicking'] .vkg-guide-ring {
+  border-color: #7fd3ec;
+  box-shadow:
+    0 0 0 4px rgb(73 187 221 / 0.32),
+    0 0 28px rgb(73 187 221 / 0.58);
+}
+
+.vkg-guide-overlay[data-phase='running'] .vkg-guide-ring {
+  border-style: dashed;
+  opacity: 0.72;
+  box-shadow: 0 0 12px var(--glow, rgb(73 187 221 / 0.32));
+  animation: none;
+}
+
+.vkg-guide-overlay[data-phase='done'] .vkg-guide-ring {
+  border-color: #4cd392;
+  opacity: 0.72;
+  box-shadow: 0 0 14px rgb(76 211 146 / 0.36);
+  animation: none;
+}
+
+.vkg-guide-overlay[data-phase='error'] .vkg-guide-ring {
+  border-color: #f06a6a;
+  box-shadow:
+    0 0 0 3px rgb(240 106 106 / 0.24),
+    0 0 20px rgb(240 106 106 / 0.46);
+}
+
+.vkg-guide-tip {
+  position: fixed;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent, #49bbdd) 60%, var(--line-strong, rgb(255 255 255 / 0.15)));
+  background: color-mix(in srgb, var(--surface, #0f1215) 95%, transparent);
+  color: var(--ink, #eceae4);
+  font: 600 12.5px/1.45 var(--font-sans, system-ui, sans-serif);
+  box-shadow:
+    0 10px 28px -8px rgb(0 0 0 / 0.58),
+    0 0 14px var(--glow, rgb(73 187 221 / 0.36));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.vkg-guide-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 22px;
+  height: 22px;
+  margin-left: -4px;
+  margin-top: -2px;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 10px rgb(73 187 221 / 0.75));
+  transition: scale 0.1s ease-out;
+}
+
+.vkg-guide-cursor-shape {
+  fill: #ffffff;
+  stroke: #041015;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.vkg-guide-cursor.is-pressing {
+  scale: 0.82;
+}
+
+.vkg-guide-ripple {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent, #49bbdd);
+  box-shadow: 0 0 16px var(--glow, rgb(73 187 221 / 0.55));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vkg-guide-ripple.is-active {
+  animation: vkg-guide-ripple-out 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 浅色主题引导层高对比度适配 */
+:root[data-theme='light'] .vkg-guide-arrow {
+  stroke: #0c6683;
+}
+
+:root[data-theme='light'] .vkg-guide-arrow-glow {
+  stroke: rgb(12 102 131 / 0.24);
+}
+
+:root[data-theme='light'] .vkg-guide-arrowhead {
+  fill: #0c6683;
+}
+
+:root[data-theme='light'] .vkg-guide-ring {
+  border-color: #0c6683;
+  box-shadow:
+    0 0 0 3px rgb(12 102 131 / 0.18),
+    0 0 20px rgb(12 102 131 / 0.28);
+}
+
+:root[data-theme='light'] .vkg-guide-overlay[data-phase='done'] .vkg-guide-ring {
+  border-color: #167a4c;
+  box-shadow: 0 0 12px rgb(22 122 76 / 0.28);
+}
+
+:root[data-theme='light'] .vkg-guide-overlay[data-phase='error'] .vkg-guide-ring {
+  border-color: #b83232;
+  box-shadow: 0 0 16px rgb(184 50 50 / 0.32);
+}
+
+:root[data-theme='light'] .vkg-guide-tip {
+  border-color: #0c6683;
+  background: #ffffff;
+  color: #121417;
+  box-shadow:
+    0 10px 24px -10px rgb(18 20 23 / 0.26),
+    0 0 0 1px rgb(12 102 131 / 0.12);
+}
+
+:root[data-theme='light'] .vkg-guide-cursor {
+  filter: drop-shadow(0 2px 8px rgb(12 102 131 / 0.5));
+}
+
+:root[data-theme='light'] .vkg-guide-cursor-shape {
+  fill: #0c6683;
+  stroke: #ffffff;
+}
+
+:root[data-theme='light'] .vkg-guide-ripple {
+  border-color: #0c6683;
+  box-shadow: 0 0 14px rgb(12 102 131 / 0.38);
+}
+
+/* 静态降级（options.reducedMotion = true） */
+.vkg-guide-overlay[data-reduced-motion='true'] .vkg-guide-arrow,
+.vkg-guide-overlay[data-reduced-motion='true'] .vkg-guide-ring,
+.vkg-guide-overlay[data-reduced-motion='true'] .vkg-guide-ripple {
+  animation: none;
+}
+
+.vkg-guide-overlay[data-reduced-motion='true'] .vkg-guide-cursor,
+.vkg-guide-overlay[data-reduced-motion='true'] .vkg-guide-ripple {
+  display: none !important;
+}
+
+@keyframes vkg-guide-dash {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@keyframes vkg-guide-ring-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--accent, #49bbdd) 22%, transparent),
+      0 0 20px var(--glow, rgb(73 187 221 / 0.36));
+  }
+  50% {
+    box-shadow:
+      0 0 0 6px color-mix(in srgb, var(--accent, #49bbdd) 32%, transparent),
+      0 0 30px var(--glow, rgb(73 187 221 / 0.56));
+  }
+}
+
+@keyframes vkg-guide-ripple-out {
+  from {
+    opacity: 0.95;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 0;
+    transform: scale(3.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.vkg-xp, .xp) .pins .pin-class.is-new,
+  :is(.vkg-xp, .xp) .pins .pin-source.is-new,
+  :is(.vkg-xp, .xp) .pins .pin-marker,
+  :is(.vkg-xp, .xp) .pins .pin-marker i::after,
+  :is(.vkg-xp, .xp) .tour,
+  :is(.vkg-xp, .xp) .tour-banner::before,
+  :is(.vkg-xp, .xp) .tour-status::before,
+  :is(.vkg-xp, .xp) .vkg-flywheel-track-flow,
+  .vkg-guide-arrow,
+  .vkg-guide-ring,
+  .vkg-guide-ripple {
+    animation: none;
+  }
+
+  .vkg-guide-cursor,
+  .vkg-guide-ripple {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1080px) {
+  :is(.vkg-xp, .xp) .steps {
+    top: 10px;
+    font-size: 11px;
+  }
+
+  :is(.vkg-xp, .xp) .steps li {
+    padding: 2px 8px 2px 3px;
+    gap: 4px;
+  }
+
+  :is(.vkg-xp, .xp) .steps li span {
+    width: 15px;
+    height: 15px;
+    font-size: 9px;
+  }
+
+  /* 窄屏下层名标签放在平面角的内侧，避免溢出画面 */
+  :is(.vkg-xp, .xp) .pins .pin-layer {
+    translate: 6px -50%;
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  :is(.vkg-xp, .xp) .pins .pin-layer span {
+    display: none;
+  }
+
+  :is(.vkg-xp, .xp) .tour {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    order: -1;
+    width: auto;
+    margin-inline: 12px;
+    translate: none;
+  }
+
+  :is(.vkg-xp, .xp) .vkg-flywheel {
+    left: 10px;
+    bottom: 10px;
+    width: 204px;
+    padding: 10px 12px;
+  }
+
+  :is(.vkg-xp, .xp) .vkg-flywheel-caption {
+    display: none;
+  }
+
+  :is(.vkg-xp, .xp) .stage.is-touring :is([data-tour-hide], .vkg-tour-dim, .panel, .detail-card) {
+    display: none;
+  }
+}
