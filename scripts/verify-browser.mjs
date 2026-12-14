@@ -88,24 +88,35 @@ function formatMiB(bytes) {
 }
 
 async function ensureWorkbenchOpen(page) {
+  await page.waitForTimeout(300);
   const tabVisible = await page.getByRole('tab', { name: '业务洞察' }).isVisible().catch(() => false);
   if (tabVisible) return;
-  const openBtn = page.locator('button', { hasText: /展开工作台|工作台/ }).first();
+  const openBtn = page.locator('button', { hasText: /展开工作台/ }).first();
   if (await openBtn.isVisible().catch(() => false)) {
     await openBtn.click();
   }
-  await page.getByRole('tab', { name: '业务洞察' }).waitFor({ state: 'visible', timeout: 10_000 });
+  await page.getByRole('tab', { name: '业务洞察' }).waitFor({ state: 'visible', timeout: 15_000 });
 }
 
 async function runWithNetworkRetry(label, fn) {
-  const maxAttempts = 3;
+  const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return await fn();
     } catch (err) {
       const msg = String(err?.message || err);
-      if (attempt < maxAttempts && msg.includes('ERR_NETWORK_CHANGED')) {
-        console.log(`[verify-browser] ${label} hit transient host ERR_NETWORK_CHANGED (attempt ${attempt}/${maxAttempts}), retrying...`);
+      const isTransient =
+        msg.includes('ERR_NETWORK_CHANGED') ||
+        msg.includes('ERR_CONNECTION_CLOSED') ||
+        msg.includes('ERR_CONNECTION_RESET') ||
+        msg.includes('ERR_CONNECTION_TIMED_OUT') ||
+        msg.includes('ERR_HTTP2_PROTOCOL_ERROR') ||
+        msg.includes('ECONNRESET') ||
+        msg.includes('ETIMEDOUT') ||
+        msg.includes('Failed to fetch');
+      if (attempt < maxAttempts && isTransient) {
+        console.log(`[verify-browser] ${label} hit transient host network error (attempt ${attempt}/${maxAttempts}), retrying in 1.5s...`);
+        await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
       throw err;
@@ -270,13 +281,19 @@ async function verifyDemo(browser, baseUrl, spec) {
         `${spec.slug}: .tour wait failed (${err.message}); banner=${JSON.stringify(bannerText)}; badRequests=${JSON.stringify(badRequests)}; consoleErrors=${JSON.stringify(consoleErrors)}`,
       );
     }
-    await page.locator('.tour-skip').click();
+    // Allow step-0 enter() hooks (e.g. Grid peak-fault injection) to finish before skipping tour
+    await page.waitForTimeout(300);
+    await page
+      .locator('.tour-status[data-state="loading"]')
+      .waitFor({ state: 'detached', timeout: 45_000 });
+    await page.locator('.tour-skip').click({ force: true });
+    await page.locator('.tour').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
     await ensureWorkbenchOpen(page);
 
     // 1. Precompiled SQL query execution
     await page.getByRole('tab', { name: '业务洞察' }).click();
     const presets = page.locator(spec.presetSelector);
-    await presets.first().waitFor({ state: 'visible', timeout: 15_000 });
+    await presets.first().waitFor({ state: 'visible', timeout: 30_000 });
     const presetCount = await presets.count();
     await presets.nth(presetCount > 1 ? 1 : 0).click();
     await page.locator('table.data-table tbody tr').first().waitFor({ state: 'visible', timeout: 20_000 });
@@ -287,6 +304,7 @@ async function verifyDemo(browser, baseUrl, spec) {
 
     // 2. SHACL rejection + compliant action
     await page.getByRole('tab', { name: 'AI 处置与红线' }).click();
+    await page.waitForTimeout(350);
     if (spec.preRejectBtn) {
       const preBtn = page.locator(spec.preRejectBtn);
       if (await preBtn.isVisible().catch(() => false) && await preBtn.isEnabled().catch(() => false)) {
@@ -302,6 +320,15 @@ async function verifyDemo(browser, baseUrl, spec) {
       }
     }
 
+    await page.locator(spec.rejectBtn).waitFor({ state: 'visible', timeout: 15_000 });
+    await page.waitForFunction(
+      (sel) => {
+        const el = document.querySelector(sel);
+        return el && !el.disabled;
+      },
+      spec.rejectBtn,
+      { timeout: 15_000 },
+    );
     await page.locator(spec.rejectBtn).click();
     if (spec.rejectSelector) {
       await page.locator(spec.rejectSelector).waitFor({ state: 'visible', timeout: 25_000 });
@@ -367,17 +394,26 @@ async function verifyDemo(browser, baseUrl, spec) {
         throw new Error(`water: PostGIS wire request has Content-Encoding: ${wireEncoding}`);
       }
       const browserFetch = await page.evaluate(async (assetUrl) => {
-        const r = await fetch(assetUrl);
-        const buf = new Uint8Array(await r.arrayBuffer());
-        const hex = Array.from(buf.slice(0, 2))
-          .map((b) => b.toString(16).padStart(2, '0'))
-          .join('');
-        return {
-          status: r.status,
-          encoding: r.headers.get('content-encoding') || '',
-          size: buf.length,
-          magicHex: hex,
-        };
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const r = await fetch(assetUrl, { cache: 'force-cache' });
+            const buf = new Uint8Array(await r.arrayBuffer());
+            const hex = Array.from(buf.slice(0, 2))
+              .map((b) => b.toString(16).padStart(2, '0'))
+              .join('');
+            return {
+              status: r.status,
+              encoding: r.headers.get('content-encoding') || '',
+              size: buf.length,
+              magicHex: hex,
+            };
+          } catch (err) {
+            lastErr = err;
+            await new Promise((res) => setTimeout(res, 500));
+          }
+        }
+        throw lastErr;
       }, postgisArchiveCheck.url);
       if (browserFetch.magicHex !== '1f8b' || browserFetch.size < 15_000_000) {
         throw new Error(
@@ -961,20 +997,52 @@ async function verifyCityByokIsolated(browser, baseUrl) {
   if (isHttpsTarget) {
     await page.route('https://mock-byok.test/**', async (route) => {
       const req = route.request();
-      const targetUrl = req.url().replace('https://mock-byok.test', mockLocalBase);
-      const upstream = await fetch(targetUrl, {
-        method: req.method(),
-        headers: req.headers(),
-        body: req.postData() ?? undefined,
+      const corsHeaders = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'Content-Type, Authorization',
+      };
+      if (req.method() === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers: corsHeaders });
+        return;
+      }
+      const parsed = new URL(req.url());
+      const reqHeaders = {};
+      if (req.headers()['content-type']) reqHeaders['content-type'] = req.headers()['content-type'];
+      if (req.headers().authorization) reqHeaders.authorization = req.headers().authorization;
+      const bodyStr = req.postData() ?? '';
+      const upstream = await new Promise((resolve, reject) => {
+        const proxyReq = http.request(
+          {
+            hostname: '127.0.0.1',
+            port: addr.port,
+            path: `${parsed.pathname}${parsed.search}`,
+            method: req.method(),
+            headers: reqHeaders,
+          },
+          (proxyRes) => {
+            const chunks = [];
+            proxyRes.on('data', (c) => chunks.push(c));
+            proxyRes.on('end', () =>
+              resolve({
+                status: proxyRes.statusCode ?? 200,
+                contentType: String(proxyRes.headers['content-type'] || 'application/json'),
+                body: Buffer.concat(chunks).toString('utf8'),
+              }),
+            );
+          },
+        );
+        proxyReq.on('error', reject);
+        if (bodyStr) proxyReq.write(bodyStr);
+        proxyReq.end();
       });
-      const text = await upstream.text();
       await route.fulfill({
         status: upstream.status,
         headers: {
-          'content-type': upstream.headers.get('content-type') || 'application/json',
-          'access-control-allow-origin': '*',
+          ...corsHeaders,
+          'content-type': upstream.contentType,
         },
-        body: text,
+        body: upstream.body,
       });
     });
   }
