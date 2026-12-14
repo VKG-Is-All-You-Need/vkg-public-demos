@@ -84,6 +84,22 @@ async function ensureWorkbenchOpen(page) {
   await page.getByRole('tab', { name: '业务洞察' }).waitFor({ state: 'visible', timeout: 10_000 });
 }
 
+async function runWithNetworkRetry(label, fn) {
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const msg = String(err?.message || err);
+      if (attempt < maxAttempts && msg.includes('ERR_NETWORK_CHANGED')) {
+        console.log(`[verify-browser] ${label} hit transient host ERR_NETWORK_CHANGED (attempt ${attempt}/${maxAttempts}), retrying...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 async function verifyPortal(browser, baseUrl) {
   const expectedOrigin = new URL(baseUrl).origin;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -106,6 +122,9 @@ async function verifyPortal(browser, baseUrl) {
     }
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('requestfailed', (req) => {
+    badRequests.push(`requestfailed: ${req.url()} (${req.failure()?.errorText || 'unknown'})`);
+  });
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
@@ -208,6 +227,9 @@ async function verifyDemo(browser, baseUrl, spec) {
   });
 
   page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('requestfailed', (req) => {
+    badRequests.push(`requestfailed: ${req.url()} (${req.failure()?.errorText || 'unknown'})`);
+  });
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
@@ -220,7 +242,14 @@ async function verifyDemo(browser, baseUrl, spec) {
     }
 
     // Wait for cold-start WASM runtime + WebGL 3D stage + guided tour card
-    await page.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+    try {
+      await page.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+    } catch (err) {
+      const bannerText = await page.locator('[data-testid="runtime-boot-banner"]').innerText().catch(() => '(none)');
+      throw new Error(
+        `${spec.slug}: .tour wait failed (${err.message}); banner=${JSON.stringify(bannerText)}; badRequests=${JSON.stringify(badRequests)}; consoleErrors=${JSON.stringify(consoleErrors)}`,
+      );
+    }
     await page.locator('.tour-skip').click();
     await ensureWorkbenchOpen(page);
 
@@ -357,20 +386,51 @@ async function main() {
   const baseUrl = cliBaseUrl || (localServer = await startSiteServer({ port: 0 })).baseUrl;
 
   const executablePath = resolveChromiumExecutable();
-  const browser = await chromium.launch({
-    ...(executablePath ? { executablePath } : {}),
-    headless: true,
-    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-  });
+  const targetHost = new URL(baseUrl).hostname;
+  const isLocalHost = targetHost === '127.0.0.1' || targetHost === 'localhost' || targetHost === '::1';
+  const envProxy =
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy ||
+    '';
+  const args = [
+    '--use-gl=angle',
+    '--use-angle=swiftshader',
+    '--enable-unsafe-swiftshader',
+    '--disable-background-networking',
+  ];
+  if (!isLocalHost && envProxy) {
+    args.push(`--proxy-server=${envProxy}`, '--proxy-bypass-list=localhost,127.0.0.1,::1');
+  }
+  const launchBrowser = () =>
+    chromium.launch({
+      ...(executablePath ? { executablePath } : {}),
+      headless: true,
+      args,
+    });
 
   try {
-    await verifyPortal(browser, baseUrl);
+    await runWithNetworkRetry('portal', async () => {
+      const browser = await launchBrowser();
+      try {
+        await verifyPortal(browser, baseUrl);
+      } finally {
+        await browser.close();
+      }
+    });
     for (const spec of DEMO_SPECS) {
-      await verifyDemo(browser, baseUrl, spec);
+      await runWithNetworkRetry(spec.slug, async () => {
+        const browser = await launchBrowser();
+        try {
+          await verifyDemo(browser, baseUrl, spec);
+        } finally {
+          await browser.close();
+        }
+      });
     }
     console.log(`[verify-browser] ALL PORTAL & 4 DEMOS VERIFIED AT ${baseUrl}`);
   } finally {
-    await browser.close();
     if (localServer) {
       await localServer.close();
     }
