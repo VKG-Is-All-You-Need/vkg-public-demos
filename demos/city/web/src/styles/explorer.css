@@ -1,0 +1,447 @@
+/* Ported from VKG-Is-All-You-Need (35eae67b) src/styles/explorer.css */
+
+.xp .stage {
+  position: relative;
+  height: clamp(560px, 78vh, 720px);
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(ellipse at 50% 30%, var(--accent-soft), transparent 60%), var(--bg-elev);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.xp .viewport {
+  position: absolute;
+  inset: 0;
+}
+
+.xp .viewport canvas:not([data-geo-plan]) {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  touch-action: none;
+}
+
+.xp .stage.is-ready .viewport canvas:not([data-geo-plan]) {
+  animation: scene-in 1.2s var(--ease);
+}
+
+@keyframes scene-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+  }
+}
+
+.xp .status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  z-index: 4;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.xp .status:empty {
+  display: none;
+}
+
+/* 3D pins */
+.xp .pins {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.xp .pins .geo-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.xp .pins .pin-station b {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--code-var);
+  color: #241a05;
+  font: 700 10px var(--font-sans);
+}
+
+.xp .pins .pin-park {
+  border-color: rgb(110 160 100 / 0.5);
+  color: var(--muted);
+}
+
+.xp .pins .pin-hit {
+  border-color: var(--accent);
+  color: var(--ink);
+  box-shadow: 0 0 18px var(--glow);
+}
+
+.xp .pins .pin-hit span,
+.xp .pins .pin-hit b {
+  font-weight: 400;
+}
+
+.xp .pins .pin-hit span {
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+}
+
+.xp .pins .pin-selected {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* Floating panels */
+.xp .panel {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--shadow);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.xp .panel-queries {
+  top: 16px;
+  left: 16px;
+  bottom: 76px;
+  width: 280px;
+}
+
+.xp .panel-label {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.xp .queries {
+  display: grid;
+  gap: 6px;
+}
+
+.xp .queries button {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  text-align: left;
+  transition:
+    background-color 0.25s,
+    border-color 0.25s;
+}
+
+.xp .queries button:hover {
+  background: var(--surface-2);
+}
+
+.xp .queries button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.xp .q-index {
+  font: 500 12px/1.9 var(--font-mono);
+  color: var(--faint);
+}
+
+.xp [aria-pressed='true'] .q-index {
+  color: var(--accent-ink);
+}
+
+.xp .q-body {
+  display: grid;
+  gap: 2px;
+}
+
+.xp .q-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.xp .q-feature {
+  font: 11.5px var(--font-mono);
+  color: var(--faint);
+}
+
+/* Results */
+.xp .results {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.xp .results .results-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xp .results .results-head span {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.xp .results .results-head code {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 0;
+  background: none;
+  color: var(--faint);
+}
+
+.xp .results .results-sub {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.xp .results ul {
+  display: grid;
+  gap: 2px;
+}
+
+.xp .results .result {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  text-align: left;
+  transition: background-color 0.2s;
+}
+
+.xp .results button.result:hover,
+.xp .results .result.is-selected {
+  background: var(--surface-2);
+}
+
+.xp .results .result-name {
+  flex: 1 1 7em;
+}
+
+.xp .results .result-detail {
+  margin-left: auto;
+  font: 12px var(--font-mono);
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+.xp .results .is-miss .result-name {
+  color: var(--muted);
+}
+
+.xp .results .is-miss .result-detail {
+  color: var(--faint);
+}
+
+/* Layered view pins */
+.xp .pins .pin-layer {
+  translate: calc(-100% - 10px) -50%;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+  padding: 4px 10px;
+  border-radius: 8px;
+  text-align: right;
+}
+
+.xp .pins .pin-layer b {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.xp .pins .pin-layer span {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.xp .pins .pin-layer-onto {
+  border-color: color-mix(in srgb, var(--code-var) 60%, transparent);
+}
+
+.xp .pins .pin-layer-map {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.xp .pins .pin-class {
+  border-color: color-mix(in srgb, var(--code-var) 70%, transparent);
+  font: 12px var(--font-mono);
+  color: var(--ink);
+  transition: opacity 0.4s;
+}
+
+.xp .pins .pin-class.is-dim {
+  opacity: 0.35;
+}
+
+.xp .pins .pin-entity {
+  border-color: var(--accent);
+  box-shadow: 0 0 16px var(--glow);
+}
+
+.xp .pins .pin-entity b {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.xp .pins .pin-entity span,
+.xp .pins .pin-selected-graph span {
+  font: 11px var(--font-mono);
+  color: var(--accent-ink);
+}
+
+.xp .pins .pin-gate {
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.xp .pins .pin-gate code {
+  padding: 0;
+  background: none;
+  font-size: 11px;
+}
+
+/* Fullscreen */
+.xp .stage.is-fullscreen {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+
+.xp .stage.is-pseudo-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+html.geo-locked {
+  overflow: hidden;
+}
+
+@media (max-width: 1080px) {
+  .xp .stage {
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0 0 12px;
+  }
+
+  .xp .viewport {
+    position: relative;
+    height: min(64vh, 480px);
+    flex: none;
+  }
+
+  .xp .panel {
+    position: static;
+    width: auto;
+    max-height: none;
+    margin-inline: 12px;
+    box-shadow: none;
+  }
+
+  .xp .panel-queries {
+    order: 1;
+  }
+
+  .xp .queries {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(200px, 1fr);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .xp .pins .pin-layer {
+    translate: 6px -50%;
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .xp .pins .pin-layer span {
+    display: none;
+  }
+
+  .xp .stage.is-fullscreen {
+    display: block;
+    padding: 0;
+  }
+
+  .xp .stage.is-fullscreen .viewport {
+    position: absolute;
+    inset: 0;
+    height: auto;
+  }
+
+  .xp .stage.is-fullscreen .results,
+  .xp .stage.is-fullscreen .panel-label {
+    display: none;
+  }
+
+  .xp .stage.is-fullscreen .panel-queries {
+    position: absolute;
+    top: 48px;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .xp .stage.is-fullscreen .queries button {
+    border-color: var(--line);
+    background: color-mix(in srgb, var(--surface) 86%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+}

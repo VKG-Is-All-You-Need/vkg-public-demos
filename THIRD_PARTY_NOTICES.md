@@ -19,9 +19,9 @@ Source code authored in this repository is licensed under the **Apache License, 
 | `@noble/hashes` | `2.4.0` | `MIT` | <https://github.com/paulmillr/noble-hashes> | `packages/vkg-browser-runtime` & all demos |
 | `react`, `react-dom` | `18.3.1` (`water`), `19.x` (`grid`, `netops`, `factory`) | `MIT` | <https://github.com/facebook/react> | All demos |
 | `lucide-react` | `0.511.0` | `ISC` | <https://github.com/lucide-icons/lucide> | `demos/grid` |
-| `@fontsource-variable/inter` | `5.3.0` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops` |
-| `@fontsource-variable/jetbrains-mono` | `5.3.0` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops` |
-| `@fontsource/instrument-serif` | `5.3.0` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops` |
+| `@fontsource-variable/inter` | `5.3.0` / `^5.2.5` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops`, `demos/city` |
+| `@fontsource-variable/jetbrains-mono` | `5.3.0` / `^5.2.5` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops`, `demos/city` |
+| `@fontsource/instrument-serif` | `5.3.0` / `^5.2.5` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops`, `demos/city` |
 
 ---
 
@@ -53,3 +53,23 @@ When optionally running `VITE_RUNTIME_MODE=http` locally with Docker Compose and
 - **Ontop 5.2.1** (`ontop/ontop:5.2.1`, Apache-2.0)
 - **EPANET 2.2 / WNTR** (`wntr`, Revised BSD License) & **pandapower** (BSD-3-Clause)
 - **Eclipse BaSyx Python SDK** (`basyx-python-sdk`, EPL-2.0) & **pyshacl** (Apache-2.0)
+
+---
+
+## 4. Open-Source 3D Model Assets & Compression (`demos/city`)
+
+All 26 curated `.glb` 3D assets bundled under `demos/city/web/public/models/` are created by **Kenney** (<https://kenney.nl>) and dedicated to the public domain under **Creative Commons Zero v1.0 Universal (`CC0-1.0`, <https://creativecommons.org/publicdomain/zero/1.0/>)**:
+
+| Pack | Author | License | Source URL | Usage in `demos/city` |
+| :--- | :--- | :--- | :--- | :--- |
+| City Kit (Commercial) | Kenney | `CC0-1.0` | <https://kenney.nl/assets/city-kit-commercial> | Commercial storefronts, cafes, market hall, hospital, office towers, skyscrapers, transit canopy |
+| City Kit (Suburban) | Kenney | `CC0-1.0` | <https://kenney.nl/assets/city-kit-suburban> | Lakeside tea pavilion, low-rise residential villas |
+| City Kit (Industrial) | Kenney | `CC0-1.0` | <https://kenney.nl/assets/city-kit-industrial> | Weather station solar array panel |
+| City Kit (Roads) | Kenney | `CC0-1.0` | <https://kenney.nl/assets/city-kit-roads> | Curved street lamps and traffic signal posts |
+| Car Kit | Kenney | `CC0-1.0` | <https://kenney.nl/assets/car-kit> | Sedans, SUVs, taxis, delivery vans |
+| Train Kit | Kenney | `CC0-1.0` | <https://kenney.nl/assets/train-kit> | Transit shuttle / bus vehicle body |
+| Nature Kit | Kenney | `CC0-1.0` | <https://kenney.nl/assets/nature-kit> | Oak trees, round pine trees, park bushes |
+| Mini Characters | Kenney | `CC0-1.0` | <https://kenney.nl/assets/mini-characters> | Stylized urban pedestrian variants |
+
+- Runtime mesh decompression uses `MeshoptDecoder` (`meshoptimizer`, MIT License, Copyright (C) 2016–2026 Arseny Kapoulkine) bundled locally with `three/examples/jsm/libs/meshopt_decoder.module.js` (no external CDN requests).
+- Offline GLB optimization was performed outside the runtime bundle with `@gltf-transform/cli` (`4.3.0`), `meshoptimizer`, and `sharp`. See [PROVENANCE.md](PROVENANCE.md) for per-file SHA-256 checksums and optimization records.

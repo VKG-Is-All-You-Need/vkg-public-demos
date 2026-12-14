@@ -15,6 +15,8 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
   '.wasm': 'application/wasm',
   '.data': 'application/octet-stream',
   '.pgext': 'application/octet-stream',

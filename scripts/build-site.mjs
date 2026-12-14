@@ -123,7 +123,12 @@ function renderPortalHtml(demos) {
         .map((h) => `<li>${escapeHtml(h)}</li>`)
         .join('');
       const num = String(idx + 1).padStart(2, '0');
-      const modeText = demo.defaultMode === 'static' ? 'Browser-Native WASM' : 'HTTP Mode';
+      const modeText =
+        demo.defaultMode === 'static'
+          ? demo.hasBackend
+            ? 'Browser-Native WASM'
+            : 'Browser-Native 3D Sim'
+          : 'HTTP Mode';
 
       return `
         <article class="demo-card" data-demo-slug="${escapeHtml(demo.slug)}">

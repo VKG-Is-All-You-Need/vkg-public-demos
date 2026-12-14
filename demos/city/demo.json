@@ -1,0 +1,28 @@
+{
+  "slug": "city",
+  "title": "Urban Data Fusion & 8-Source Federated VKG",
+  "subtitle": "VKG × 城市数据融合 — 八源联邦虚拟知识图谱与实时交通/物联网三维数字孪生",
+  "domain": "Smart City & Urban Digital Twin · 智慧城市",
+  "description": "融合城市基础数据、交通时序、出行服务、物联网平台、气象观测、商户系统、企业门禁与社区应用八个独立数据源，用统一本体与 Ontop 映射实时回答跨源查询，支持一周七天昼夜天气演化与 CC0 开源 3D 城市数字孪生交互。 Browser-native Virtual Knowledge Graph fusing 8 independent urban systems over a 7-day district simulation with Ontop SPARQL-to-SQL rewrites, live weather/day-night 3D GLB twin, and 4-layer VKG inspection.",
+  "tags": [
+    "W3C SOSA/SSN",
+    "OGC GeoSPARQL",
+    "W3C OWL-Time",
+    "Ontop R2RML",
+    "Federated SQL"
+  ],
+  "engines": [
+    "TypeScript VKG Engine",
+    "8-Source Urban Sim",
+    "Three.js + Instanced GLB"
+  ],
+  "highlights": [
+    "8 independent simulated data sources toggled live to compare fused vs. fragmented answers",
+    "11 cross-source VKG queries across traffic, IoT microclimate, footfall, mobility, and HR",
+    "7-day dynamic simulation with diurnal cycle, weather physics (rain/fog/storm), and entity picking",
+    "Upgraded open-source CC0 3D GLB urban architecture, vehicles, nature, and characters with 4-layer VKG stack"
+  ],
+  "order": 5,
+  "hasBackend": false,
+  "defaultMode": "static"
+}

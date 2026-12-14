@@ -4,6 +4,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
+import { discoverDemos } from './build-site.mjs';
 import { startSiteServer } from './serve-site.mjs';
 
 function resolveChromiumExecutable() {
@@ -134,9 +135,16 @@ async function verifyPortal(browser, baseUrl) {
     if (!res || res.status() !== 200) {
       throw new Error(`Portal returned HTTP ${res?.status() ?? 'none'}`);
     }
-    for (const slug of ['grid', 'netops', 'water', 'factory']) {
-      const link = page.locator(`a[href="./${slug}/"]`);
+    const demos = discoverDemos();
+    for (const demo of demos) {
+      const link = page.locator(`a[href="./${demo.slug}/"]`);
       await link.waitFor({ state: 'visible', timeout: 10_000 });
+    }
+    const cityCard = page.locator('[data-demo-slug="city"]');
+    await cityCard.waitFor({ state: 'visible', timeout: 10_000 });
+    const cityCardText = (await cityCard.innerText()) || '';
+    if (!cityCardText.includes('VKG × 城市数据融合')) {
+      throw new Error('Portal City card is missing expected Chinese bilingual copy');
     }
     if (badRequests.length > 0) throw new Error(`Portal network violation: ${badRequests.join('; ')}`);
     if (pageErrors.length > 0) throw new Error(`Portal pageerror: ${pageErrors.join('; ')}`);
@@ -380,6 +388,200 @@ async function verifyDemo(browser, baseUrl, spec) {
   }
 }
 
+async function verifyCityDemo(browser, baseUrl) {
+  const expectedOrigin = new URL(baseUrl).origin;
+  const demoUrl = `${baseUrl}city/`;
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+
+  const badRequests = [];
+  const failedAssetResponses = [];
+  const pageErrors = [];
+  const consoleErrors = [];
+  const glbUrls = new Set();
+
+  page.on('request', (req) => {
+    const url = req.url();
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      const parsed = new URL(url);
+      if (parsed.origin !== expectedOrigin) {
+        badRequests.push(`cross-origin: ${url}`);
+      }
+      if (/\/api(\/|$|\?)/.test(parsed.pathname)) {
+        badRequests.push(`/api request: ${url}`);
+      }
+    }
+  });
+  page.on('response', (res) => {
+    const status = res.status();
+    const url = res.url();
+    if (status >= 400) {
+      failedAssetResponses.push(`${status} ${url}`);
+    } else if (url.endsWith('.glb')) {
+      glbUrls.add(url);
+    }
+  });
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('requestfailed', (req) => {
+    badRequests.push(`requestfailed: ${req.url()} (${req.failure()?.errorText || 'unknown'})`);
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+
+  try {
+    // 1) Default Simplified Chinese entry
+    const res = await page.goto(demoUrl, { waitUntil: 'networkidle', timeout: 60_000 });
+    if (!res || res.status() !== 200) {
+      throw new Error(`city returned HTTP ${res?.status() ?? 'none'}`);
+    }
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready === true, null, { timeout: 45_000 });
+    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+
+    if (glbUrls.size < 25) {
+      throw new Error(`city: expected >= 25 HTTP 200 .glb assets, got ${glbUrls.size}`);
+    }
+
+    const zhCheck = await page.evaluate(() => {
+      const body = document.body.innerText;
+      return {
+        lang: document.documentElement.lang,
+        hasTitle: body.includes('VKG × 城市数据融合'),
+        hasSource: body.includes('城市基础数据'),
+        hasFooterCredit: body.includes('三维模型资产'),
+      };
+    });
+    if (!zhCheck.lang.startsWith('zh') || !zhCheck.hasTitle || !zhCheck.hasSource || !zhCheck.hasFooterCredit) {
+      throw new Error(`city: Chinese bilingual check failed: ${JSON.stringify(zhCheck)}`);
+    }
+
+    // Check rendered non-blank WebGL canvas
+    const canvas = page.locator('[data-city-viewport] canvas');
+    await canvas.waitFor({ state: 'visible', timeout: 10_000 });
+    const canvasBox = await canvas.boundingBox();
+    if (!canvasBox || canvasBox.width < 300 || canvasBox.height < 300) {
+      throw new Error(`city: WebGL canvas too small (${JSON.stringify(canvasBox)})`);
+    }
+    const canvasShot = await canvas.screenshot();
+    if (canvasShot.byteLength < 15_000) {
+      throw new Error(`city: WebGL canvas screenshot looks blank (${canvasShot.byteLength} bytes)`);
+    }
+
+    // 2) Switch to English via the 中文 · EN toggle
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle', timeout: 45_000 }),
+      page.locator('header [data-lang-toggle]').click(),
+    ]);
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready === true, null, { timeout: 45_000 });
+    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+
+    const enCheck = await page.evaluate(() => {
+      const body = document.body.innerText;
+      return {
+        lang: document.documentElement.lang,
+        hasTitle: body.includes('VKG × Urban data fusion'),
+        hasSource: body.includes('Base city data'),
+        hasFooterCredit: body.includes('3D Model Assets'),
+      };
+    });
+    if (enCheck.lang !== 'en' || !enCheck.hasTitle || !enCheck.hasSource || !enCheck.hasFooterCredit) {
+      throw new Error(`city: English switch check failed: ${JSON.stringify(enCheck)}`);
+    }
+
+    // 3) Check simulation time / day state updates
+    await page.evaluate(() => {
+      const d = window.__CITY_DEBUG__;
+      d.setPlaying(false);
+      d.setDay(2);
+      d.setTimeOfDay(15 * 3600);
+    });
+    await page.waitForTimeout(300);
+    const simCheck = await page.evaluate(() => ({
+      clock: document.querySelector('[data-city-clock]')?.textContent?.trim(),
+      metrics: window.__CITY_DEBUG__.getMetrics(),
+    }));
+    if (simCheck.clock !== '15:00' || !simCheck.metrics?.modelsLoaded || simCheck.metrics.drawCalls < 50 || simCheck.metrics.activeVehicleCount <= 0) {
+      throw new Error(`city: unexpected simulation metrics: ${JSON.stringify(simCheck)}`);
+    }
+
+    // 4) Toggle a data source off and back on
+    const trafficSwitch = page.locator('label.source:has(input[data-source="traffic"])');
+    await trafficSwitch.click();
+    const offCountText = await page.locator('[data-city-source-count]').textContent();
+    if (!offCountText?.includes('7 / 8')) {
+      throw new Error(`city: expected "7 / 8 connected" after toggling traffic off, got "${offCountText}"`);
+    }
+    await trafficSwitch.click();
+    const onCountText = await page.locator('[data-city-source-count]').textContent();
+    if (!onCountText?.includes('8 / 8')) {
+      throw new Error(`city: expected "8 / 8 connected" after restoring traffic, got "${onCountText}"`);
+    }
+
+    // 5) Test each of the 3 query groups and switch to the 4-layer VKG stack view
+    const groupTabs = page.locator('[data-group-tab]');
+    const groupCount = await groupTabs.count();
+    if (groupCount !== 3) {
+      throw new Error(`city: expected 3 query groups, found ${groupCount}`);
+    }
+    for (let g = 0; g < groupCount; g++) {
+      await groupTabs.nth(g).click();
+      const firstQuery = page.locator('[data-city-query]:not([hidden])').first();
+      await firstQuery.click();
+      const resultRows = await page.locator('[data-city-result] .result').count();
+      if (resultRows < 1) {
+        throw new Error(`city: expected >= 1 result row in group ${g}`);
+      }
+    }
+
+    await page.locator('[data-city-view="layers"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'layers',
+      null,
+      { timeout: 10_000 },
+    );
+
+    // 6) Return to city view and pick a 3D entity via canvas click
+    await page.locator('[data-city-view="city"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'city',
+      null,
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(700);
+    const pickPt = await page.evaluate(() => {
+      const d = window.__CITY_DEBUG__;
+      document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      d.setPlaying(false);
+      d.setCameraPose([220, 420, 660], [0, 8, 15]);
+      for (let id = 1; id <= 60; id++) {
+        const pt = d.getPickScreenPoint({ type: 'building', id });
+        if (!pt || pt.x < 360 || pt.x > 1080 || pt.y < 260 || pt.y > 720) continue;
+        if (document.elementFromPoint(pt.x, pt.y)?.tagName === 'CANVAS') return pt;
+      }
+      return null;
+    });
+    if (!pickPt) {
+      throw new Error('city: could not locate unobstructed 3D building pick target');
+    }
+    await page.mouse.click(pickPt.x, pickPt.y);
+    const detailTitle = await page.locator('[data-city-card]:not([hidden]) .card-title').textContent();
+    if (!detailTitle || detailTitle.trim().length === 0) {
+      throw new Error('city: clicking 3D building did not open detail card');
+    }
+
+    if (badRequests.length > 0) throw new Error(`city network violation: ${badRequests.join('; ')}`);
+    if (failedAssetResponses.length > 0) throw new Error(`city HTTP >=400 responses: ${failedAssetResponses.join('; ')}`);
+    if (pageErrors.length > 0) throw new Error(`city pageerror: ${pageErrors.join('; ')}`);
+    if (consoleErrors.length > 0) throw new Error(`city console.error: ${consoleErrors.join('; ')}`);
+
+    console.log(
+      `[verify-browser] city ALL CHECKS PASSED (glbs=${glbUrls.size}, zh+en, drawCalls=${simCheck.metrics.drawCalls}, picked="${detailTitle.trim()}")`,
+    );
+  } finally {
+    await context.close();
+  }
+}
+
 async function main() {
   const cliBaseUrl = parseBaseUrlArg();
   let localServer = null;
@@ -429,7 +631,15 @@ async function main() {
         }
       });
     }
-    console.log(`[verify-browser] ALL PORTAL & 4 DEMOS VERIFIED AT ${baseUrl}`);
+    await runWithNetworkRetry('city', async () => {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityDemo(browser, baseUrl);
+      } finally {
+        await browser.close();
+      }
+    });
+    console.log(`[verify-browser] ALL PORTAL & ${DEMO_SPECS.length + 1} DEMOS VERIFIED AT ${baseUrl}`);
   } finally {
     if (localServer) {
       await localServer.close();

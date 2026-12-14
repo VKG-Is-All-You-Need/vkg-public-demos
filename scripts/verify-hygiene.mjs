@@ -20,6 +20,8 @@ const BINARY_EXTS = new Set([
   '.png',
   '.jpg',
   '.jpeg',
+  '.webp',
+  '.glb',
   '.ico',
 ]);
 
