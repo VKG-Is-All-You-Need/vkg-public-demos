@@ -8,7 +8,7 @@
  * 商店的到访次数按客流强度模型（commerce.ts）每 5 分钟抽样一次：居民与上班族先去，其余由访客补足。
  * 具名人物的安排是手写的（mobility.ts），这里只登记他们用车的请求。
  */
-import { tr } from '../../i18n/runtime';
+import { currentLang, tr } from '../../i18n/runtime';
 import { city, type Building } from '../geo/city';
 import { term } from '../geo/names';
 import { pointInPolygon, rectCenter, seededRandom, type Point } from '../geo/spatial';
@@ -977,7 +977,8 @@ interface Facility {
   /** 每小时来访人数：[开始, 结束, 工作日, 周末]。 */
   hours: [number, number, number, number];
   dwell: [number, number];
-  label: string;
+  labelZh: string;
+  labelEn: string;
 }
 
 const FACILITIES: Facility[] = [
@@ -985,30 +986,35 @@ const FACILITIES: Facility[] = [
     building: byKind('医院')[0],
     hours: [8, 17, 28, 12],
     dwell: [40, 150],
-    label: tr('在市立医院看病', 'Seeing a doctor at City Hospital'),
+    labelZh: '在市立医院看病',
+    labelEn: 'Seeing a doctor at City Hospital',
   },
   {
     building: byKind('图书馆')[0],
     hours: [9, 20, 10, 18],
     dwell: [40, 150],
-    label: tr('在市图书馆', 'At City Library'),
+    labelZh: '在市图书馆',
+    labelEn: 'At City Library',
   },
   {
     building: byKind('博物馆')[0],
     hours: [9, 17, 8, 25],
     dwell: [50, 120],
-    label: tr('在城市博物馆参观', 'Visiting City Museum'),
+    labelZh: '在城市博物馆参观',
+    labelEn: 'Visiting City Museum',
   },
   {
     building: byKind('游客中心')[0],
     hours: [9, 18, 5, 14],
     dwell: [10, 25],
-    label: tr('在游客中心', 'At the Visitor Center'),
+    labelZh: '在游客中心',
+    labelEn: 'At the Visitor Center',
   },
   {
     hours: [7, 20, 6, 20],
     dwell: [25, 60],
-    label: tr('在湖滨公园散步', 'Walking in Lakeside Park'),
+    labelZh: '在湖滨公园散步',
+    labelEn: 'Walking in Lakeside Park',
   },
 ];
 
@@ -1123,8 +1129,9 @@ function buildPlan(day: number): DayPlan {
         const dwell = between(ctx, facility.dwell[0], facility.dwell[1]) * 60;
         const target: Spot = facility.building ? building(facility.building.id) : parkSpot(ctx);
         visit(ctx, person, target, te, (p) => {
-          if (facility.building) p.stay('visit', p.now + dwell, facility.label);
-          else p.stroll(p.now + dwell, false, facility.label);
+          const facilityLabel = tr(facility.labelZh, facility.labelEn);
+          if (facility.building) p.stay('visit', p.now + dwell, facilityLabel);
+          else p.stroll(p.now + dwell, false, facilityLabel);
         });
       }
     }
@@ -1134,15 +1141,16 @@ function buildPlan(day: number): DayPlan {
 
 const personOf = (id: string) => personById.get(id)!;
 
-const planCache = new Map<number, DayPlan>();
+const planCache = new Map<string, DayPlan>();
 
 /** 某一天所有人的安排与用车请求。 */
 export function dayPlan(day: number): DayPlan {
-  let plan = planCache.get(day);
+  const key = `${currentLang()}:${day}`;
+  let plan = planCache.get(key);
   if (!plan) {
     plan = buildPlan(day);
-    planCache.set(day, plan);
-    if (planCache.size > 3) planCache.delete(planCache.keys().next().value!);
+    planCache.set(key, plan);
+    if (planCache.size > 6) planCache.delete(planCache.keys().next().value!);
   }
   return plan;
 }

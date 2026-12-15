@@ -19,8 +19,15 @@
           }
           root.dataset.theme = theme;
           var params = new URLSearchParams(location.search);
-          var urlLang = params.get('lang');
-          var lang = urlLang === 'en' || urlLang === 'zh' ? urlLang : localStorage.getItem('vkg-city-lang');
+          var rawUrlLang = params.get('lang');
+          var urlLang = rawUrlLang ? rawUrlLang.trim().toLowerCase() : '';
+          var savedLang = localStorage.getItem('vkg-public-demos-lang');
+          var legacyLang = localStorage.getItem('vkg-city-lang');
+          var norm = function (v) {
+            var s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+            return s === 'en' || s === 'zh' ? s : '';
+          };
+          var lang = norm(urlLang) || norm(savedLang) || norm(legacyLang) || 'zh';
           if (lang === 'en') {
             root.lang = 'en';
           } else {

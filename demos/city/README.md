@@ -47,6 +47,6 @@ npm run dev -w demos/city/web       # http://127.0.0.1:19500
 npm run build -w demos/city/web     # outputs demos/city/web/dist/ (base: './')
 ```
 
-- **Bilingual UI**: Simplified Chinese (`zh-CN`) is default; switch via **`中文 · EN`** / **`EN · 中文`** in the top bar or timeline bar (or `?lang=zh` / `?lang=en`).
+- **Bilingual UI (Zero-Reload In-Place Switching)**: Simplified Chinese (`zh-CN`) is default via unified `vkg-i18n`; click **`中文 · EN`** / **`EN · 中文`** in the top bar or timeline bar (or open with `?lang=zh` / `?lang=en`) to switch the entire DOM, Entity Wiki, Agent proposals, PROV-O audit view, and 3D scene labels live in place without reloading PGlite or resetting camera/tour state.
 - **Session Scope**: PGlite runs in-memory (`memory://`) per page load (clean reset on reload without IndexedDB cross-tab lock contention).
 - **3D Model Attribution**: See root [PROVENANCE.md](../../PROVENANCE.md) and [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) for full **Kenney CC0-1.0** asset checksums and WASM/RDF library notices.

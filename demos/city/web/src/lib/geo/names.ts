@@ -165,11 +165,11 @@ function translate(zh: string): string | undefined {
   if (exact) return exact;
 
   // 路口 “湖滨路 × 文华街”、路段 “湖滨路（文华街—人民路）”，路段终点可能是边缘出入口（如 “南口”）
-  if (zh.includes(' × ')) return zh.split(' × ').map(term).join(' × ');
+  if (zh.includes(' × ')) return zh.split(' × ').map((part) => termIn(part, 'en')).join(' × ');
   const segment = /^(.+)（(.+)—(.+)）$/.exec(zh);
   if (segment) {
-    const end = GATE_SIDES[segment[3]] ?? term(segment[3]);
-    return `${term(segment[1])} (${term(segment[2])}–${end})`;
+    const end = GATE_SIDES[segment[3]] ?? termIn(segment[3], 'en');
+    return `${termIn(segment[1], 'en')} (${termIn(segment[2], 'en')}–${end})`;
   }
   const plate = /^沪A·(\d+)$/.exec(zh);
   if (plate) return `SH-A ${plate[1]}`;

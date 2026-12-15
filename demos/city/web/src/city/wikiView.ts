@@ -116,7 +116,7 @@ function renderLinkPills(links: readonly WikiLinkItem[], emptyMsg: string): stri
     .join('')}</div>`;
 }
 
-function renderNoteItem(note: WikiNoteEntry): string {
+function renderNoteItem(note: WikiNoteEntry, openNoteIds?: ReadonlySet<string>): string {
   const statusBadge =
     note.status === 'rejected'
       ? `<span class="wiki-badge is-rejected">${escapeHtml(tr('护栏拦截', 'BLOCKED'))}</span>`
@@ -126,6 +126,7 @@ function renderNoteItem(note: WikiNoteEntry): string {
           ? `<span class="wiki-badge is-agent">${escapeHtml(tr('智能体笔记', 'AGENT'))}</span>`
           : `<span class="wiki-badge is-committed">${escapeHtml(tr('已提交', 'COMMITTED'))}</span>`;
   const delta = tr(note.deltaSummaryZh, note.deltaSummaryEn);
+  const isOpen = openNoteIds?.has(note.noteId) ? ' open' : '';
 
   return `
     <li class="wiki-note is-${escapeHtml(note.status)}">
@@ -138,12 +139,12 @@ function renderNoteItem(note: WikiNoteEntry): string {
       ${delta ? `<p class="wiki-note-delta">${escapeHtml(delta)}</p>` : ''}
       ${
         note.entryHash
-          ? `<details class="wiki-note-proof">
+          ? `<details class="wiki-note-proof" data-note-proof-id="${escapeHtml(note.noteId)}"${isOpen}>
               <summary>${escapeHtml(tr(`PROV-O 证据 (${note.auditId ?? ''})`, `PROV-O Proof (${note.auditId ?? ''})`))}</summary>
               <div class="wiki-proof-code">
-                <div><span>author:</span> ${escapeHtml(note.authorLabel)}</div>
-                <div><span>hash:</span> <code>${escapeHtml(note.entryHash.slice(0, 20))}…</code></div>
-                ${note.executedSql ? `<div><span>sql:</span> <code>${escapeHtml(note.executedSql)}</code></div>` : ''}
+                <div><span>${escapeHtml(tr('执行者：', 'author: '))}</span> ${escapeHtml(note.authorLabel)}</div>
+                <div><span>${escapeHtml(tr('哈希：', 'hash: '))}</span> <code>${escapeHtml(note.entryHash.slice(0, 20))}…</code></div>
+                ${note.executedSql ? `<div><span>SQL:</span> <code>${escapeHtml(note.executedSql)}</code></div>` : ''}
               </div>
             </details>`
           : ''
@@ -158,6 +159,8 @@ export function renderWikiDossierHtml(
     collapsed: boolean;
     canBack: boolean;
     canForward: boolean;
+    yamlOpen?: boolean;
+    openNoteIds?: ReadonlySet<string>;
   },
 ): string {
   const title = tr(wiki.titleZh, wiki.titleEn);
@@ -170,7 +173,7 @@ export function renderWikiDossierHtml(
       (f) => `
       <li class="${f.connected ? '' : 'is-off'}" style="--source:${sourceColor(f.source)}">
         <span class="card-source">${escapeHtml(sourceLabel(f.source))}</span>
-        <span class="card-text"><strong>${escapeHtml(tr(f.labelZh, f.labelEn))}：</strong>${f.connected ? escapeHtml(tr(f.valueZh, f.valueEn)) : escapeHtml(tr('数据源未接入', 'Source disconnected'))}</span>
+        <span class="card-text"><strong>${escapeHtml(tr(f.labelZh, f.labelEn))}${tr('：', ': ')}</strong>${f.connected ? escapeHtml(tr(f.valueZh, f.valueEn)) : escapeHtml(tr('数据源未接入', 'Source disconnected'))}</span>
       </li>`,
     )
     .join('');
@@ -192,7 +195,7 @@ export function renderWikiDossierHtml(
 
   const notesHtml =
     wiki.notes.length > 0
-      ? `<ul class="wiki-notes" role="list">${wiki.notes.map(renderNoteItem).join('')}</ul>`
+      ? `<ul class="wiki-notes" role="list">${wiki.notes.map((n) => renderNoteItem(n, options.openNoteIds)).join('')}</ul>`
       : `<p class="wiki-empty">${escapeHtml(tr('暂无操作审计记录；运行智能体剧本或动作后将自动追加到此处。', 'No operational notes yet; Agent runs and Actions append automatically.'))}</p>`;
 
   return `
@@ -218,7 +221,7 @@ export function renderWikiDossierHtml(
     <p class="card-iri"><code>${escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
 
     <div class="wiki-body">
-      <details class="wiki-yaml" data-wiki-frontmatter>
+      <details class="wiki-yaml" data-wiki-frontmatter${options.yamlOpen ? ' open' : ''}>
         <summary>${escapeHtml(tr('本体元数据 YAML Frontmatter', 'Ontology YAML Frontmatter'))}</summary>
         <pre class="wiki-yaml-pre"><code>${escapeHtml(wiki.yamlFrontmatter)}</code></pre>
       </details>

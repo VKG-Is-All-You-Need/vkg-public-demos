@@ -9,6 +9,7 @@
  * 4. Compounding Operational Notes & PROV-O Audit Trail (`ops.entity_notes` + `audit.prov_operations`).
  */
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
+import { formatOperationalStatus } from '../i18n/domain';
 import { city } from '../lib/geo/city';
 import { termIn } from '../lib/geo/names';
 import { shopByBuilding, shopById } from '../lib/city/commerce';
@@ -299,8 +300,8 @@ export async function generateEntityWiki(
         valueEn: `${openCount} / ${lifeRes.rows.length} open (SHACL requires >= 1)`,
       });
 
-      const ambRes = await pg.query<{ id: string; plate_zh: string; status: string; eta_minutes: number }>(
-        'SELECT id, plate_zh, status, eta_minutes FROM ops.emergency_vehicles WHERE home_building_id = $1',
+      const ambRes = await pg.query<{ id: string; plate_zh: string; plate_en: string; status: string; eta_minutes: number }>(
+        'SELECT id, plate_zh, plate_en, status, eta_minutes FROM ops.emergency_vehicles WHERE home_building_id = $1',
         [sel.id],
       );
       for (const amb of ambRes.rows) {
@@ -309,8 +310,8 @@ export async function generateEntityWiki(
           connected: true,
           labelZh: `急救驻防 ${amb.id}`,
           labelEn: `Ambulance ${amb.id}`,
-          valueZh: `${amb.plate_zh} · 状态 ${amb.status} · ETA ${amb.eta_minutes} min`,
-          valueEn: `${amb.plate_zh} · status ${amb.status} · ETA ${amb.eta_minutes} min`,
+          valueZh: `${amb.plate_zh} · 状态 ${formatOperationalStatus(amb.status, 'zh')} · ETA ${amb.eta_minutes} min`,
+          valueEn: `${amb.plate_en} · status ${formatOperationalStatus(amb.status, 'en')} · ETA ${amb.eta_minutes} min`,
         });
         backlinks.push({
           targetKey: `emergency:${amb.id}`,
@@ -470,10 +471,10 @@ export async function generateEntityWiki(
       labelEn: 'Signal & Queue',
       valueZh: row?.is_gate
         ? '无信号灯出入口'
-        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s（${row?.signal_mode ?? 'normal'}）· 等灯 ${waiting.length} 辆`,
+        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s（${formatOperationalStatus(row?.signal_mode ?? 'normal', 'zh')}）· 等灯 ${waiting.length} 辆`,
       valueEn: row?.is_gate
         ? 'Unsignalized gate'
-        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s (${row?.signal_mode ?? 'normal'}) · ${waiting.length} queued`,
+        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s (${formatOperationalStatus(row?.signal_mode ?? 'normal', 'en')}) · ${waiting.length} queued`,
     });
 
     for (const { edge } of roads.adjacency.get(sel.id) ?? []) {
@@ -529,8 +530,8 @@ export async function generateEntityWiki(
       connected: sources.has('gis'),
       labelZh: '道路状态与几何',
       labelEn: 'Road Status & Length',
-      valueZh: `长 ${Math.round(row?.length_m ?? edge?.length ?? 160)}m · 状态 ${row?.status ?? 'open'}${row?.emergency_priority ? ' · 急救绿波优先' : ''}`,
-      valueEn: `${Math.round(row?.length_m ?? edge?.length ?? 160)}m · status ${row?.status ?? 'open'}${row?.emergency_priority ? ' · Green-Wave' : ''}`,
+      valueZh: `长 ${Math.round(row?.length_m ?? edge?.length ?? 160)}m · 状态 ${formatOperationalStatus(row?.status ?? 'open', 'zh')}${row?.emergency_priority ? ' · 急救绿波优先' : ''}`,
+      valueEn: `${Math.round(row?.length_m ?? edge?.length ?? 160)}m · status ${formatOperationalStatus(row?.status ?? 'open', 'en')}${row?.emergency_priority ? ' · Green-Wave' : ''}`,
     });
     facts.push({
       source: 'traffic',
@@ -628,9 +629,10 @@ export async function generateEntityWiki(
         connected: true,
         labelZh: '调度与到达估计',
         labelEn: 'Dispatch & ETA',
-        valueZh: `状态 ${row.status} · 预计 ETA ${Number(row.eta_minutes).toFixed(1)} min`,
-        valueEn: `status ${row.status} · ETA ${Number(row.eta_minutes).toFixed(1)} min`,
+        valueZh: `状态 ${formatOperationalStatus(row.status, 'zh')} · 预计 ETA ${Number(row.eta_minutes).toFixed(1)} min`,
+        valueEn: `status ${formatOperationalStatus(row.status, 'en')} · ETA ${Number(row.eta_minutes).toFixed(1)} min`,
       });
+      const assignedEdgeName = edgeById.get(row.assigned_road_id)?.name;
       outgoingLinks.push(
         {
           targetKey: `building:${row.home_building_id}`,
@@ -641,8 +643,8 @@ export async function generateEntityWiki(
         },
         {
           targetKey: `edge:${row.assigned_road_id}`,
-          labelZh: edgeById.get(row.assigned_road_id)?.name ?? `路段 #${row.assigned_road_id}`,
-          labelEn: termIn(edgeById.get(row.assigned_road_id)?.name ?? `Road #${row.assigned_road_id}`, 'en'),
+          labelZh: assignedEdgeName ?? `路段 #${row.assigned_road_id}`,
+          labelEn: assignedEdgeName ? termIn(assignedEdgeName, 'en') : `Road #${row.assigned_road_id}`,
           relationZh: '主出动走廊',
           relationEn: 'assignedCorridor',
         },
@@ -676,14 +678,14 @@ export async function generateEntityWiki(
         connected: true,
         labelZh: '运行负荷',
         labelEn: 'Pump Telemetry',
-        valueZh: `状态 ${row.status} · 功率 ${row.power_pct}% / ${row.max_power_pct}% · 电网余量 ${row.grid_headroom_ok ? '充裕' : '紧张'}`,
-        valueEn: `status ${row.status} · power ${row.power_pct}% / ${row.max_power_pct}% · grid ${row.grid_headroom_ok ? 'OK' : 'Tight'}`,
+        valueZh: `状态 ${formatOperationalStatus(row.status, 'zh')} · 功率 ${row.power_pct}% / ${row.max_power_pct}% · 电网余量 ${row.grid_headroom_ok ? '充裕' : '紧张'}`,
+        valueEn: `status ${formatOperationalStatus(row.status, 'en')} · power ${row.power_pct}% / ${row.max_power_pct}% · grid ${row.grid_headroom_ok ? 'OK' : 'Tight'}`,
       });
       const targetEdge = edgeById.get(Number(row.target_road_id));
       outgoingLinks.push({
         targetKey: `edge:${row.target_road_id}`,
         labelZh: targetEdge?.name ?? `路段 #${row.target_road_id}`,
-        labelEn: termIn(targetEdge?.name ?? `Road #${row.target_road_id}`, 'en'),
+        labelEn: targetEdge ? termIn(targetEdge.name, 'en') : `Road #${row.target_road_id}`,
         relationZh: '排涝保护路段',
         relationEn: 'protectsRoad',
       });
@@ -757,11 +759,11 @@ export async function generateEntityWiki(
           connected: sources.has('iot'),
           labelZh: '积水深度遥测',
           labelEn: 'Water Depth',
-          valueZh: `${curVal.toFixed(1)} cm（预警阈值 ${Number(row.alert_threshold_cm).toFixed(0)} cm）· 状态 ${row.status}`,
-          valueEn: `${curVal.toFixed(1)} cm (alert ${Number(row.alert_threshold_cm).toFixed(0)} cm) · status ${row.status}`,
+          valueZh: `${curVal.toFixed(1)} cm（预警阈值 ${Number(row.alert_threshold_cm).toFixed(0)} cm）· 状态 ${formatOperationalStatus(row.status, 'zh')}`,
+          valueEn: `${curVal.toFixed(1)} cm (alert ${Number(row.alert_threshold_cm).toFixed(0)} cm) · status ${formatOperationalStatus(row.status, 'en')}`,
         });
-        const roadName = edgeById.get(Number(row.road_id))?.name ?? `路段 #${row.road_id}`;
-        const bName = city.buildings.find((b) => b.id === Number(row.building_id))?.name ?? `建筑 #${row.building_id}`;
+        const roadName = edgeById.get(Number(row.road_id))?.name;
+        const bName = city.buildings.find((b) => b.id === Number(row.building_id))?.name;
         outgoingLinks.push(
           {
             targetKey: `pump:${row.linked_pump_id}`,
@@ -772,15 +774,15 @@ export async function generateEntityWiki(
           },
           {
             targetKey: `edge:${row.road_id}`,
-            labelZh: roadName,
-            labelEn: termIn(roadName, 'en'),
+            labelZh: roadName ?? `路段 #${row.road_id}`,
+            labelEn: roadName ? termIn(roadName, 'en') : `Road #${row.road_id}`,
             relationZh: '监测路段',
             relationEn: 'monitorsRoad',
           },
           {
             targetKey: `building:${row.building_id}`,
-            labelZh: bName,
-            labelEn: termIn(bName, 'en'),
+            labelZh: bName ?? `建筑 #${row.building_id}`,
+            labelEn: bName ? termIn(bName, 'en') : `Building #${row.building_id}`,
             relationZh: '邻近重点设施',
             relationEn: 'nearBuilding',
           },

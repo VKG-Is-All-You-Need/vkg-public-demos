@@ -124,6 +124,8 @@ export interface CityScene {
   setView(view: View): void;
   resetView(): void;
   tour(step: CityTourStep | null): void;
+  updateTourMarker(marker: string | null): void;
+  refreshLocale(): void;
   setInsets(insets: Insets): void;
   setCameraPose(pos: [number, number, number], target: [number, number, number]): void;
   getCameraPose(): { position: [number, number, number]; target: [number, number, number] };
@@ -349,17 +351,27 @@ export async function createCityScene(
   };
 
   // Base city pins & street lamps
-  const basePins = [
-    ...city.stations.map((station) =>
-      stage.addPin(
+  const basePinEntries = [
+    ...city.stations.map((station) => ({
+      pin: stage.addPin(
         `<b>M</b>${escapeHtml(term(station.name))}`,
         toWorld(station.location, 34),
         'pin-station',
         'city',
       ),
-    ),
-    stage.addPin(escapeHtml(term(park.name)), toWorld({ x: 800, y: 470 }, 14), 'pin-park', 'city'),
+      render: () => `<b>M</b>${escapeHtml(term(station.name))}`,
+    })),
+    {
+      pin: stage.addPin(
+        escapeHtml(term(park.name)),
+        toWorld({ x: 800, y: 470 }, 14),
+        'pin-park',
+        'city',
+      ),
+      render: () => escapeHtml(term(park.name)),
+    },
   ];
+  const basePins = basePinEntries.map((entry) => entry.pin);
 
   interface LampSpot {
     pos: THREE.Vector3;
@@ -508,6 +520,9 @@ export async function createCityScene(
       return { company, line, peak };
     });
 
+  const eventPinHtml = (event: (typeof events)[number]) =>
+    `<b>${escapeHtml(term(event.title))}</b><span>${tr(`${event.attendees.length} 人报名`, `${event.attendees.length} signed up`)}</span>`;
+
   const eventMarks = events.map((event) => {
     const atPark = event.venue.kind === 'park';
     const eventAt = atPark ? park.lake.center : centerOf(event.venue.id);
@@ -521,7 +536,7 @@ export async function createCityScene(
     scene.add(ring);
     const roof = atPark ? BLOCK_HEIGHT : roofOf(buildingOf(event.venue.id));
     const pin = stage.addPin(
-      `<b>${escapeHtml(term(event.title))}</b><span>${tr(`${event.attendees.length} 人报名`, `${event.attendees.length} signed up`)}</span>`,
+      eventPinHtml(event),
       toWorld(eventAt, roof + 16),
       'pin-event',
       'city',
@@ -590,8 +605,10 @@ export async function createCityScene(
     const sensor = instanceId === undefined ? undefined : ENV_SENSORS[instanceId];
     return sensor ? { type: 'sensor', id: sensor.id } : null;
   });
+  const stationPinHtml = () =>
+    `<b>${tr('气象站', 'Weather station')}</b><span>${escapeHtml(STATION.id)}</span>`;
   const stationPin = stage.addPin(
-    `<b>${tr('气象站', 'Weather station')}</b><span>${escapeHtml(STATION.id)}</span>`,
+    stationPinHtml(),
     toWorld(STATION.at, BLOCK_HEIGHT + 34),
     'pin-weather',
     'city',
@@ -1312,42 +1329,58 @@ export async function createCityScene(
   makePlane(LAYER.ontology, ONTOLOGY_HALF.w, ONTOLOGY_HALF.d, AMBER);
 
   const layerLabel = (title: string, note: string) => `<b>${title}</b><span>${note}</span>`;
-  stage.addPin(
-    layerLabel(
-      tr('本体', 'Ontology'),
-      tr('TBox：类与类之间的关系', 'TBox: relations between classes'),
-    ),
-    new THREE.Vector3(-ONTOLOGY_HALF.w, LAYER.ontology, ONTOLOGY_HALF.d),
-    'pin-layer pin-layer-onto',
-    'layers',
-  ).element.dataset.layer = 'ontology';
-  stage.addPin(
-    layerLabel(
-      tr('虚拟知识图谱', 'Virtual knowledge graph'),
-      tr('同一 IRI 的记录汇合为一个实体', 'Records with the same IRI merge into one entity'),
-    ),
-    new THREE.Vector3(-HALF_W, LAYER.graph, HALF_D),
-    'pin-layer pin-layer-graph',
-    'layers',
-  ).element.dataset.layer = 'graph';
-  stage.addPin(
-    layerLabel(
-      tr('映射', 'Mappings'),
-      tr('每个数据源各有一组映射', 'One set of mappings per source'),
-    ),
-    new THREE.Vector3(-HALF_W, LAYER.mapping, HALF_D),
-    'pin-layer pin-layer-map',
-    'layers',
-  ).element.dataset.layer = 'mapping';
-  stage.addPin(
-    layerLabel(
-      tr('数据源', 'Data sources'),
-      tr('八个独立系统，查询时访问', 'Eight independent systems, accessed at query time'),
-    ),
-    new THREE.Vector3(-HALF_W, 0, HALF_D),
-    'pin-layer pin-layer-data',
-    'layers',
-  ).element.dataset.layer = 'data';
+  const layerPinDefs: Array<{
+    pos: THREE.Vector3;
+    className: string;
+    layer: LayerKey;
+    render: () => string;
+  }> = [
+    {
+      pos: new THREE.Vector3(-ONTOLOGY_HALF.w, LAYER.ontology, ONTOLOGY_HALF.d),
+      className: 'pin-layer pin-layer-onto',
+      layer: 'ontology',
+      render: () =>
+        layerLabel(
+          tr('本体', 'Ontology'),
+          tr('TBox：类与类之间的关系', 'TBox: relations between classes'),
+        ),
+    },
+    {
+      pos: new THREE.Vector3(-HALF_W, LAYER.graph, HALF_D),
+      className: 'pin-layer pin-layer-graph',
+      layer: 'graph',
+      render: () =>
+        layerLabel(
+          tr('虚拟知识图谱', 'Virtual knowledge graph'),
+          tr('同一 IRI 的记录汇合为一个实体', 'Records with the same IRI merge into one entity'),
+        ),
+    },
+    {
+      pos: new THREE.Vector3(-HALF_W, LAYER.mapping, HALF_D),
+      className: 'pin-layer pin-layer-map',
+      layer: 'mapping',
+      render: () =>
+        layerLabel(
+          tr('映射', 'Mappings'),
+          tr('每个数据源各有一组映射', 'One set of mappings per source'),
+        ),
+    },
+    {
+      pos: new THREE.Vector3(-HALF_W, 0, HALF_D),
+      className: 'pin-layer pin-layer-data',
+      layer: 'data',
+      render: () =>
+        layerLabel(
+          tr('数据源', 'Data sources'),
+          tr('八个独立系统，查询时访问', 'Eight independent systems, accessed at query time'),
+        ),
+    },
+  ];
+  const layerPins = layerPinDefs.map((def) => {
+    const pin = stage.addPin(def.render(), def.pos, def.className, 'layers');
+    pin.element.dataset.layer = def.layer;
+    return { pin, render: def.render };
+  });
 
   interface Pillar {
     source: DataSource;
@@ -2896,6 +2929,8 @@ export async function createCityScene(
       : null;
   };
 
+  let activeTourMarkerPin: Pin | null = null;
+
   const scene3d: CityScene = {
     setTime(t, isPlaying, nextSpeed) {
       simT = t;
@@ -2930,6 +2965,12 @@ export async function createCityScene(
       updateTargets();
     },
     select(info) {
+      const prevSelection = selection;
+      const selectionChanged =
+        Boolean(info) &&
+        (!prevSelection ||
+          prevSelection.type !== info!.selection.type ||
+          prevSelection.id !== info!.selection.id);
       selectionInfo = info;
       selection = info?.selection ?? null;
       stage.removePins('pin-selected');
@@ -2943,7 +2984,7 @@ export async function createCityScene(
             'city',
           );
         }
-        if (view === 'city') {
+        if (selectionChanged && view === 'city') {
           follow = null;
           stage.flyTo(toWorld(rectCenter(building.footprint)), near(400));
         }
@@ -2958,7 +2999,7 @@ export async function createCityScene(
           'pin-selected',
           'city',
         );
-        if (view === 'city') {
+        if (selectionChanged && view === 'city') {
           follow = null;
           stage.flyTo(toWorld(sensor.at), near(320));
         }
@@ -2975,36 +3016,36 @@ export async function createCityScene(
         if (!marks.has(`${info.selection.type}:${info.selection.id}`)) {
           stage.addPin(escapeHtml(info.label), toWorld(p, 16), 'pin-selected', 'city');
         }
-        if (view === 'city') {
+        if (selectionChanged && view === 'city') {
           follow = null;
           stage.flyTo(toWorld(p), near(340));
         }
       } else if (info?.selection.type === 'vehicle' && view === 'city') {
         follow = { type: 'vehicle', id: info.selection.id };
         const v = vehicleViewById.get(info.selection.id);
-        if (v?.active) stage.flyTo(v.position.clone().setY(0), near(300));
+        if (selectionChanged && v?.active) stage.flyTo(v.position.clone().setY(0), near(300));
       } else if (info?.selection.type === 'person' && view === 'city') {
         const changed = follow?.type !== 'person' || follow.id !== info.selection.id;
         follow = { type: 'person', id: info.selection.id };
         const p = followPoint();
-        if (p && changed && camera.position.distanceTo(controls.target) > 420) {
+        if (selectionChanged && p && changed && camera.position.distanceTo(controls.target) > 420) {
           stage.flyTo(p, near(260));
         }
       } else if (info?.selection.type === 'pump' && view === 'city') {
         const pump = operationalOverlay?.drainagePumps.find((p) => p.id === info.selection.id);
-        if (pump) {
+        if (selectionChanged && pump) {
           follow = null;
           stage.flyTo(toWorld({ x: pump.x, y: pump.y }), near(320));
         }
       } else if (info?.selection.type === 'emergency' && view === 'city') {
         const ev = operationalOverlay?.emergencyVehicles.find((e) => e.id === info.selection.id);
-        if (ev) {
+        if (selectionChanged && ev) {
           follow = null;
           stage.flyTo(toWorld({ x: ev.x, y: ev.y }), near(320));
         }
       } else if (info?.selection.type === 'flood_sensor' && view === 'city') {
         const fs = operationalOverlay?.floodSensors.find((f) => f.id === info.selection.id);
-        if (fs) {
+        if (selectionChanged && fs) {
           follow = null;
           stage.flyTo(toWorld({ x: fs.x, y: fs.y }), near(320));
         }
@@ -3076,6 +3117,7 @@ export async function createCityScene(
     resetView: goHome,
     tour(step) {
       stage.removePins('pin-marker');
+      activeTourMarkerPin = null;
       if (!step) return;
       let anchor: THREE.Vector3 | null = null;
       if (step.focus) {
@@ -3132,8 +3174,55 @@ export async function createCityScene(
         }
       }
       if (anchor && step.marker) {
-        stage.addPin(`<i></i><span>${escapeHtml(step.marker)}</span>`, anchor, 'pin-marker');
+        activeTourMarkerPin = stage.addPin(
+          `<i></i><span>${escapeHtml(step.marker)}</span>`,
+          anchor,
+          'pin-marker',
+        );
       }
+    },
+    updateTourMarker(marker) {
+      if (!marker) {
+        stage.removePins('pin-marker');
+        activeTourMarkerPin = null;
+        return;
+      }
+      if (activeTourMarkerPin) {
+        activeTourMarkerPin.element.innerHTML = `<i></i><span>${escapeHtml(marker)}</span>`;
+      }
+    },
+    refreshLocale() {
+      for (const entry of basePinEntries) {
+        entry.pin.element.innerHTML = entry.render();
+      }
+      for (const mark of eventMarks) {
+        mark.pin.element.innerHTML = eventPinHtml(mark.event);
+      }
+      stationPin.element.innerHTML = stationPinHtml();
+      for (const entry of layerPins) {
+        entry.pin.element.innerHTML = entry.render();
+      }
+      syncPillars();
+      if (operationalOverlay) {
+        for (const ev of operationalOverlay.emergencyVehicles) {
+          const entry = opsEmergencyViews.get(ev.id);
+          if (entry) {
+            const isEnRoute = ev.status === 'en_route';
+            entry.pin.element.innerHTML = `<b>${escapeHtml(ev.id)}</b><span>${escapeHtml(isEnRoute ? `ETA ${ev.etaMinutes}m` : tr('待命', 'standby'))}</span>`;
+          }
+        }
+      }
+      if (opsVersionPin && operationalOverlay?.activeVersion === 'v1.1') {
+        opsVersionPin.element.innerHTML = `<b>hydro_ext (v1.1)</b><span>4 ${tr('内涝节点', 'flood sensors')}</span>`;
+      }
+      for (const avatar of avatars) {
+        avatar.label = '';
+      }
+      updateAvatars();
+      for (const entry of busPins) {
+        entry.text = '';
+      }
+      updateBusPins();
     },
     setInsets(next) {
       insets = next;
