@@ -1,30 +1,60 @@
 {
   "slug": "grid",
-  "title": "Smart Distribution Grid Self-Healing & V2G",
-  "subtitle": "智能配电网故障自愈与 V2G 动态并网",
-  "domain": "Smart Power Grid",
-  "description": "Browser-native IEC 61970/61968 CIM virtualization over IEEE 33-Bus (case33bw) with live polar AC Newton-Raphson power flow, strict SHACL guardrails (failOnWarning: true), PROV-O SHA-256 audit rollback, and online V2G schema evolution (v1.0 <-> v1.1).",
-  "tags": [
-    "IEC 61970/61968 CIM",
-    "IEEE 33-Bus",
-    "OWL 2 QL",
-    "W3C SHACL",
-    "PROV-O"
-  ],
-  "engines": [
-    "PGlite 0.6.1 WASM",
-    "Polar AC Power Flow",
-    "Ontop Precompiled SQL",
-    "shacl-engine",
-    "Three.js"
-  ],
-  "highlights": [
-    "23-scenario AC power flow parity with pandapower 3.5.6",
-    "Cross-schema virtual queries across pms, scada, erp, audit, and der",
-    "In-transaction SHACL blocking (TIE-35 overload) vs. safe restoration (TIE-32)",
-    "Live v1.0 -> v1.1 V2G charging hub onboarding with schema introspection"
-  ],
   "order": 1,
   "hasBackend": true,
-  "defaultMode": "static"
+  "defaultMode": "static",
+  "i18n": {
+    "zh": {
+      "title": "智能配电网故障自愈与 V2G 动态并网",
+      "subtitle": "IEEE 33-Bus 交流潮流与浏览器原生 IEC CIM 虚拟知识图谱",
+      "domain": "智能配电网",
+      "description": "基于 PGlite WASM 的浏览器原生 IEC 61970/61968 CIM 虚拟化平台：覆盖 IEEE 33-Bus (case33bw) 极坐标交流牛顿-拉夫逊潮流计算、严格 W3C SHACL 护栏（failOnWarning: true）、PROV-O SHA-256 防篡改回滚与 V2G 光储充在线本体演进（v1.0 ↔ v1.1）。",
+      "tags": [
+        "IEC 61970/61968 CIM",
+        "IEEE 33-Bus",
+        "OWL 2 QL",
+        "W3C SHACL",
+        "PROV-O"
+      ],
+      "engines": [
+        "PGlite 0.6.1 WASM",
+        "极坐标交流潮流引擎",
+        "Ontop 预编译 SQL",
+        "shacl-engine",
+        "Three.js"
+      ],
+      "highlights": [
+        "23 个工况交流潮流计算与 pandapower 3.5.6 精度对标一致",
+        "跨 pms、scada、erp、audit 与 der 多 Schema 零拷贝虚拟查询",
+        "事务内 SHACL 硬拦截（TIE-35 过载）与合规转供复电（TIE-32）对比",
+        "在线 v1.0 -> v1.1 V2G 光储充站点自动发现与热接入"
+      ]
+    },
+    "en": {
+      "title": "Smart Distribution Grid Self-Healing & V2G",
+      "subtitle": "IEEE 33-Bus AC Power Flow & Browser-Native IEC CIM VKG",
+      "domain": "Smart Power Grid",
+      "description": "Browser-native IEC 61970/61968 CIM virtualization over IEEE 33-Bus (case33bw) with live polar AC Newton-Raphson power flow, strict SHACL guardrails (failOnWarning: true), PROV-O SHA-256 audit rollback, and online V2G schema evolution (v1.0 <-> v1.1).",
+      "tags": [
+        "IEC 61970/61968 CIM",
+        "IEEE 33-Bus",
+        "OWL 2 QL",
+        "W3C SHACL",
+        "PROV-O"
+      ],
+      "engines": [
+        "PGlite 0.6.1 WASM",
+        "Polar AC Power Flow",
+        "Ontop Precompiled SQL",
+        "shacl-engine",
+        "Three.js"
+      ],
+      "highlights": [
+        "23-scenario AC power flow parity with pandapower 3.5.6",
+        "Cross-schema virtual queries across pms, scada, erp, audit, and der",
+        "In-transaction SHACL blocking (TIE-35 overload) vs. safe restoration (TIE-32)",
+        "Live v1.0 -> v1.1 V2G charging hub onboarding with schema introspection"
+      ]
+    }
+  }
 }

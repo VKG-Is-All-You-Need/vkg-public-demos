@@ -3,6 +3,8 @@ import {
   VKG_FLYWHEEL_NODES,
   VKG_FLYWHEEL_STAGE_ORDER,
   createTourController,
+  getVkgFlywheelNodes,
+  type VkgLocale,
   type VkgTourScenario,
   type VkgTourState,
   type VkgTourStep,
@@ -1328,6 +1330,178 @@ describe('createTourController', () => {
     expect(ctrl.getState().index).toBe(0);
     vi.advanceTimersByTime(1);
     expect(ctrl.getState().index).toBe(1);
+
+    ctrl.dispose();
+  });
+
+  it('supports live setLocale() mid-tour preserving countdown, pause, loading state, and runtime patches without re-firing enter() or autoAction()', async () => {
+    const zhFlywheel = getVkgFlywheelNodes('zh');
+    const enFlywheel = getVkgFlywheelNodes('en');
+    expect(zhFlywheel.map((n) => n.label)).toEqual([
+      '感知触发',
+      '语义认知',
+      '红线决策',
+      '受控执行',
+      '数据反哺',
+    ]);
+    expect(enFlywheel.map((n) => n.label)).toEqual([
+      'Sense',
+      'Reason',
+      'Guard',
+      'Act',
+      'Evolve',
+    ]);
+
+    let enter1Calls = 0;
+    let action2Calls = 0;
+    let resolveLoad!: (patch: VkgTourStepRuntimePatch) => void;
+
+    const makeScenarios = (loc: VkgLocale): VkgTourScenario[] => [
+      {
+        id: 'main',
+        label: loc === 'en' ? 'Main Loop' : '主闭环',
+        summary: loc === 'en' ? 'Summary EN' : '中文简介',
+        steps: [
+          {
+            id: 'step-countdown',
+            title: loc === 'en' ? 'Step 1 EN' : '第 1 步 中文',
+            text: loc === 'en' ? 'Auto 10s EN' : '自动 10 秒 中文',
+            duration: 10,
+            flywheelStage: 'sense',
+            enter: () => {
+              enter1Calls += 1;
+              return {
+                agentBanner: {
+                  status: 'triggered',
+                  text: loc === 'en' ? 'Initial EN' : '初始中文',
+                },
+                projectForLocale: (targetLoc) => ({
+                  agentBanner: {
+                    status: 'triggered',
+                    text: targetLoc === 'en' ? 'Projected EN' : '投影中文',
+                  },
+                  metrics: [
+                    {
+                      label: targetLoc === 'en' ? 'Outage' : '失电',
+                      value: targetLoc === 'en' ? '11 buses' : '11 处',
+                      tone: 'danger',
+                    },
+                  ],
+                }),
+              };
+            },
+          },
+          {
+            id: 'step-guided',
+            title: loc === 'en' ? 'Step 2 EN' : '第 2 步 中文',
+            text: loc === 'en' ? 'Guided EN' : '引导 中文',
+            duration: 0,
+            flywheelStage: 'act',
+            targetSelector: '[data-tour-target="action-tie32"]',
+            targetHint: loc === 'en' ? 'Click TIE-32 EN' : '点击 TIE-32 中文',
+            ctaLabel: loc === 'en' ? 'Execute TIE-32' : '执行 TIE-32',
+            autoAction: async () => {
+              action2Calls += 1;
+              return {
+                agentBanner: { status: 'executed', text: 'Done ZH' },
+                projectForLocale: (targetLoc) => ({
+                  agentBanner: {
+                    status: 'executed',
+                    text: targetLoc === 'en' ? 'Action Done EN' : '动作完成 中文',
+                  },
+                }),
+              };
+            },
+          },
+          {
+            id: 'step-loading',
+            title: loc === 'en' ? 'Step 3 EN' : '第 3 步 中文',
+            text: loc === 'en' ? 'Loading EN' : '加载 中文',
+            duration: 5,
+            loadingText: loc === 'en' ? 'Loading EN...' : '正在加载 中文...',
+            enter: () =>
+              new Promise<VkgTourStepRuntimePatch>((r) => {
+                resolveLoad = r;
+              }),
+          },
+        ],
+      },
+    ];
+
+    const ctrl = createTourController({
+      storageKey: 'locale-mid-tour',
+      locale: 'zh',
+      scenarios: makeScenarios('zh'),
+    });
+
+    ctrl.start(0);
+    expect(enter1Calls).toBe(1);
+    expect(ctrl.getState().locale).toBe('zh');
+    expect(ctrl.getState().runtimeBanner?.text).toBe('投影中文');
+
+    // Advance 4s into 10s countdown, then switch locale to 'en'
+    vi.advanceTimersByTime(4000);
+    ctrl.setLocale('en', makeScenarios('en'));
+    expect(enter1Calls).toBe(1); // MUST NOT re-fire enter()
+    expect(ctrl.getState()).toMatchObject({
+      locale: 'en',
+      index: 0,
+      status: 'ready',
+      paused: false,
+      runtimeBanner: { status: 'triggered', text: 'Projected EN' },
+      runtimeMetrics: [{ label: 'Outage', value: '11 buses', tone: 'danger' }],
+    });
+    expect(ctrl.getState().step?.title).toBe('Step 1 EN');
+    expect(ctrl.getState().progress).toBeCloseTo(0.4, 2);
+
+    // Pause, switch back to 'zh' and back to 'en' — countdown must stay paused
+    ctrl.pause();
+    ctrl.setLocale('zh', makeScenarios('zh'));
+    expect(ctrl.getState().paused).toBe(true);
+    expect(ctrl.getState().runtimeBanner?.text).toBe('投影中文');
+    ctrl.setLocale('en', makeScenarios('en'));
+    expect(ctrl.getState().paused).toBe(true);
+    expect(ctrl.getState().runtimeBanner?.text).toBe('Projected EN');
+
+    // Resume and confirm remaining 6000ms advances to step 2
+    ctrl.resume();
+    vi.advanceTimersByTime(5999);
+    expect(ctrl.getState().index).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(ctrl.getState().index).toBe(1);
+
+    // Step 2: execute autoAction, then switch locale zh -> en -> zh without re-firing autoAction!
+    await ctrl.triggerStepAction();
+    expect(action2Calls).toBe(1);
+    expect(ctrl.getState().actionState).toBe('done');
+    expect(ctrl.getState().runtimeBanner?.text).toBe('Action Done EN');
+
+    ctrl.setLocale('zh', makeScenarios('zh'));
+    expect(action2Calls).toBe(1);
+    expect(ctrl.getState().actionState).toBe('done');
+    expect(ctrl.getState().runtimeBanner?.text).toBe('动作完成 中文');
+    expect(ctrl.getState().step?.ctaLabel).toBe('执行 TIE-32');
+
+    // Step 3: switch locale while status === 'loading' updates loadingText without aborting
+    ctrl.next();
+    expect(ctrl.getState().status).toBe('loading');
+    expect(ctrl.getState().loadingText).toBe('正在加载 中文...');
+    ctrl.setLocale('en', makeScenarios('en'));
+    expect(ctrl.getState().status).toBe('loading');
+    expect(ctrl.getState().loadingText).toBe('Loading EN...');
+
+    resolveLoad({
+      projectForLocale: (targetLoc) => ({
+        agentBanner: {
+          status: 'info',
+          text: targetLoc === 'en' ? 'Loaded EN' : '加载完成 中文',
+        },
+      }),
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ctrl.getState().status).toBe('ready');
+    expect(ctrl.getState().runtimeBanner?.text).toBe('Loaded EN');
 
     ctrl.dispose();
   });

@@ -12,7 +12,9 @@ import type { Stage } from 'vkg-3d-layers/stage';
 import { escapeHtml, rectOutline } from 'vkg-3d-layers/util';
 import { PALETTE, VKG_FLAT_SCALE } from 'vkg-3d-layers/vkgLayers';
 import type { VkgCameraPose } from 'vkg-3d-layers/vkgTypes';
+import type { Locale } from 'vkg-i18n';
 import type { BusData, GridSnapshot, LineData, SelectedAsset, ThemeMode } from '../types';
+import { formatCustomerName, formatLineName } from '../i18n/domain';
 import {
   GRID_WORLD_BOUNDS,
   getBusLandmarkHeight,
@@ -76,11 +78,13 @@ interface LineVisual {
 
 export interface GridSceneOptions {
   shouldIgnoreClick?: (event: PointerEvent) => boolean;
+  initialLocale?: Locale;
 }
 
 export interface GridSceneController {
   updateSnapshot(snapshot: GridSnapshot): void;
   setTheme(theme: ThemeMode): void;
+  setLocale(locale: Locale): void;
   setLayerMix(mix: number): void;
   flashGuardrail(status: 'pass' | 'reject'): void;
   getPhysicalCameraPose(): VkgCameraPose;
@@ -97,6 +101,7 @@ export function createGridScene(
   const { scene } = stage;
 
   let currentTheme: ThemeMode = initialTheme;
+  let currentLocale: Locale = options?.initialLocale ?? 'zh';
   let currentSnapshot: GridSnapshot | null = null;
   let guardrailFlash: { mode: 'pass' | 'reject'; until: number } | null = null;
   let cursorOwned = false;
@@ -630,16 +635,20 @@ export function createGridScene(
       const isOutage = !bus.is_energized;
       const isUnderVolt = bus.is_energized && bus.voltage_status === 'UNDERVOLTAGE';
       const isWarn = bus.is_energized && bus.voltage_status === 'LOW_WARNING';
+      const isEn = currentLocale === 'en';
       const vmText = isOutage
-        ? '失电 OUTAGE'
+        ? isEn
+          ? 'OUTAGE'
+          : '失电 OUTAGE'
         : isUnderVolt
-          ? `欠压 ${bus.vm_pu.toFixed(3)} pu`
+          ? `${isEn ? 'UNDERVOLT' : '欠压'} ${bus.vm_pu.toFixed(3)} pu`
           : isWarn
-            ? `偏低 ${bus.vm_pu.toFixed(3)} pu`
+            ? `${isEn ? 'LOW' : '偏低'} ${bus.vm_pu.toFixed(3)} pu`
             : bus.load_tier === 1
-              ? `正常供电 ${bus.vm_pu.toFixed(3)} pu`
+              ? `${isEn ? 'NORMAL' : '正常供电'} ${bus.vm_pu.toFixed(3)} pu`
               : `${bus.vm_pu.toFixed(3)} pu`;
       const tag = bus.load_tier === 0 ? 'SUB' : `T1-B${String(bus.bus_id).padStart(2, '0')}`;
+      const customerLabel = formatCustomerName(bus, currentLocale);
       const stateCls =
         isOutage || isUnderVolt
           ? 'pin-grid-alert'
@@ -650,13 +659,14 @@ export function createGridScene(
               : 'pin-grid-ok';
       const yAnchor = getBusLandmarkHeight(bus) + 12;
       stage.addPin(
-        `<b>${escapeHtml(tag)}</b> <span>${escapeHtml(bus.customer_name)}</span> <code>${escapeHtml(vmText)}</code>`,
+        `<b>${escapeHtml(tag)}</b> <span>${escapeHtml(customerLabel)}</span> <code>${escapeHtml(vmText)}</code>`,
         new THREE.Vector3(pos.x, yAnchor, pos.z),
         `pin-dynamic ${stateCls} pin-bus-${bus.bus_id}`,
         'physical',
       );
     }
 
+    const isEn = currentLocale === 'en';
     const busMap = new Map(snapshot.buses.map((b) => [b.bus_id, b]));
     for (const ln of snapshot.lines) {
       if (
@@ -673,16 +683,19 @@ export function createGridScene(
       const mx = (a.x + b.x) / 2;
       const mz = (a.z + b.z) / 2;
       if (ln.line_status === 'FAULT_TRIP') {
+        const lineName = formatLineName(ln, currentLocale);
         stage.addPin(
-          `<b>⚡</b> <span>${escapeHtml(ln.name)} 跳闸</span>`,
+          `<b>⚡</b> <span>${escapeHtml(lineName)} ${isEn ? 'TRIP' : '跳闸'}</span>`,
           new THREE.Vector3(mx, 44, mz),
           `pin-dynamic pin-grid-alert pin-line-${ln.line_id}`,
           'physical',
         );
       } else if (ln.is_tie_switch) {
         const badge = ln.is_closed
-          ? `已合环转供 ${ln.loading_percent.toFixed(0)}%`
-          : '常开联络';
+          ? `${isEn ? 'Closed' : '已合环转供'} ${ln.loading_percent.toFixed(0)}%`
+          : isEn
+            ? 'Open Tie'
+            : '常开联络';
         const cls = ln.is_closed
           ? `pin-dynamic pin-grid-v2g pin-tie-${ln.line_id}`
           : `pin-dynamic pin-grid-tie pin-tie-${ln.line_id}`;
@@ -699,7 +712,9 @@ export function createGridScene(
       const hubPos = getV2GWorldPos(hub);
       const statusTxt = snapshot.v2g_visible_in_vkg
         ? `SOC ${hub.soc_percent.toFixed(0)}%${hub.current_discharge_mw > 0 ? ` · +${hub.current_discharge_mw.toFixed(2)}MW` : ''}`
-        : 'DB已接入·待演化v1.1';
+        : isEn
+          ? 'DB Ready · Pending v1.1'
+          : 'DB已接入·待演化v1.1';
       const cls = !snapshot.v2g_visible_in_vkg
         ? 'pin-dynamic pin-grid-tie'
         : hub.soc_percent < 20
@@ -915,6 +930,13 @@ export function createGridScene(
     },
     setTheme(theme: ThemeMode) {
       applyTheme(theme);
+    },
+    setLocale(locale: Locale) {
+      if (locale === currentLocale) return;
+      currentLocale = locale;
+      if (currentSnapshot) {
+        rebuildDynamicPins(currentSnapshot);
+      }
     },
     setLayerMix(mix: number) {
       const scale = 1 - (1 - VKG_FLAT_SCALE) * mix;

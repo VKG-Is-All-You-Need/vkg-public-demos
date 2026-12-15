@@ -7,6 +7,7 @@ import type * as THREE from 'three';
 export type VkgMode = 'day' | 'night';
 export type VkgView = 'physical' | 'layers';
 export type VkgLayerKey = 'ontology' | 'graph' | 'mapping' | 'data';
+export type VkgLocale = 'zh' | 'en';
 
 export interface VkgLayerHeights {
   mapping: number;
@@ -72,6 +73,7 @@ export interface VkgInsets {
 /** 1. 静态场景与本体结构配置（支持通过 updateConfig 动态演化 v1.0 ↔ v1.1）。 */
 export interface VkgLayerConfig {
   bounds: VkgLayerBounds;
+  locale?: VkgLocale;
   layerLabels?: Partial<Record<VkgLayerKey, VkgLayerLabel>>;
   sources: readonly VkgSourceSpec[];
   classes: readonly VkgClassSpec[];
@@ -165,6 +167,19 @@ export interface VkgSetViewOptions {
 export interface VkgShowQueryOptions {
   /** 是否从 Phase 0 重新播放四阶段动画，默认 true */
   replay?: boolean;
+  /** 是否保留当前已展开的时间轴进度 */
+  preserveTimeline?: boolean;
+}
+
+export interface VkgLocaleRefreshPatch {
+  locale?: VkgLocale;
+  layerLabels?: Partial<Record<VkgLayerKey, VkgLayerLabel>>;
+  sources?: readonly VkgSourceSpec[];
+  classes?: readonly VkgClassSpec[];
+  entityLabels?: Readonly<Record<string, string>>;
+  relationLabels?: Readonly<Record<string, string>>;
+  selectionLabel?: string;
+  tourMarker?: string | null;
 }
 
 /** 导览步骤中的物理场景聚焦目标（由领域 Adapter 换算为舞台世界坐标）。 */
@@ -226,6 +241,7 @@ export interface VkgTourStepRuntimePatch {
   metrics?: readonly VkgTourMetric[];
   text?: string;
   measuredMs?: number;
+  projectForLocale?: (locale: VkgLocale) => Omit<VkgTourStepRuntimePatch, 'projectForLocale'>;
 }
 
 /** 框架无关导览状态机的单步定义（支持同步与异步 enter，兼容业务决策视角指标与飞轮联动）。 */
@@ -310,6 +326,7 @@ export interface VkgTourGuideOverlay {
 
 export interface VkgTourState {
   active: boolean;
+  locale?: VkgLocale;
   index: number;
   total: number;
   step: VkgTourStep | null;
@@ -336,6 +353,7 @@ export interface VkgTourState {
 
 export interface VkgTourOptions {
   storageKey: string;
+  locale?: VkgLocale;
   /** 单剧本步骤列表（向后兼容；若同时传入 scenarios，以 scenarios 为主） */
   steps?: readonly VkgTourStep[];
   /** 多剧本定义列表 */
@@ -366,6 +384,8 @@ export interface VkgTourController {
   isSeen(): boolean;
   resetSeen(): void;
   getState(): VkgTourState;
+  getLocale(): VkgLocale;
+  setLocale(locale: VkgLocale, nextScenarios?: readonly VkgTourScenario[]): void;
   setSteps(steps: readonly VkgTourStep[]): void;
   switchScenario(scenarioId: string, startStep?: number): void;
   retry(): void;
@@ -382,6 +402,9 @@ export interface VkgTourController {
 /** 4. 挂载在外部 Stage 上的可复用 VKG 四层 3D 引擎句柄。 */
 export interface VkgLayerEngine {
   setMode(mode: VkgMode): void;
+  setLocale(locale: VkgLocale): void;
+  getLocale(): VkgLocale;
+  refreshLabels(patch: VkgLocaleRefreshPatch): void;
   setView(view: VkgView, options?: VkgSetViewOptions): void;
   getView(): VkgView;
   getMix(): number;

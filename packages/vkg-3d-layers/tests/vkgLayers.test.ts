@@ -9,6 +9,7 @@ import {
   VKG_FLOW_PARTICLES,
   computeRepelledLayout,
   createVkgLayerEngine,
+  getDefaultLayerLabels,
 } from '../src/vkgLayers';
 import type {
   VkgInfoTarget,
@@ -866,5 +867,132 @@ describe('createVkgLayerEngine', () => {
         (p.element as unknown as FakeElement).classList.contains('pin-marker'),
       ),
     ).toHaveLength(0);
+  });
+
+  it('supports live in-place bilingual refreshLabels() & setLocale() across layers, sources, classes, query pins, selection, and tour marker without resetting camera or phases', () => {
+    const zhDefaults = getDefaultLayerLabels('zh');
+    const enDefaults = getDefaultLayerLabels('en');
+    expect(zhDefaults.ontology.title).toBe('领域本体层');
+    expect(enDefaults.ontology.title).toBe('Ontology');
+    expect(enDefaults.data.title).toBe('Source Databases');
+
+    const phases: number[] = [];
+    const ctx = createMockStage(true);
+    const engine = createVkgLayerEngine(
+      ctx.stage,
+      {
+        ...BASE_CONFIG,
+        sources: [
+          { id: 'scada', catalog: 'scada_ts', label: '实时遥测', color: '#49bbdd', enabled: true },
+          { id: 'cmms', catalog: 'cmms_db', label: '工单台账', color: '#e6c07b', enabled: false },
+          { id: 'gis', catalog: 'grid_gis', label: '空间拓扑', color: '#6fd08c', enabled: true },
+        ],
+        classes: [
+          { id: ':GridAsset', label: '电网资产', isParent: true },
+          { id: ':Transformer', label: '主变压器' },
+          { id: ':Feeder', label: '配电馈线' },
+        ],
+      },
+      { onPhase: (p) => phases.push(p) },
+    );
+
+    engine.showQuery(SAMPLE_QUERY, { replay: false });
+    engine.select({
+      assetId: 'tx-1',
+      label: '主变 #T-01',
+      anchor: { x: -40, z: 30, dataY: 14 },
+      classes: [':Transformer', ':GridAsset'],
+      sources: ['scada', 'cmms'],
+      mapping: 'transformer_map',
+    });
+    engine.tour({ focus: { x: -40, y: 20, z: 30 }, marker: '聚焦主变' });
+
+    const flyBefore = ctx.flyCalls.length;
+    const flyToBefore = ctx.flyToCalls.length;
+    const phasesBefore = phases.length;
+
+    // Switch to English in-place
+    engine.refreshLabels({
+      locale: 'en',
+      layerLabels: enDefaults,
+      sources: [
+        { id: 'scada', catalog: 'scada_ts', label: 'Live Telemetry', color: '#49bbdd', enabled: true },
+        { id: 'cmms', catalog: 'cmms_db', label: 'Work Orders', color: '#e6c07b', enabled: false },
+        { id: 'gis', catalog: 'grid_gis', label: 'Spatial Topology', color: '#6fd08c', enabled: true },
+      ],
+      classes: [
+        { id: ':GridAsset', label: 'Grid Asset', isParent: true },
+        { id: ':Transformer', label: 'Power Transformer' },
+        { id: ':Feeder', label: 'Feeder Line' },
+      ],
+      entityLabels: {
+        'tx-1': 'Transformer #T-01',
+        'fdr-1': 'Feeder #F-01',
+      },
+      relationLabels: {
+        'tx-1|fdr-1': ':feeds',
+      },
+      selectionLabel: 'Transformer #T-01',
+      tourMarker: 'Focus Transformer',
+    });
+
+    expect(engine.getLocale()).toBe('en');
+    expect(ctx.flyCalls).toHaveLength(flyBefore);
+    expect(ctx.flyToCalls).toHaveLength(flyToBefore);
+    expect(phases).toHaveLength(phasesBefore);
+
+    const ontoPin = ctx.pins.find((p) => p.element.dataset.layer === 'ontology')!;
+    expect(ontoPin.element.innerHTML).toContain('Ontology');
+    const cmmsPin = ctx.pins.find((p) => p.element.dataset.source === 'cmms')!;
+    expect(cmmsPin.element.innerHTML).toContain('Disconnected');
+    const scadaPin = ctx.pins.find((p) => p.element.dataset.source === 'scada')!;
+    expect(scadaPin.element.innerHTML).toContain('Live Telemetry');
+    const txClassPin = ctx.pins.find((p) => p.element.dataset.cls === ':Transformer')!;
+    expect(txClassPin.element.innerHTML).toContain('Power Transformer');
+
+    const gatePins = ctx.pins.filter((p) =>
+      (p.element as unknown as FakeElement).classList.contains('pin-gate'),
+    );
+    expect(gatePins.every((p) => p.element.innerHTML.includes('mapping'))).toBe(true);
+
+    const entityPins = ctx.pins.filter((p) =>
+      (p.element as unknown as FakeElement).classList.contains('pin-entity'),
+    );
+    expect(entityPins.some((p) => p.element.innerHTML.includes('Transformer #T-01'))).toBe(true);
+
+    const relPin = ctx.pins.find((p) =>
+      (p.element as unknown as FakeElement).classList.contains('pin-relation'),
+    )!;
+    expect(relPin.element.innerHTML).toContain(':feeds');
+
+    const selectedPin = ctx.pins.find((p) =>
+      (p.element as unknown as FakeElement).classList.contains('pin-selected-graph'),
+    )!;
+    expect(selectedPin.element.innerHTML).toContain('Transformer #T-01');
+
+    const markerPin = ctx.pins.find((p) =>
+      (p.element as unknown as FakeElement).classList.contains('pin-marker'),
+    )!;
+    expect(markerPin.element.innerHTML).toContain('Focus Transformer');
+
+    // Mode change after refreshLabels keeps updated English labels intact
+    engine.setMode('day');
+    const entityPinAfterMode = ctx.pins.find(
+      (p) =>
+        (p.element as unknown as FakeElement).classList.contains('pin-entity') &&
+        p.element.innerHTML.includes('Transformer #T-01'),
+    );
+    expect(entityPinAfterMode).toBeDefined();
+
+    // Switching back via setLocale('zh') restores default disconnected & gate wording
+    engine.setLocale('zh');
+    expect(engine.getLocale()).toBe('zh');
+    expect(cmmsPin.element.innerHTML).toContain('未接入');
+    const gatePinsZh = ctx.pins.filter((p) =>
+      (p.element as unknown as FakeElement).classList.contains('pin-gate'),
+    );
+    expect(gatePinsZh.every((p) => p.element.innerHTML.includes('映射'))).toBe(true);
+
+    engine.dispose();
   });
 });

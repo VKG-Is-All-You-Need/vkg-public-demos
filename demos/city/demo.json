@@ -1,30 +1,60 @@
 {
   "slug": "city",
-  "title": "Dynamic Ontology × 8-Source Urban Twin & LLM Wiki",
-  "subtitle": "VKG × 城市数据融合 — PGlite 多源联邦 VKG、实体维基 (LLM Wiki)、SHACL 护栏与在线本体演进",
-  "domain": "Smart City & Dynamic Ontology · 智慧城市与动态本体",
-  "description": "在浏览器内运行真实多 Schema PGlite WASM（8 个业务源 + ops/audit + v1.1 hydro_ext），点击任意 3D 对象即打开实时实体维基 (LLM Wiki)（YAML 本体档案、时序微折线图、双向 [[WikiLinks]] 与操作审计），支持 4 套内置智能体剧本 + BYOK、W3C SHACL 护栏防呆回滚与 v1.0 → v1.1 单事务在线本体演进。 Browser-native PGlite WASM multi-schema urban twin with live LLM Wiki entity dossiers, 4 zero-key Agent playbooks + BYOK, transactional W3C SHACL guardrails, PROV-O SHA-256 audit chain, and atomic v1.0 → v1.1 ontology evolution over 26 CC0 3D GLB assets.",
-  "tags": [
-    "Dynamic Ontology",
-    "LLM Wiki",
-    "PGlite WASM",
-    "W3C SHACL",
-    "W3C PROV-O",
-    "BYOK Agent"
-  ],
-  "engines": [
-    "PGlite 0.6.1 WASM",
-    "W3C SHACL Engine",
-    "PROV-O Hash Chain",
-    "Three.js + Instanced GLB"
-  ],
-  "highlights": [
-    "Real in-memory multi-schema PostgreSQL (8 source schemas + ops + audit + v1.1 hydro_ext) via vkg-browser-runtime",
-    "LLM Wiki Entity Dossiers with YAML frontmatter, sparklines, bidirectional [[WikiLinks]] 3D fly-to, and audit notes",
-    "Unified Ontology Tool Registry: 4 zero-key playbooks + secure memory-only BYOK client with human Approve gate & SHACL rollback",
-    "Single-transaction v1.0 → v1.1 online ontology evolution onboarding hydro_ext Flood Sensors live into 3D, Wiki & Agent tools"
-  ],
   "order": 5,
   "hasBackend": false,
-  "defaultMode": "static"
+  "defaultMode": "static",
+  "i18n": {
+    "zh": {
+      "title": "动态本体 × 8 源城市数字孪生与实体维基",
+      "subtitle": "VKG × 城市数据融合 — PGlite 多源联邦 VKG、实体维基 (LLM Wiki)、SHACL 护栏与在线本体演进",
+      "domain": "智慧城市与动态本体",
+      "description": "在浏览器内运行真实多 Schema PGlite WASM（8 个业务源 + ops/audit + v1.1 hydro_ext），点击任意 3D 对象即打开实时实体维基 (LLM Wiki)（YAML 本体档案、时序微折线图、双向 [[WikiLinks]] 与操作审计），支持 4 套内置智能体剧本 + BYOK、W3C SHACL 护栏防呆回滚与 v1.0 -> v1.1 单事务在线本体演进。",
+      "tags": [
+        "动态本体",
+        "LLM Wiki",
+        "PGlite WASM",
+        "W3C SHACL",
+        "W3C PROV-O",
+        "BYOK 智能体"
+      ],
+      "engines": [
+        "PGlite 0.6.1 WASM",
+        "W3C SHACL 引擎",
+        "PROV-O 哈希链",
+        "Three.js + Instanced GLB"
+      ],
+      "highlights": [
+        "基于 vkg-browser-runtime 的真实内存级多 Schema PostgreSQL（8 业务源 + ops + audit + v1.1 hydro_ext）",
+        "实体维基 (LLM Wiki) 档案卡：含 YAML 元数据、微折线图、双向 [[WikiLinks]] 3D 飞抵与审计笔记",
+        "统一本体工具注册表：4 套零密钥内置剧本 + 仅内存 BYOK 客户端，含人工审批门与 SHACL 回滚",
+        "单事务 v1.0 -> v1.1 在线本体演进，将 hydro_ext 防涝传感器实时接入 3D 场景、Wiki 与智能体工具"
+      ]
+    },
+    "en": {
+      "title": "Dynamic Ontology × 8-Source Urban Twin & LLM Wiki",
+      "subtitle": "PGlite Multi-Schema Federated VKG, Entity LLM Wiki, SHACL Guardrails & Live Evolution",
+      "domain": "Smart City & Dynamic Ontology",
+      "description": "Browser-native PGlite WASM multi-schema urban twin (8 source schemas + ops + audit + v1.1 hydro_ext) with live LLM Wiki entity dossiers, 4 zero-key Agent playbooks + BYOK, transactional W3C SHACL guardrails, PROV-O SHA-256 audit chain, and atomic v1.0 -> v1.1 ontology evolution over 26 CC0 3D GLB assets.",
+      "tags": [
+        "Dynamic Ontology",
+        "LLM Wiki",
+        "PGlite WASM",
+        "W3C SHACL",
+        "W3C PROV-O",
+        "BYOK Agent"
+      ],
+      "engines": [
+        "PGlite 0.6.1 WASM",
+        "W3C SHACL Engine",
+        "PROV-O Hash Chain",
+        "Three.js + Instanced GLB"
+      ],
+      "highlights": [
+        "Real in-memory multi-schema PostgreSQL (8 source schemas + ops + audit + v1.1 hydro_ext) via vkg-browser-runtime",
+        "LLM Wiki Entity Dossiers with YAML frontmatter, sparklines, bidirectional [[WikiLinks]] 3D fly-to, and audit notes",
+        "Unified Ontology Tool Registry: 4 zero-key playbooks + memory-only BYOK client with human approve gate & SHACL rollback",
+        "Single-transaction v1.0 -> v1.1 online ontology evolution onboarding hydro_ext Flood Sensors live into 3D, Wiki & Agent tools"
+      ]
+    }
+  }
 }

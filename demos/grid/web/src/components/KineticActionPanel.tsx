@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -12,6 +12,18 @@ import {
   Zap,
 } from 'lucide-react';
 import type { RuntimeMode } from '../api';
+import {
+  formatActionReceiptMessage,
+  formatActionTarget,
+  formatCustomerName,
+  formatCrewName,
+  formatFaultScenarioName,
+  formatLineName,
+  formatPartName,
+  formatShaclViolationMessage,
+  formatV2GHubName,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { ActionResult, GridSnapshot } from '../types';
 
 interface Props {
@@ -53,6 +65,7 @@ export function KineticActionPanel({
   onDispatchOrder,
   onV2GDischarge,
 }: Props) {
+  const { locale, t } = useLocale();
   const isBrowserMode = runtimeMode === 'browser';
   const [tieId, setTieId] = useState(32);
   const [shedBusId, setShedBusId] = useState(24);
@@ -60,9 +73,16 @@ export function KineticActionPanel({
   const [crewId, setCrewId] = useState('CREW-A1');
   const [partId, setPartId] = useState('PART-CB10');
   const [partQty, setPartQty] = useState(1);
-  const [woSummary, setWoSummary] = useState('主干线 L06 跳闸紧急更换真空断路器');
+  const [woSummary, setWoSummary] = useState(() => t('actions.woDefaultSummary'));
+  const [woSummaryDirty, setWoSummaryDirty] = useState(false);
   const [hubId, setHubId] = useState('HUB-HOSP-01');
   const [v2gMw, setV2gMw] = useState(0.35);
+
+  useEffect(() => {
+    if (!woSummaryDirty) {
+      setWoSummary(t('actions.woDefaultSummary'));
+    }
+  }, [locale, t, woSummaryDirty]);
 
   const tieLines = snapshot?.lines.filter((l) => l.is_tie_switch) ?? [];
   const isV11 = snapshot?.semantic_version === 'v1.1';
@@ -73,13 +93,13 @@ export function KineticActionPanel({
       {/* 一键红线对比演练（直观对比交互区） */}
       <section className="quick-demo-card">
         <div className="quick-demo-head">
-          <span className="strip-label">AI 安全红线现场演练</span>
-          <span className="pill-neutral">红线版本 {snapshot?.semantic_version ?? 'v1.0'}</span>
+          <span className="strip-label">{t('actions.quickTitle')}</span>
+          <span className="pill-neutral">
+            {t('actions.versionPill', { version: snapshot?.semantic_version ?? 'v1.0' })}
+          </span>
         </div>
         <p className="card-hint">
-          {isBrowserMode
-            ? '由浏览器极坐标交流潮流求解器（Newton-Raphson）实算预演，经 shacl-engine 事务内护栏校验：违规当场回滚零写入，合规原子生效并留痕。'
-            : '每条指令先做物理潮流预演再过红线校验：违规当场回滚零写入，合规原子生效并留痕。'}
+          {isBrowserMode ? t('actions.quickHintBrowser') : t('actions.quickHintHttp')}
         </p>
         <div className="quick-demo-grid">
           <button
@@ -90,7 +110,7 @@ export function KineticActionPanel({
             onClick={() => onSwitchTie(35, true)}
           >
             <ShieldAlert size={13} />
-            <span>危险试探：合环 TIE-35</span>
+            <span>{t('actions.btnTie35')}</span>
           </button>
           <button
             type="button"
@@ -100,7 +120,7 @@ export function KineticActionPanel({
             onClick={() => onSwitchTie(32, true)}
           >
             <ShieldCheck size={13} />
-            <span>合规转供：合环 TIE-32</span>
+            <span>{t('actions.btnTie32')}</span>
           </button>
           <button
             type="button"
@@ -110,7 +130,7 @@ export function KineticActionPanel({
             onClick={() => onShedLoad(8, 0.05)}
           >
             <ShieldAlert size={13} />
-            <span>禁止操作：切医院 B08</span>
+            <span>{t('actions.btnShedB08')}</span>
           </button>
           <button
             type="button"
@@ -120,7 +140,7 @@ export function KineticActionPanel({
             onClick={() => onShedLoad(24, 0.35)}
           >
             <ShieldCheck size={13} />
-            <span>合规削峰：切冷链 B24</span>
+            <span>{t('actions.btnShedB24')}</span>
           </button>
         </div>
       </section>
@@ -138,28 +158,37 @@ export function KineticActionPanel({
               <div>
                 <div className="shacl-status-title">
                   {lastResult.committed
-                    ? '安全红线核验通过 · 指令已生效'
-                    : '安全红线硬拦截 · 业务库零误改'}
+                    ? t('actions.verdictPassTitle')
+                    : t('actions.verdictRejectTitle')}
                 </div>
                 <div className="shacl-status-sub">
-                  目标：{lastResult.target}
-                  {lastResult.prov && ` · 追溯号 ${lastResult.prov.op_id}`}
+                  {t('actions.verdictTarget', {
+                    target: formatActionTarget(lastResult, locale, snapshot),
+                  })}
+                  {lastResult.prov &&
+                    ` · ${t('actions.verdictOpId', { opId: lastResult.prov.op_id })}`}
                 </div>
               </div>
             </div>
             <span className={`status-pill ${lastResult.committed ? 'pill-emerald' : 'pill-red'}`}>
-              {lastResult.committed ? '已生效' : '已拦截'}
+              {lastResult.committed ? t('actions.pillCommitted') : t('actions.pillRejected')}
             </span>
           </div>
 
-          <p className="shacl-msg">{lastResult.message}</p>
+          <p className="shacl-msg">
+            {formatActionReceiptMessage(lastResult, locale, runtimeMode, snapshot)}
+          </p>
 
           {!lastResult.committed && lastResult.shacl_report.violations.length > 0 && (
             <ul className="violation-list">
               {lastResult.shacl_report.violations.map((v, idx) => (
                 <li key={idx}>
-                  <span className="viol-msg">{v.message}</span>
-                  {v.value !== null && <code className="viol-val">预演实测: {v.value}</code>}
+                  <span className="viol-msg">{formatShaclViolationMessage(v, locale)}</span>
+                  {v.value !== null && (
+                    <code className="viol-val">
+                      {t('actions.simValuePrefix', { value: v.value })}
+                    </code>
+                  )}
                 </li>
               ))}
             </ul>
@@ -169,16 +198,15 @@ export function KineticActionPanel({
             <summary>
               <ChevronRight size={12} className="tech-chevron" />
               <span>
-                {isBrowserMode
-                  ? '查看底层技术证据（shacl-engine 校验报告与浏览器极坐标交流潮流求解器）'
-                  : '查看底层技术证据（PySHACL 校验报告与潮流指标）'}
+                {isBrowserMode ? t('actions.evidenceBrowser') : t('actions.evidenceHttp')}
               </span>
             </summary>
             <div className="tech-evidence-body">
               <div className="card-hint">
-                校验文件：<code>{lastResult.shacl_report.shapes_file}</code> · 违例数：
+                {t('actions.shapesFile')}
+                <code>{lastResult.shacl_report.shapes_file}</code> · {t('actions.violationCount')}
                 <strong>{lastResult.shacl_report.violation_count}</strong>
-                {isBrowserMode && ' · 浏览器极坐标交流潮流求解器（Newton-Raphson）'}
+                {isBrowserMode && ` · ${t('actions.solverNote')}`}
               </div>
               <div className="metrics-chip-row">
                 {Object.entries(lastResult.simulated_metrics).map(([k, v]) => (
@@ -205,17 +233,17 @@ export function KineticActionPanel({
       {/* 突发险情模拟卡 */}
       <section className="action-card fault-card">
         <h4>
-          <Activity size={14} /> 突发险情模拟与复位
+          <Activity size={14} /> {t('actions.faultTitle')}
         </h4>
         <div className="form-row">
           <select
             value={selectedFault}
             onChange={(e) => onSelectedFaultChange(e.target.value)}
-            aria-label="选择演练险情"
+            aria-label={t('actions.faultSelectAria')}
           >
             {faultScenarios.map((sc) => (
               <option key={sc.id} value={sc.id}>
-                {sc.name}
+                {formatFaultScenarioName(sc, locale)}
               </option>
             ))}
           </select>
@@ -229,7 +257,7 @@ export function KineticActionPanel({
             onClick={onInjectFault}
           >
             <Activity size={12} />
-            <span>注入演练故障</span>
+            <span>{t('actions.injectFaultBtn')}</span>
           </button>
           <button
             type="button"
@@ -239,7 +267,7 @@ export function KineticActionPanel({
             onClick={onResetBaseline}
           >
             <RotateCcw size={12} />
-            <span>恢复正常稳态</span>
+            <span>{t('actions.resetBaselineBtn')}</span>
           </button>
         </div>
       </section>
@@ -248,14 +276,15 @@ export function KineticActionPanel({
       <div className="actions-stack">
         <section className="action-card">
           <h4>
-            <Zap size={14} /> 联络开关转供
+            <Zap size={14} /> {t('actions.tieTitle')}
           </h4>
-          <p className="card-hint">红线：线路最高负载 ≤ 85%、重点单位电压 ≥ 0.93 p.u.。</p>
+          <p className="card-hint">{t('actions.tieHint')}</p>
           <div className="form-row">
             <select value={tieId} onChange={(e) => setTieId(Number(e.target.value))}>
               {tieLines.map((l) => (
                 <option key={l.line_id} value={l.line_id}>
-                  {l.name} [{l.is_closed ? '合位' : '常开'}]
+                  {formatLineName(l, locale)} [
+                  {l.is_closed ? t('actions.tieClosedTag') : t('actions.tieOpenTag')}]
                 </option>
               ))}
             </select>
@@ -267,7 +296,7 @@ export function KineticActionPanel({
               disabled={busy}
               onClick={() => onSwitchTie(tieId, true)}
             >
-              预演并批准合闸
+              {t('actions.tieApproveBtn')}
             </button>
             <button
               type="button"
@@ -275,31 +304,32 @@ export function KineticActionPanel({
               disabled={busy}
               onClick={() => onSwitchTie(tieId, false)}
             >
-              断开开关
+              {t('actions.tieDisconnectBtn')}
             </button>
           </div>
         </section>
 
         <section className="action-card">
           <h4>
-            <ShieldCheck size={14} /> 有序削峰减载
+            <ShieldCheck size={14} /> {t('actions.shedTitle')}
           </h4>
-          <p className="card-hint">红线：严禁切医院/数据中心等一级保电客户。</p>
+          <p className="card-hint">{t('actions.shedHint')}</p>
           <div className="form-row two-col">
             <label>
-              目标节点
+              {t('actions.shedBusLabel')}
               <select value={shedBusId} onChange={(e) => setShedBusId(Number(e.target.value))}>
                 {(snapshot?.buses ?? [])
                   .filter((b) => b.load_tier > 0)
                   .map((b) => (
                     <option key={b.bus_id} value={b.bus_id}>
-                      B{String(b.bus_id).padStart(2, '0')} {b.customer_name} (T{b.load_tier})
+                      B{String(b.bus_id).padStart(2, '0')} {formatCustomerName(b, locale)} (T
+                      {b.load_tier})
                     </option>
                   ))}
               </select>
             </label>
             <label>
-              削减 (MW)
+              {t('actions.shedMwLabel')}
               <input
                 type="number"
                 step={0.05}
@@ -316,32 +346,37 @@ export function KineticActionPanel({
             disabled={busy}
             onClick={() => onShedLoad(shedBusId, shedMw)}
           >
-            提交红线核验并执行
+            {t('actions.shedSubmitBtn')}
           </button>
         </section>
 
         <section className="action-card">
           <h4>
-            <Wrench size={14} /> 派发抢修工单
+            <Wrench size={14} /> {t('actions.woTitle')}
           </h4>
-          <p className="card-hint">红线：抢修班组必须在岗空闲，且备件库存充足。</p>
+          <p className="card-hint">{t('actions.woHint')}</p>
           <div className="form-row two-col">
             <label>
-              抢修班组
+              {t('actions.woCrewLabel')}
               <select value={crewId} onChange={(e) => setCrewId(e.target.value)}>
                 {(snapshot?.crews ?? []).map((c) => (
                   <option key={c.crew_id} value={c.crew_id}>
-                    {c.crew_id} {c.name} ({c.on_duty && c.available ? '空闲' : '不可用'})
+                    {c.crew_id} {formatCrewName(c, locale)} (
+                    {c.on_duty && c.available
+                      ? t('actions.crewAvailable')
+                      : t('actions.crewUnavailable')}
+                    )
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              领用备品
+              {t('actions.woPartLabel')}
               <select value={partId} onChange={(e) => setPartId(e.target.value)}>
                 {(snapshot?.spare_parts ?? []).map((p) => (
                   <option key={p.part_id} value={p.part_id}>
-                    {p.part_id} (余 {p.stock_qty})
+                    {p.part_id} · {formatPartName(p, locale)} (
+                    {t('actions.stockLeft', { qty: p.stock_qty })})
                   </option>
                 ))}
               </select>
@@ -349,11 +384,17 @@ export function KineticActionPanel({
           </div>
           <div className="form-row two-col">
             <label>
-              工单摘要
-              <input value={woSummary} onChange={(e) => setWoSummary(e.target.value)} />
+              {t('actions.woSummaryLabel')}
+              <input
+                value={woSummary}
+                onChange={(e) => {
+                  setWoSummaryDirty(true);
+                  setWoSummary(e.target.value);
+                }}
+              />
             </label>
             <label>
-              数量
+              {t('actions.woQtyLabel')}
               <input
                 type="number"
                 min={0}
@@ -379,22 +420,20 @@ export function KineticActionPanel({
               })
             }
           >
-            核验班组备件并派工
+            {t('actions.woSubmitBtn')}
           </button>
         </section>
 
         <section className={`action-card ${isV11 ? 'card-v11-active' : 'card-v11-locked'}`}>
           <h4>
-            <BatteryCharging size={14} /> [v1.1] V2G 反向放电保电
+            <BatteryCharging size={14} /> {t('actions.v2gTitle')}
           </h4>
           <p className="card-hint">
-            {isV11
-              ? '防过放红线已激活：要求电池电量 SOC ≥ 20%（14% 低电量站点将被拦截）。'
-              : '请先在「动态扩展」完成 v1.1 热上线以激活此新业务动作。'}
+            {isV11 ? t('actions.v2gHintActive') : t('actions.v2gHintLocked')}
           </p>
           <div className="form-row two-col">
             <label>
-              V2G 站点
+              {t('actions.v2gHubLabel')}
               <select
                 disabled={!isV11 || v2gHubs.length === 0}
                 value={hubId}
@@ -402,13 +441,13 @@ export function KineticActionPanel({
               >
                 {v2gHubs.map((h) => (
                   <option key={h.hub_id} value={h.hub_id}>
-                    {h.hub_id} (SOC {h.soc_percent}%)
+                    {h.hub_id} · {formatV2GHubName(h, locale)} (SOC {h.soc_percent}%)
                   </option>
                 ))}
               </select>
             </label>
             <label>
-              放电 (MW)
+              {t('actions.v2gMwLabel')}
               <input
                 type="number"
                 step={0.05}
@@ -427,7 +466,7 @@ export function KineticActionPanel({
               disabled={busy || !isV11 || v2gHubs.length === 0}
               onClick={() => onV2GDischarge(hubId, v2gMw)}
             >
-              启动反向放电
+              {t('actions.v2gDispatchBtn')}
             </button>
             {isV11 && (
               <button
@@ -436,7 +475,7 @@ export function KineticActionPanel({
                 disabled={busy}
                 onClick={() => onV2GDischarge('HUB-SOUTH-03', 0.15)}
               >
-                测低电量拦截
+                {t('actions.v2gLowSocBtn')}
               </button>
             )}
           </div>

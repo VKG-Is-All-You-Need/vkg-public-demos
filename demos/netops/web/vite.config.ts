@@ -9,6 +9,7 @@ const repoRoot = path.resolve(demoRoot, '../..');
 const sharedPackages = [
   path.resolve(repoRoot, 'packages/vkg-3d-layers'),
   path.resolve(repoRoot, 'packages/vkg-browser-runtime'),
+  path.resolve(repoRoot, 'packages/vkg-i18n'),
   path.resolve(repoRoot, 'node_modules'),
 ];
 const isHttpBackendMode = process.env.VITE_RUNTIME_MODE === 'http';

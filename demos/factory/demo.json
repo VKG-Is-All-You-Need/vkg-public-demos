@@ -1,30 +1,60 @@
 {
   "slug": "factory",
-  "title": "IEC 63278 AAS Predictive Maintenance & Carbon Evolution",
-  "subtitle": "智能工厂数字孪生预测性维护与产线排产闭环",
-  "domain": "Smart Manufacturing & Industry 4.0",
-  "description": "Browser-native IEC 63278 AAS v3 submodel parsing paired with W3C SOSA and Brick Schema virtualization, deterministic bearing degradation telemetry, SHACL order-reroute/spare-part/technician guardrails, and ESG energy/carbon v1.1 evolution.",
-  "tags": [
-    "IEC 63278 AAS v3",
-    "W3C SOSA",
-    "Brick Schema",
-    "W3C SHACL",
-    "PROV-O"
-  ],
-  "engines": [
-    "PGlite 0.6.1 WASM",
-    "AAS v3 Parser",
-    "Ontop Precompiled SQL",
-    "shacl-engine",
-    "Three.js"
-  ],
-  "highlights": [
-    "Live in-browser IEC 63278 AAS v3 JSON submodel ingestion (6 industrial assets)",
-    "Cross-schema federated queries across aas, telemetry, mes, erp, and audit",
-    "4-violation SHACL blocking vs. compliant order reroute + maintenance lock",
-    "Live v1.0 -> v1.1 ESG energy & carbon footprint submodel evolution"
-  ],
   "order": 4,
   "hasBackend": true,
-  "defaultMode": "static"
+  "defaultMode": "static",
+  "i18n": {
+    "zh": {
+      "title": "智能工厂数字孪生预测性维护与产线排产闭环",
+      "subtitle": "IEC 63278 AAS v3 资产管理壳、W3C SOSA 与 Brick Schema 语义融通",
+      "domain": "智能制造与工业 4.0",
+      "description": "浏览器原生解析 IEC 63278 AAS v3 子模型，结合 W3C SOSA 与 Brick Schema 虚拟知识图谱、确定性轴承退化遥测、W3C SHACL 工单改派/备件/技师资质护栏及 ESG 能耗与碳足迹 v1.1 在线演进。",
+      "tags": [
+        "IEC 63278 AAS v3",
+        "W3C SOSA",
+        "Brick Schema",
+        "W3C SHACL",
+        "PROV-O"
+      ],
+      "engines": [
+        "PGlite 0.6.1 WASM",
+        "AAS v3 解析器",
+        "Ontop 预编译 SQL",
+        "shacl-engine",
+        "Three.js"
+      ],
+      "highlights": [
+        "浏览器端原生解析 6 台核心工业设备的 IEC 63278 AAS v3 JSON 子模型",
+        "跨 aas、telemetry、mes、erp 与 audit 多 Schema 联邦实时查询",
+        "4 项违规联动 W3C SHACL 硬拦截与合规转单 + 锁机检修对比",
+        "在线 v1.0 -> v1.1 ESG 能耗与碳足迹子模型热演进"
+      ]
+    },
+    "en": {
+      "title": "IEC 63278 AAS Predictive Maintenance & Carbon Evolution",
+      "subtitle": "Browser-Native AAS v3 Submodels with W3C SOSA & Brick Schema VKG",
+      "domain": "Smart Manufacturing & Industry 4.0",
+      "description": "Browser-native IEC 63278 AAS v3 submodel parsing paired with W3C SOSA and Brick Schema virtualization, deterministic bearing degradation telemetry, SHACL order-reroute/spare-part/technician guardrails, and ESG energy/carbon v1.1 evolution.",
+      "tags": [
+        "IEC 63278 AAS v3",
+        "W3C SOSA",
+        "Brick Schema",
+        "W3C SHACL",
+        "PROV-O"
+      ],
+      "engines": [
+        "PGlite 0.6.1 WASM",
+        "AAS v3 Parser",
+        "Ontop Precompiled SQL",
+        "shacl-engine",
+        "Three.js"
+      ],
+      "highlights": [
+        "Live in-browser IEC 63278 AAS v3 JSON submodel ingestion (6 industrial assets)",
+        "Cross-schema federated queries across aas, telemetry, mes, erp, and audit",
+        "4-violation SHACL blocking vs. compliant order reroute + maintenance lock",
+        "Live v1.0 -> v1.1 ESG energy & carbon footprint submodel evolution"
+      ]
+    }
+  }
 }

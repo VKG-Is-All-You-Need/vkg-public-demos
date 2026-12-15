@@ -85,9 +85,32 @@ function scanTextFile(relLabel, fullPath, errors) {
 function main() {
   const errors = [];
 
-  // 1. Validate demo manifests
+  // 1. Validate demo manifests (bilingual i18n.zh & i18n.en + legacy derived checks)
   const demos = discoverDemos();
-  console.log(`[verify-hygiene] Validated ${demos.length} demo.json manifests.`);
+  for (const demo of demos) {
+    for (const loc of ['zh', 'en']) {
+      const block = demo.i18n?.[loc];
+      if (!block) {
+        errors.push(`[hygiene] demos/${demo.slug}/demo.json missing i18n.${loc}`);
+        continue;
+      }
+      for (const field of ['title', 'subtitle', 'domain', 'description']) {
+        if (typeof block[field] !== 'string' || block[field].trim().length === 0) {
+          errors.push(`[hygiene] demos/${demo.slug}/demo.json i18n.${loc}.${field} is empty`);
+        }
+      }
+      for (const arrField of ['tags', 'engines', 'highlights']) {
+        if (
+          !Array.isArray(block[arrField]) ||
+          block[arrField].length === 0 ||
+          block[arrField].some((item) => typeof item !== 'string' || item.trim().length === 0)
+        ) {
+          errors.push(`[hygiene] demos/${demo.slug}/demo.json i18n.${loc}.${arrField} invalid`);
+        }
+      }
+    }
+  }
+  console.log(`[verify-hygiene] Validated ${demos.length} bilingual demo.json manifests.`);
 
   // 2. Scan git-tracked & unignored workspace files
   const files = listTrackedFiles();
@@ -119,11 +142,23 @@ function main() {
   if (fs.existsSync(SITE_DIST_DIR)) {
     const nojekyll = path.join(SITE_DIST_DIR, '.nojekyll');
     const portalIndex = path.join(SITE_DIST_DIR, 'index.html');
+    const portalI18n = path.join(SITE_DIST_DIR, 'vkg-i18n.js');
     if (!fs.existsSync(nojekyll)) {
       errors.push('[hygiene] site-dist/.nojekyll is missing');
     }
     if (!fs.existsSync(portalIndex)) {
       errors.push('[hygiene] site-dist/index.html is missing');
+    } else {
+      const portalHtml = fs.readFileSync(portalIndex, 'utf8');
+      if (/(?:src|href)=["']\/(?!\/)/.test(portalHtml)) {
+        errors.push('[hygiene] site-dist/index.html contains root-absolute src/href path');
+      }
+      if (/<(?:script|link)[^>]+(?:src|href)=["']https?:\/\//i.test(portalHtml)) {
+        errors.push('[hygiene] site-dist/index.html contains external CDN script/link');
+      }
+    }
+    if (!fs.existsSync(portalI18n)) {
+      errors.push('[hygiene] site-dist/vkg-i18n.js is missing');
     }
 
     for (const demo of demos) {

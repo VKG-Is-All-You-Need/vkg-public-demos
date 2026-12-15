@@ -15,12 +15,21 @@ import {
   Sun,
   Zap,
 } from 'lucide-react';
-import { api, getRuntimeMode, getRuntimeProgress, subscribeRuntimeProgress } from './api';
+import {
+  api,
+  getRuntimeMode,
+  getRuntimeProgress,
+  subscribeRuntimeProgress,
+  type RuntimeInitProgress,
+} from './api';
 import { AuditDrawer } from './components/AuditDrawer';
 import { EvolutionPanel } from './components/EvolutionPanel';
 import { GridStage3D, type TourBackendBridge } from './components/GridStage3D';
 import { KineticActionPanel } from './components/KineticActionPanel';
 import { VkgQueryPanel } from './components/VkgQueryPanel';
+import type { GridMessageKey, LocalizedMessage } from './i18n/dict';
+import { formatRuntimeError } from './i18n/domain';
+import { useLocale } from './i18n/useLocale';
 import type {
   GridRollbackExecutionResult,
   GridTieSwitchExecutionResult,
@@ -78,7 +87,27 @@ function findPrimaryRollbackOp(
   return null;
 }
 
+const RUNTIME_STAGE_KEYS: Record<string, GridMessageKey> = {
+  idle: 'runtime.idle',
+  'pglite:creating': 'runtime.pgliteCreating',
+  'pglite:ready': 'runtime.pgliteReady',
+  'pglite:executing-ddl': 'runtime.pgliteExecutingDdl',
+  'grid:seeding': 'runtime.gridSeeding',
+  'pglite:initialized': 'runtime.gridReady',
+  'grid:ready': 'runtime.gridReady',
+  'http:ready': 'runtime.httpReady',
+};
+
+function formatRuntimeProgressLabel(
+  progress: RuntimeInitProgress,
+  t: (key: GridMessageKey) => string,
+): string {
+  const key = RUNTIME_STAGE_KEYS[progress.stage];
+  return key ? t(key) : progress.label;
+}
+
 export function App() {
+  const { locale, toggleLocale, t, toggleMeta, portalHref } = useLocale();
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [view, setView] = useState<VkgView>('physical');
   const [drawerOpen, setDrawerOpen] = useState(() =>
@@ -121,7 +150,7 @@ export function App() {
 
   const [actionBusy, setActionBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
-  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<LocalizedMessage | null>(null);
   const [lastActionResult, setLastActionResult] = useState<ActionResult | null>(null);
   const [guardrailPulse, setGuardrailPulse] = useState<{
     mode: 'pass' | 'reject';
@@ -139,7 +168,7 @@ export function App() {
   const [evoBusy, setEvoBusy] = useState(false);
   const [switchingTarget, setSwitchingTarget] = useState<string | null>(null);
   const [lastSwitchSeconds, setLastSwitchSeconds] = useState<number | null>(null);
-  const [evoMessage, setEvoMessage] = useState<string | null>(null);
+  const [evoMessage, setEvoMessage] = useState<LocalizedMessage | null>(null);
   const [evoError, setEvoError] = useState<string | null>(null);
 
   const [selectedAsset, setSelectedAsset] = useState<SelectedAsset>(null);
@@ -600,7 +629,7 @@ export function App() {
     if (currentEvo?.active_version === 'v1.1' || snapshotRef.current?.semantic_version === 'v1.1') {
       const st = await publishGridSnapshot({ awaitFrame: true });
       const msg = '当前本体版本已是 v1.1 生效中，3D 架构已呈现绿色 V2G 源柱与新概念！';
-      setEvoMessage(msg);
+      setEvoMessage({ key: 'evo.msgAlreadyV11' });
       return {
         switched: false,
         elapsedSec: 0,
@@ -640,7 +669,7 @@ export function App() {
       }
       const msg =
         '已完成热上线至 v1.1（原有业务库零重启），3D 架构已实时点亮绿色 V2G 源柱与新概念！';
-      setEvoMessage(msg);
+      setEvoMessage({ key: 'evo.msgApplied' });
 
       // 优先同步直推权威 3D 快照 + 四层源柱并等待新帧绘制
       const st = await publishGridSnapshot({ snapshot: res.state, awaitFrame: true });
@@ -675,7 +704,7 @@ export function App() {
   /** 5. 统一其余演化操作（写入源表 / 自动发现 / 门禁预检 / 安全切回 v1.0） */
   const runEvoStep = useCallback(
     async (
-      fn: () => Promise<{ message: string; nextState?: GridSnapshot | null }>,
+      fn: () => Promise<{ message: LocalizedMessage; nextState?: GridSnapshot | null }>,
       switchTarget?: string,
     ) => {
       try {
@@ -753,9 +782,9 @@ export function App() {
         if (resetNoticeTimerRef.current !== null) clearTimeout(resetNoticeTimerRef.current);
         if (needSwitch && targetVersion) {
           setSwitchingTarget(targetVersion);
-          setResetNotice(`原业务库继续服务，查询层正在切换回 ${targetVersion}…`);
+          setResetNotice({ key: 'toast.switchingVersion', params: { version: targetVersion } });
         } else {
-          setResetNotice('正在复位电网演练基态（保留操作追溯链）…');
+          setResetNotice({ key: 'toast.resetting' });
         }
       }
       const t0 = performance.now();
@@ -783,8 +812,17 @@ export function App() {
         if (showNotice) {
           setResetNotice(
             res.version_switched
-              ? `已复位至基态并切回 ${res.semantic_version}（实测耗时 ${sec.toFixed(1)} 秒，追溯链完整保留）`
-              : `已复位至健康基态（耗时 ${(res.duration_ms / 1000).toFixed(2)} 秒，${res.audit.chain.total_records} 条追溯留痕保留）`,
+              ? {
+                  key: 'toast.resetSwitched',
+                  params: { version: res.semantic_version, sec: sec.toFixed(1) },
+                }
+              : {
+                  key: 'toast.resetDone',
+                  params: {
+                    sec: (res.duration_ms / 1000).toFixed(2),
+                    count: res.audit.chain.total_records,
+                  },
+                },
           );
           resetNoticeTimerRef.current = setTimeout(() => setResetNotice(null), 4500);
         }
@@ -976,11 +1014,13 @@ export function App() {
 
   const guideSyncKey = `${auditData?.chain.total_records ?? 0}:${primaryRollbackOpId ?? 'none'}:${activeVersion}:${evolution?.versions.find((v) => v.version_id === 'v1.1')?.validation?.passed ? 'v11ok' : 'v11pending'}`;
 
+  const displayGlobalError = formatRuntimeError(globalError, locale);
+
   const rightDrawerNode = (
     <aside
       className={`side-drawer ${drawerOpen ? 'is-open' : 'is-collapsed'}`}
       data-tour-hide=""
-      aria-label="智能配电网指挥台工作区"
+      aria-label={t('drawer.ariaLabel')}
     >
       <div className="drawer-tabs" role="tablist">
         <button
@@ -991,7 +1031,7 @@ export function App() {
           onClick={() => setActiveTab('vkg')}
         >
           <Database size={13} />
-          <span>业务洞察</span>
+          <span>{t('drawer.tabVkg')}</span>
         </button>
         <button
           type="button"
@@ -1001,7 +1041,7 @@ export function App() {
           onClick={() => setActiveTab('actions')}
         >
           <ShieldCheck size={13} />
-          <span>AI 处置与红线</span>
+          <span>{t('drawer.tabActions')}</span>
         </button>
         <button
           type="button"
@@ -1015,7 +1055,7 @@ export function App() {
           }}
         >
           <History size={13} />
-          <span>操作追溯</span>
+          <span>{t('drawer.tabAudit')}</span>
         </button>
         <button
           type="button"
@@ -1028,12 +1068,12 @@ export function App() {
           }}
         >
           <GitBranch size={13} />
-          <span>动态扩展</span>
+          <span>{t('drawer.tabEvolution')}</span>
         </button>
       </div>
 
       <div className="drawer-scroll">
-        {globalError && <div className="alert-banner alert-danger">{globalError}</div>}
+        {displayGlobalError && <div className="alert-banner alert-danger">{displayGlobalError}</div>}
 
         {activeTab === 'vkg' && (
           <VkgQueryPanel
@@ -1078,6 +1118,7 @@ export function App() {
         {activeTab === 'audit' && (
           <AuditDrawer
             audit={auditData}
+            snapshot={snapshot}
             runtimeMode={runtimeMode}
             primaryRollbackOpId={primaryRollbackOpId}
             busy={actionBusy || resetBusy || evoBusy}
@@ -1105,7 +1146,7 @@ export function App() {
                 evolutionRef.current = res.evolution;
                 setEvolution(res.evolution);
                 return {
-                  message: '已在独立库写入 3 座园区 V2G 光储充站点！',
+                  message: { key: 'evo.msgInjected' },
                   nextState: res.state,
                 };
               })
@@ -1115,7 +1156,7 @@ export function App() {
                 const res = await api.evolutionDiscover();
                 evolutionRef.current = res.evolution;
                 setEvolution(res.evolution);
-                return { message: 'AI 已自动识别新表字段并生成 v1.1 扩展规则草案。' };
+                return { message: { key: 'evo.msgDiscovered' } };
               })
             }
             onValidate={() =>
@@ -1123,7 +1164,7 @@ export function App() {
                 const res = await api.evolutionValidate('v1.1');
                 evolutionRef.current = res.evolution;
                 setEvolution(res.evolution);
-                return { message: 'v1.1 扩展包已通过全部安全与映射门禁校验！' };
+                return { message: { key: 'evo.msgValidated' } };
               })
             }
             onApplyV11={() => void handleDrawerApplyV11()}
@@ -1133,7 +1174,7 @@ export function App() {
                 evolutionRef.current = res.evolution;
                 setEvolution(res.evolution);
                 return {
-                  message: '已安全切回 v1.0，原有业务库数据与操作留痕保持完整。',
+                  message: { key: 'evo.msgRolledBackV10' },
                   nextState: res.state,
                 };
               }, 'v1.0')
@@ -1161,22 +1202,29 @@ export function App() {
           <div className="brand-mark">
             <Zap size={16} />
           </div>
-          <h1 className="topbar-heading">智能配电网 · 动态本体 AI 指挥台</h1>
+          <a
+            className="btn-ghost btn-sm portal-back-link"
+            href={portalHref}
+            title={t('common.portalBackTitle')}
+          >
+            {t('common.portalBackLabel')}
+          </a>
+          <h1 className="topbar-heading">{t('topbar.heading')}</h1>
 
           {/* 3 个大白话业务 KPI 胶囊 */}
-          <div className="topbar-kpis" aria-label="核心运行态势">
+          <div className="topbar-kpis" aria-label={t('topbar.kpisAria')}>
             <span
               className={`kpi-pill ${critOutage > 0 || lowVolt ? 'is-danger' : 'is-ok'}`}
-              title="医院、轨交、智算中心等一级保电关键负荷受威胁数"
+              title={t('topbar.kpiCriticalTitle')}
             >
-              <em>受威胁关键负荷</em>
+              <em>{t('topbar.kpiCriticalLabel')}</em>
               <strong>
                 {kpis
                   ? critOutage > 0
-                    ? `${critOutage} 处失电`
+                    ? t('topbar.kpiCriticalOutage', { count: critOutage })
                     : lowVolt
-                      ? '电压越限'
-                      : '0 处安全'
+                      ? t('topbar.kpiCriticalLowVolt')
+                      : t('topbar.kpiCriticalSafe')
                   : '—'}
               </strong>
             </span>
@@ -1185,9 +1233,9 @@ export function App() {
               className={`kpi-pill ${
                 maxLoad > 85 ? 'is-danger' : maxLoad >= 70 ? 'is-warn' : ''
               }`}
-              title="配电网主干及支线最高负载率（安全红线 ≤ 85%）"
+              title={t('topbar.kpiLoadTitle')}
             >
-              <em>主干最高负载率</em>
+              <em>{t('topbar.kpiLoadLabel')}</em>
               <strong>{kpis ? `${maxLoad.toFixed(1)}%` : '—'}</strong>
             </span>
 
@@ -1195,12 +1243,16 @@ export function App() {
               className={`kpi-pill ${activeVersion === 'v1.1' ? 'is-v11' : ''}`}
               title={
                 runtimeMode === 'browser'
-                  ? '纯前端本地运行：预编译改写 + 本地多 Schema 实时查询（PGlite WASM） · 浏览器极坐标交流潮流求解器（Newton-Raphson） · 本地可校验审计（SHA-256 PROV-O）'
-                  : '当前在线本体版本与服务健康状态'
+                  ? t('topbar.kpiVersionBrowserTitle')
+                  : t('topbar.kpiVersionHttpTitle')
               }
             >
               <i className={`health-dot ${health?.status === 'ok' ? '' : 'is-bad'}`} />
-              <em>{runtimeMode === 'browser' ? '本地本体' : '本体版本'}</em>
+              <em>
+                {runtimeMode === 'browser'
+                  ? t('topbar.kpiVersionBrowser')
+                  : t('topbar.kpiVersionHttp')}
+              </em>
               <strong>{activeVersion}</strong>
             </span>
           </div>
@@ -1212,21 +1264,21 @@ export function App() {
             type="button"
             className={`btn-ghost btn-sm tour-button ${tourActive ? 'is-active' : ''}`}
             onClick={() => setTourStartNonce((n) => n + 1)}
-            title="开启 4 套交互式导览剧本"
+            title={t('topbar.tourBtnTitle')}
           >
             <Compass size={14} />
-            <span>导览剧本 (4)</span>
+            <span>{t('topbar.tourBtn')}</span>
           </button>
 
           {/* 3D 现场 / 架构分层切换 */}
-          <div className="mode-pill-group" role="group" aria-label="3D 视角切换">
+          <div className="mode-pill-group" role="group" aria-label={t('topbar.viewAria')}>
             <button
               type="button"
               className={`mode-pill ${view === 'physical' ? 'is-active' : ''}`}
               onClick={() => setView('physical')}
             >
               <Network size={13} />
-              <span>3D 现场</span>
+              <span>{t('topbar.viewPhysical')}</span>
             </button>
             <button
               type="button"
@@ -1234,7 +1286,7 @@ export function App() {
               onClick={() => setView('layers')}
             >
               <Layers size={13} />
-              <span>架构分层</span>
+              <span>{t('topbar.viewLayers')}</span>
             </button>
           </div>
 
@@ -1244,18 +1296,30 @@ export function App() {
             className="btn-ghost btn-sm"
             disabled={resetBusy || evoBusy || actionBusy}
             onClick={() => void handleDemoReset()}
-            title="复位电网工况至干净初始态（完整保留操作追溯与审计链）"
+            title={t('topbar.resetBtnTitle')}
           >
             {resetBusy ? <Loader2 size={13} className="spin-icon" /> : <RotateCcw size={13} />}
-            <span>{resetBusy ? '复位中…' : '复位演练'}</span>
+            <span>{resetBusy ? t('topbar.resettingBtn') : t('topbar.resetBtn')}</span>
+          </button>
+
+          {/* 中英文原地切换 */}
+          <button
+            type="button"
+            className="btn-ghost btn-sm lang-toggle-btn"
+            data-lang-toggle
+            onClick={toggleLocale}
+            aria-label={toggleMeta.ariaLabel}
+            aria-pressed={toggleMeta.ariaPressed}
+          >
+            {toggleMeta.label}
           </button>
 
           {/* 昼夜切换 */}
           <button
             type="button"
             className="btn-ghost btn-sm"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            title="切换深曜石 / 暖纸白主题"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            title={t('topbar.themeToggleTitle')}
           >
             {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
           </button>
@@ -1265,10 +1329,12 @@ export function App() {
             type="button"
             className={`btn-ghost btn-sm ${drawerOpen ? 'is-drawer-btn-open' : ''}`}
             onClick={() => setDrawerOpen((v) => !v)}
-            title={drawerOpen ? '收起右侧工作台' : '展开右侧工作台'}
+            title={drawerOpen ? t('topbar.drawerCollapseTitle') : t('topbar.drawerExpandTitle')}
           >
             {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-            <span className="hide-sm">{drawerOpen ? '收起' : '工作台'}</span>
+            <span className="hide-sm">
+              {drawerOpen ? t('topbar.drawerCollapse') : t('topbar.drawerExpand')}
+            </span>
           </button>
         </div>
       </header>
@@ -1277,12 +1343,12 @@ export function App() {
       {resetNotice ? (
         <div className="top-toast" role="status" aria-live="polite">
           {resetBusy && <Loader2 size={13} className="spin-icon" />}
-          <span>{resetNotice}</span>
+          <span>{t(resetNotice.key, resetNotice.params)}</span>
         </div>
       ) : runtimeMode === 'browser' && !runtimeProgress.ready && !runtimeProgress.error ? (
         <div className="top-toast" role="status" aria-live="polite" data-testid="pglite-cold-start">
           <Loader2 size={13} className="spin-icon" />
-          <span>{runtimeProgress.label}</span>
+          <span>{formatRuntimeProgressLabel(runtimeProgress, t)}</span>
         </div>
       ) : null}
 

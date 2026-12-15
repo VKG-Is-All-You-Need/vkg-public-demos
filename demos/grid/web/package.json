@@ -22,7 +22,8 @@
     "shacl-engine": "0.1.5",
     "three": "0.186.1",
     "vkg-3d-layers": "1.0.0",
-    "vkg-browser-runtime": "1.0.0"
+    "vkg-browser-runtime": "1.0.0",
+    "vkg-i18n": "1.0.0"
   },
   "devDependencies": {
     "@rdfjs/types": "^2.0.1",

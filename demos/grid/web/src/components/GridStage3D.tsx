@@ -13,16 +13,26 @@ import type {
 } from 'vkg-3d-layers/vkgTypes';
 import { createGridScene, type GridSceneController } from '../three/gridScene';
 import {
+  formatBusName,
+  formatCustomerName,
+  formatLineName,
+  formatV2GHubName,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
+import {
   GRID_TOUR_STORAGE_KEY,
   buildGridTourScenarios,
   buildQueryOverlay,
+  buildQueryOverlayLabelMaps,
   buildSelectionChain,
   buildVkgLayerConfig,
   describeVkgInfoTarget,
+  getGridTourCameraMarker,
   themeToVkgMode,
   type GridRollbackExecutionResult,
   type GridTieSwitchExecutionResult,
   type GridTourDrawerTab,
+  type GridTourScenarioActions,
   type GridV11ApplyExecutionResult,
 } from '../vkgAdapter';
 import type {
@@ -37,7 +47,7 @@ import type {
 import { VkgFlywheelCard } from './VkgFlywheelCard';
 import { VkgTourCard } from './VkgTourCard';
 
-const PHASE_STEPS = ['业务规则推理', '跨库语义翻译', '多系统查询', '实时融合结果'] as const;
+const PHASE_STEP_KEYS = ['stage.step1', 'stage.step2', 'stage.step3', 'stage.step4'] as const;
 
 const INITIAL_TOUR_STATE: VkgTourState = {
   active: false,
@@ -55,6 +65,7 @@ const INITIAL_TOUR_STATE: VkgTourState = {
   runtimeMetrics: null,
   activeScenarioId: null,
   scenarios: [],
+  locale: 'zh',
   flywheelStage: null,
   completedLoops: 0,
   autoDemo: false,
@@ -137,6 +148,11 @@ export function GridStage3D({
   onQuickActionTie,
   rightDrawer,
 }: Props) {
+  const { locale, t } = useLocale();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const prevLocaleRef = useRef(locale);
+
   const xpRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pinsRef = useRef<HTMLDivElement | null>(null);
@@ -145,9 +161,14 @@ export function GridStage3D({
   const engineRef = useRef<VkgLayerEngine | null>(null);
   const gridSceneRef = useRef<GridSceneController | null>(null);
   const tourCtrlRef = useRef<VkgTourController | null>(null);
+  const tourActionsRef = useRef<GridTourScenarioActions | null>(null);
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const vkgResultRef = useRef(vkgResult);
+  vkgResultRef.current = vkgResult;
+  const selectedAssetRef = useRef(selectedAsset);
+  selectedAssetRef.current = selectedAsset;
   const themeRef = useRef(theme);
   themeRef.current = theme;
   const viewRef = useRef(view);
@@ -194,15 +215,16 @@ export function GridStage3D({
   tourStateRef.current = tourState;
 
   const queryOverlay = useMemo(
-    () => buildQueryOverlay(vkgResult, snapshot),
+    () => buildQueryOverlay(vkgResult, snapshot, localeRef.current),
     [vkgResult, snapshot],
   );
   const queryOverlayRef = useRef(queryOverlay);
   queryOverlayRef.current = queryOverlay;
 
   const vkgInfoDetails = useMemo(
-    () => (vkgInfoTarget ? describeVkgInfoTarget(vkgInfoTarget, snapshot, vkgResult) : null),
-    [vkgInfoTarget, snapshot, vkgResult],
+    () =>
+      vkgInfoTarget ? describeVkgInfoTarget(vkgInfoTarget, snapshot, vkgResult, locale) : null,
+    [vkgInfoTarget, snapshot, vkgResult, locale],
   );
 
   /**
@@ -219,9 +241,15 @@ export function GridStage3D({
     const structSig = `${nextSnap.semantic_version}:${nextSnap.v2g_visible_in_vkg ? 1 : 0}:${nextSnap.buses.length}:${nextSnap.v2g_hubs.length}`;
     if (lastVkgStructSigRef.current !== structSig) {
       lastVkgStructSigRef.current = structSig;
-      const nextCfg = buildVkgLayerConfig(nextSnap, themeRef.current, viewRef.current);
+      const nextCfg = buildVkgLayerConfig(
+        nextSnap,
+        themeRef.current,
+        viewRef.current,
+        localeRef.current,
+      );
       engineRef.current?.updateConfig({
         bounds: nextCfg.bounds,
+        locale: nextCfg.locale,
         layerLabels: nextCfg.layerLabels,
         sources: nextCfg.sources,
         classes: nextCfg.classes,
@@ -257,7 +285,12 @@ export function GridStage3D({
 
     const stage = createStage(viewport, pinLayer, { reducedMotion: prefersReduced });
     const initialConfig = {
-      ...buildVkgLayerConfig(snapshotRef.current, themeRef.current, viewRef.current),
+      ...buildVkgLayerConfig(
+        snapshotRef.current,
+        themeRef.current,
+        viewRef.current,
+        localeRef.current,
+      ),
       insets: { left: 268, right: drawerOpenRef.current ? 410 : 24, top: 64, bottom: 24 },
     };
 
@@ -281,6 +314,7 @@ export function GridStage3D({
       },
       {
         shouldIgnoreClick: () => performance.now() - vkgInfoClickStampRef.current < 40,
+        initialLocale: localeRef.current,
       },
     );
 
@@ -303,7 +337,7 @@ export function GridStage3D({
 
     onRegisterSceneSyncRef.current?.(applySnapshotTo3D);
 
-    const scenarios = buildGridTourScenarios({
+    const tourActions: GridTourScenarioActions = {
       setViewNoFly(nextView) {
         if (viewRef.current !== nextView) {
           suppressNextViewFlyRef.current = true;
@@ -360,11 +394,15 @@ export function GridStage3D({
       markLoopCompleted() {
         tourCtrlRef.current?.markLoopCompleted();
       },
-    });
+    };
+    tourActionsRef.current = tourActions;
+
+    const scenarios = buildGridTourScenarios(tourActions, localeRef.current);
 
     const tourCtrl = createTourController({
       storageKey: GRID_TOUR_STORAGE_KEY,
       scenarios,
+      locale: localeRef.current,
       initialScenarioId: 'flywheel-loop',
       initialAutoDemo: false,
       isExternalActionBusy: () => tourBridgeRef.current.isActionBusy(),
@@ -451,6 +489,7 @@ export function GridStage3D({
       gridScene.dispose();
       stage.dispose();
       tourCtrlRef.current = null;
+      tourActionsRef.current = null;
       engineRef.current = null;
       gridSceneRef.current = null;
       stageRef.current = null;
@@ -494,6 +533,43 @@ export function GridStage3D({
     gridSceneRef.current?.setTheme(theme);
     engineRef.current?.setMode(themeToVkgMode(theme));
   }, [theme]);
+
+  // 语言实时原地切换（绝不重置相机、查询动画、计时器或重触发导览 autoAction）
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+
+    gridSceneRef.current?.setLocale(locale);
+
+    const engine = engineRef.current;
+    if (engine) {
+      const cfg = buildVkgLayerConfig(snapshotRef.current, themeRef.current, viewRef.current, locale);
+      const overlay = buildQueryOverlay(vkgResultRef.current, snapshotRef.current, locale);
+      const labelMaps = buildQueryOverlayLabelMaps(overlay);
+      const chain = buildSelectionChain(selectedAssetRef.current, snapshotRef.current, locale);
+      const ts = tourStateRef.current;
+      const tourMarker =
+        ts.active && ts.step?.id
+          ? getGridTourCameraMarker(ts.activeScenarioId, ts.step.id, locale)
+          : undefined;
+      engine.refreshLabels({
+        locale,
+        layerLabels: cfg.layerLabels,
+        sources: cfg.sources,
+        classes: cfg.classes,
+        entityLabels: labelMaps.entityLabels,
+        relationLabels: labelMaps.relationLabels,
+        selectionLabel: chain?.label,
+        tourMarker,
+      });
+    }
+
+    const tourCtrl = tourCtrlRef.current;
+    const tourActions = tourActionsRef.current;
+    if (tourCtrl && tourActions) {
+      tourCtrl.setLocale(locale, buildGridTourScenarios(tourActions, locale));
+    }
+  }, [locale]);
 
   // 右侧抽屉展开/收起时同步 engine.setInsets，始终居中避让侧栏与左下角飞轮
   useEffect(() => {
@@ -572,7 +648,7 @@ export function GridStage3D({
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    const chain = buildSelectionChain(selectedAsset, snapshot);
+    const chain = buildSelectionChain(selectedAsset, snapshot, localeRef.current);
     engine.select(chain);
   }, [selectedAsset, snapshot]);
 
@@ -593,9 +669,10 @@ export function GridStage3D({
   };
 
   const handleReplayQuery = () => {
-    if (!queryOverlay || !engineRef.current) return;
+    const overlay = buildQueryOverlay(vkgResultRef.current, snapshotRef.current, localeRef.current);
+    if (!overlay || !engineRef.current) return;
     setPhase(-1);
-    engineRef.current.showQuery(queryOverlay, { replay: true });
+    engineRef.current.showQuery(overlay, { replay: true });
   };
 
   const handleSelectFlywheelStage = (stageKey: VkgFlywheelStage) => {
@@ -649,14 +726,14 @@ export function GridStage3D({
         </div>
 
         {/* 原版 4 阶段查询时间轴进度条（仅在 data-view="layers" 下显示） */}
-        <ol className="steps" aria-label="跨系统实时查询执行阶段">
-          {PHASE_STEPS.map((label, i) => (
+        <ol className="steps" aria-label={t('stage.stepsAria')}>
+          {PHASE_STEP_KEYS.map((key, i) => (
             <li
-              key={label}
+              key={key}
               className={i === phase ? 'is-current' : i < phase ? 'is-done' : undefined}
             >
               <span>{i + 1}</span>
-              {label}
+              {t(key)}
             </li>
           ))}
         </ol>
@@ -666,31 +743,31 @@ export function GridStage3D({
           <button
             type="button"
             className="icon-btn btn-xs"
-            title="复位相机视角"
+            title={t('stage.resetCameraTitle')}
             onClick={handleResetCamera}
           >
             <LocateFixed size={13} />
-            <span>复位视角</span>
+            <span>{t('stage.resetCamera')}</span>
           </button>
           {view === 'layers' && queryOverlay && (
             <button
               type="button"
               className="icon-btn btn-xs"
-              title="重播跨系统实时查询粒子流"
+              title={t('stage.replayQueryTitle')}
               onClick={handleReplayQuery}
             >
               <Play size={12} />
-              <span>重播查询流</span>
+              <span>{t('stage.replayQuery')}</span>
             </button>
           )}
           <button
             type="button"
             className="icon-btn btn-xs"
-            title={isFullscreen ? '退出全屏' : '全屏 3D 沙盘'}
+            title={isFullscreen ? t('stage.fullscreenExitTitle') : t('stage.fullscreenEnterTitle')}
             onClick={toggleFullscreen}
           >
             {isFullscreen ? <Minimize2 size={13} /> : <Expand size={13} />}
-            <span>{isFullscreen ? '退出' : '全屏'}</span>
+            <span>{isFullscreen ? t('stage.fullscreenExit') : t('stage.fullscreenEnter')}</span>
           </button>
         </div>
 
@@ -699,28 +776,28 @@ export function GridStage3D({
           {view === 'physical' ? (
             <>
               <span className="legend-item">
-                <i className="dot dot-cyan" /> 正常 (&lt;70%)
+                <i className="dot dot-cyan" /> {t('stage.legendNormal')}
               </span>
               <span className="legend-item">
-                <i className="dot dot-amber" /> 预警 / 联络
+                <i className="dot dot-amber" /> {t('stage.legendWarn')}
               </span>
               <span className="legend-item">
-                <i className="dot dot-red" /> 过载 / 失电
+                <i className="dot dot-red" /> {t('stage.legendOverload')}
               </span>
               <span className="legend-item">
-                <i className="dot dot-emerald" /> 复电 / 合环 / V2G
+                <i className="dot dot-emerald" /> {t('stage.legendV2g')}
               </span>
             </>
           ) : (
             <>
               <span className="legend-item">
-                <i className="swatch swatch-onto" /> 业务规则与概念
+                <i className="swatch swatch-onto" /> {t('stage.legendOnto')}
               </span>
               <span className="legend-item">
-                <i className="swatch swatch-graph" /> 虚拟一张图（白环=跨库融合）
+                <i className="swatch swatch-graph" /> {t('stage.legendGraph')}
               </span>
               <span className="legend-item">
-                <i className="swatch swatch-map" /> 跨系统语义翻译
+                <i className="swatch swatch-map" /> {t('stage.legendMap')}
               </span>
             </>
           )}
@@ -743,7 +820,7 @@ export function GridStage3D({
                 type="button"
                 className="close-btn"
                 onClick={() => setVkgInfoTarget(null)}
-                aria-label="关闭架构说明"
+                aria-label={t('stage.closeInfoAria')}
               >
                 <X size={14} />
               </button>
@@ -767,18 +844,24 @@ export function GridStage3D({
                 <div>
                   <span className="inspector-tag">
                     {selectedAsset.kind === 'bus'
-                      ? `配电母线 · ${selectedAsset.data.cim_mrid}`
+                      ? t('stage.assetBusTag', { mrid: selectedAsset.data.cim_mrid })
                       : selectedAsset.kind === 'line'
-                        ? `配电线路 · ${selectedAsset.data.cim_mrid}`
-                        : `V2G 充电站 · ${selectedAsset.data.hub_id}`}
+                        ? t('stage.assetLineTag', { mrid: selectedAsset.data.cim_mrid })
+                        : t('stage.assetV2gTag', { hubId: selectedAsset.data.hub_id })}
                   </span>
-                  <h4>{selectedAsset.data.name}</h4>
+                  <h4>
+                    {selectedAsset.kind === 'bus'
+                      ? formatBusName(selectedAsset.data, locale)
+                      : selectedAsset.kind === 'line'
+                        ? formatLineName(selectedAsset.data, locale)
+                        : formatV2GHubName(selectedAsset.data, locale)}
+                  </h4>
                 </div>
                 <button
                   type="button"
                   className="close-btn"
                   onClick={() => onSelectAsset(null)}
-                  aria-label="关闭属性卡"
+                  aria-label={t('stage.closeAssetAria')}
                 >
                   <X size={14} />
                 </button>
@@ -787,25 +870,25 @@ export function GridStage3D({
               {selectedAsset.kind === 'bus' && (
                 <dl className="inspector-kv">
                   <div>
-                    <dt>重点单位</dt>
-                    <dd>{selectedAsset.data.customer_name}</dd>
+                    <dt>{t('stage.assetCustomer')}</dt>
+                    <dd>{formatCustomerName(selectedAsset.data, locale)}</dd>
                   </div>
                   <div>
-                    <dt>保电等级</dt>
+                    <dt>{t('stage.assetTier')}</dt>
                     <dd>
                       {selectedAsset.data.load_tier === 0
-                        ? '主变电源'
+                        ? t('stage.assetTierSubstation')
                         : selectedAsset.data.load_tier === 1
-                          ? '一级保电负荷'
-                          : `Tier-${selectedAsset.data.load_tier}`}
+                          ? t('stage.assetTier1')
+                          : t('stage.assetTierN', { tier: selectedAsset.data.load_tier })}
                     </dd>
                   </div>
                   <div>
-                    <dt>实时电压</dt>
+                    <dt>{t('stage.assetVoltage')}</dt>
                     <dd className={selectedAsset.data.vm_pu < 0.93 ? 'txt-red' : 'txt-emerald'}>
                       {selectedAsset.data.is_energized
                         ? `${selectedAsset.data.vm_pu.toFixed(4)} p.u.`
-                        : '0.0000 p.u. (失电)'}
+                        : t('stage.assetOutage')}
                     </dd>
                   </div>
                 </dl>
@@ -815,14 +898,14 @@ export function GridStage3D({
                 <>
                   <dl className="inspector-kv">
                     <div>
-                      <dt>起止节点</dt>
+                      <dt>{t('stage.assetEndpoints')}</dt>
                       <dd>
                         B{String(selectedAsset.data.from_bus_id).padStart(2, '0')} ↔ B
                         {String(selectedAsset.data.to_bus_id).padStart(2, '0')}
                       </dd>
                     </div>
                     <div>
-                      <dt>当前状态</dt>
+                      <dt>{t('stage.assetStatus')}</dt>
                       <dd
                         className={
                           selectedAsset.data.line_status === 'FAULT_TRIP' ||
@@ -835,11 +918,15 @@ export function GridStage3D({
                                 : 'txt-cyan'
                         }
                       >
-                        {selectedAsset.data.line_status} ({selectedAsset.data.is_closed ? '合' : '分'})
+                        {selectedAsset.data.line_status} (
+                        {selectedAsset.data.is_closed
+                          ? t('stage.assetClosed')
+                          : t('stage.assetOpen')}
+                        )
                       </dd>
                     </div>
                     <div>
-                      <dt>实时负载率</dt>
+                      <dt>{t('stage.assetLoading')}</dt>
                       <dd>{selectedAsset.data.loading_percent.toFixed(2)}%</dd>
                     </div>
                   </dl>
@@ -851,7 +938,9 @@ export function GridStage3D({
                         onQuickActionTie(selectedAsset.data.line_id, !selectedAsset.data.is_closed)
                       }
                     >
-                      {selectedAsset.data.is_closed ? '断开该联络开关' : '通过红线尝试合环转供'}
+                      {selectedAsset.data.is_closed
+                        ? t('stage.tieOpenAction')
+                        : t('stage.tieCloseAction')}
                     </button>
                   )}
                 </>
@@ -860,20 +949,27 @@ export function GridStage3D({
               {selectedAsset.kind === 'v2g' && (
                 <dl className="inspector-kv">
                   <div>
-                    <dt>挂接节点</dt>
+                    <dt>{t('stage.v2gBus')}</dt>
                     <dd>
                       B{String(selectedAsset.data.connected_bus_id).padStart(2, '0')} (
-                      {selectedAsset.data.customer_name})
+                      {formatCustomerName(
+                        {
+                          bus_id: selectedAsset.data.connected_bus_id,
+                          customer_name: selectedAsset.data.customer_name,
+                        },
+                        locale,
+                      )}
+                      )
                     </dd>
                   </div>
                   <div>
-                    <dt>电池电量 (≥20%)</dt>
+                    <dt>{t('stage.v2gSoc')}</dt>
                     <dd className={selectedAsset.data.soc_percent < 20 ? 'txt-red' : 'txt-emerald'}>
                       {selectedAsset.data.soc_percent.toFixed(1)}%
                     </dd>
                   </div>
                   <div>
-                    <dt>反向放电功率</dt>
+                    <dt>{t('stage.v2gDischarge')}</dt>
                     <dd>
                       {selectedAsset.data.current_discharge_mw.toFixed(2)} /{' '}
                       {selectedAsset.data.max_discharge_mw.toFixed(2)} MW
@@ -889,7 +985,7 @@ export function GridStage3D({
                   onClick={() => onViewChange('layers')}
                 >
                   <Layers size={12} />
-                  <span>展开架构分层查看跨库对应链</span>
+                  <span>{t('stage.expandLayers')}</span>
                 </button>
               )}
             </aside>

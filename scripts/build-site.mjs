@@ -7,21 +7,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEMOS_DIR = path.join(REPO_ROOT, 'demos');
 const SITE_DIST_DIR = path.join(REPO_ROOT, 'site-dist');
+const VKG_I18N_BROWSER_ENTRY = path.join(REPO_ROOT, 'packages', 'vkg-i18n', 'src', 'index.js');
 const GITHUB_REPO_URL = 'https://github.com/VKG-Is-All-You-Need/vkg-public-demos';
 
-const REQUIRED_FIELDS = [
-  'slug',
-  'title',
-  'subtitle',
-  'domain',
-  'description',
-  'tags',
-  'engines',
-  'highlights',
-  'order',
-  'hasBackend',
-  'defaultMode',
-];
+const REQUIRED_TOP_FIELDS = ['slug', 'order', 'hasBackend', 'defaultMode', 'i18n'];
+const REQUIRED_LOCALE_STRING_FIELDS = ['title', 'subtitle', 'domain', 'description'];
+const REQUIRED_LOCALE_ARRAY_FIELDS = ['tags', 'engines', 'highlights'];
+const CJK_REGEX = /[\u4e00-\u9fff]/;
 
 function escapeHtml(text) {
   return String(text)
@@ -32,28 +24,64 @@ function escapeHtml(text) {
     .replaceAll("'", '&#39;');
 }
 
+function safeJsonSerialize(value) {
+  return JSON.stringify(value)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e')
+    .replaceAll('&', '\\u0026')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+}
+
+function renderCodeTicksHtml(text) {
+  const parts = String(text).split(/`([^`]+)`/g);
+  return parts
+    .map((part, idx) => (idx % 2 === 1 ? `<code>${escapeHtml(part)}</code>` : escapeHtml(part)))
+    .join('');
+}
+
+function validateLocaleManifestBlock(block, locale, dirName) {
+  if (!block || typeof block !== 'object' || Array.isArray(block)) {
+    throw new Error(`demos/${dirName}/demo.json "i18n.${locale}" must be an object`);
+  }
+  for (const strField of REQUIRED_LOCALE_STRING_FIELDS) {
+    if (typeof block[strField] !== 'string' || block[strField].trim().length === 0) {
+      throw new Error(
+        `demos/${dirName}/demo.json "i18n.${locale}.${strField}" must be a non-empty string`,
+      );
+    }
+    if (locale === 'en' && CJK_REGEX.test(block[strField])) {
+      throw new Error(
+        `demos/${dirName}/demo.json "i18n.en.${strField}" contains untranslated CJK characters`,
+      );
+    }
+  }
+  for (const arrField of REQUIRED_LOCALE_ARRAY_FIELDS) {
+    if (
+      !Array.isArray(block[arrField]) ||
+      block[arrField].length === 0 ||
+      block[arrField].some((item) => typeof item !== 'string' || item.trim().length === 0)
+    ) {
+      throw new Error(
+        `demos/${dirName}/demo.json "i18n.${locale}.${arrField}" must be a non-empty string array`,
+      );
+    }
+    if (locale === 'en' && block[arrField].some((item) => CJK_REGEX.test(item))) {
+      throw new Error(
+        `demos/${dirName}/demo.json "i18n.en.${arrField}" contains untranslated CJK characters`,
+      );
+    }
+  }
+}
+
 function validateManifest(raw, dirName) {
-  for (const field of REQUIRED_FIELDS) {
+  for (const field of REQUIRED_TOP_FIELDS) {
     if (!(field in raw)) {
       throw new Error(`demos/${dirName}/demo.json is missing required field "${field}"`);
     }
   }
   if (typeof raw.slug !== 'string' || raw.slug !== dirName) {
     throw new Error(`demos/${dirName}/demo.json "slug" must match folder name "${dirName}"`);
-  }
-  for (const strField of ['title', 'subtitle', 'domain', 'description']) {
-    if (typeof raw[strField] !== 'string' || raw[strField].trim().length === 0) {
-      throw new Error(`demos/${dirName}/demo.json "${strField}" must be a non-empty string`);
-    }
-  }
-  for (const arrField of ['tags', 'engines', 'highlights']) {
-    if (
-      !Array.isArray(raw[arrField]) ||
-      raw[arrField].length === 0 ||
-      raw[arrField].some((item) => typeof item !== 'string' || item.trim().length === 0)
-    ) {
-      throw new Error(`demos/${dirName}/demo.json "${arrField}" must be a non-empty string array`);
-    }
   }
   if (typeof raw.order !== 'number' || !Number.isFinite(raw.order)) {
     throw new Error(`demos/${dirName}/demo.json "order" must be a finite number`);
@@ -64,6 +92,11 @@ function validateManifest(raw, dirName) {
   if (raw.defaultMode !== 'static' && raw.defaultMode !== 'http') {
     throw new Error(`demos/${dirName}/demo.json "defaultMode" must be "static" or "http"`);
   }
+  if (!raw.i18n || typeof raw.i18n !== 'object' || Array.isArray(raw.i18n)) {
+    throw new Error(`demos/${dirName}/demo.json "i18n" must be an object with "zh" and "en"`);
+  }
+  validateLocaleManifestBlock(raw.i18n.zh, 'zh', dirName);
+  validateLocaleManifestBlock(raw.i18n.en, 'en', dirName);
 }
 
 export function discoverDemos() {
@@ -90,7 +123,41 @@ export function discoverDemos() {
 
     const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     validateManifest(raw, entry.name);
-    manifests.push(raw);
+
+    // Derive legacy top-level English display fields alongside full i18n object for compatibility.
+    manifests.push({
+      slug: raw.slug,
+      order: raw.order,
+      hasBackend: raw.hasBackend,
+      defaultMode: raw.defaultMode,
+      title: raw.i18n.en.title,
+      subtitle: raw.i18n.en.subtitle,
+      domain: raw.i18n.en.domain,
+      description: raw.i18n.en.description,
+      tags: [...raw.i18n.en.tags],
+      engines: [...raw.i18n.en.engines],
+      highlights: [...raw.i18n.en.highlights],
+      i18n: {
+        zh: {
+          title: raw.i18n.zh.title,
+          subtitle: raw.i18n.zh.subtitle,
+          domain: raw.i18n.zh.domain,
+          description: raw.i18n.zh.description,
+          tags: [...raw.i18n.zh.tags],
+          engines: [...raw.i18n.zh.engines],
+          highlights: [...raw.i18n.zh.highlights],
+        },
+        en: {
+          title: raw.i18n.en.title,
+          subtitle: raw.i18n.en.subtitle,
+          domain: raw.i18n.en.domain,
+          description: raw.i18n.en.description,
+          tags: [...raw.i18n.en.tags],
+          engines: [...raw.i18n.en.engines],
+          highlights: [...raw.i18n.en.highlights],
+        },
+      },
+    });
   }
 
   if (manifests.length === 0) {
@@ -110,63 +177,196 @@ function buildDemoWorkspace(slug) {
   });
 }
 
+function buildPortalCopy(demoCount) {
+  return {
+    zh: {
+      pageTitle: 'VKG 工业数字孪生演示平台 · 浏览器原生虚拟知识图谱与动态本体',
+      brandName: 'VKG 工业数字孪生演示',
+      themeDark: '深色主题',
+      themeLight: '浅色主题',
+      themeAriaLabel: '切换页面深浅色主题',
+      githubRepo: 'GitHub 仓库',
+      eyebrow: '100% 浏览器原生 WASM · 零后端依赖',
+      heroTitle: '面向工业运维的虚拟知识图谱与动态本体',
+      heroLead: `直接在浏览器中体验 ${demoCount} 套交互式 3D 工业数字孪生系统：内置真实 PostgreSQL（PGlite WASM）、PostGIS 与 EPANET 物理/空间求解引擎、Ontop 预编译 OBDA SQL 改写、事务内 W3C SHACL 安全护栏、SHA-256 PROV-O 操作审计链以及 \`v1.0 → v1.1\` 在线本体演化。`,
+      arch: [
+        {
+          title: '1. 零拷贝多 Schema 数据源',
+          desc: 'PGlite 0.6.1（含 PostGIS 3.7 WASM）在浏览器内存中运行多套隔离的业务 Schema。',
+        },
+        {
+          title: '2. Ontop 预编译 OBDA 与 3D 分层',
+          desc: '交互式 Three.js 四层架构全景贯通 本体层 → 虚拟知识图谱 → R2RML 映射 → 源 SQL。',
+        },
+        {
+          title: '3. 事务内 W3C SHACL 安全护栏',
+          desc: '`shacl-engine` 在事务 `tx` 内实时校验拟执行动作，违规即刻触发自动回滚。',
+        },
+        {
+          title: '4. PROV-O 审计回滚与在线演进',
+          desc: '`@noble/hashes` SHA-256 哈希链支持行版本一键撤回，以及 `v1.1` 新源热接入。',
+        },
+      ],
+      sectionTitle: `交互式工业场景（${demoCount}）`,
+      sectionSubtitle:
+        "支持任意子路径静态托管（`base: './'`）· 可选 `VITE_RUNTIME_MODE=http` Docker 后端栈",
+      standardsLabel: '语义标准与协议',
+      enginesLabel: '浏览器引擎栈',
+      modeWasm: '浏览器原生 WASM',
+      modeSim: '浏览器原生 3D 仿真',
+      modeHttp: 'HTTP 后端模式',
+      launchDemo: '启动交互式 3D 演示',
+      docsOntology: '文档与本体规范',
+      extendTitle: '可扩展 Monorepo 架构契约',
+      extendDesc:
+        '所有演示均通过 npm workspaces 共享 `packages/vkg-3d-layers`、`packages/vkg-browser-runtime` 与 `packages/vkg-i18n`。新增包含 `demo.json`、`README.md` 与 `web/` 的场景目录后即可自动构建发现：',
+      extendSnippet: `demos/<new-slug>/
+├── demo.json     # 由 scripts/build-site.mjs 动态发现的双语清单
+├── README.md     # 静态快速上手 + 可选 HTTP 模式说明
+└── web/          # 采用 base: './' 与共享 workspace 包的 Vite 应用
+npm run build:site`,
+      footerLicensePrefix: '基于 ',
+      footerLicenseLink: 'Apache-2.0',
+      footerLicenseMid: ' 开源协议发布 · ',
+      footerNoticesLink: '第三方开源声明',
+      footerLicenseSuffix: '（水务场景 PostGIS WASM 包采用 GPL-2.0-or-later）',
+    },
+    en: {
+      pageTitle: 'VKG Industrial Demos · Browser-Native Virtual Knowledge Graph & Dynamic Ontology',
+      brandName: 'VKG Industrial Demos',
+      themeDark: 'Theme: Dark',
+      themeLight: 'Theme: Light',
+      themeAriaLabel: 'Toggle color theme',
+      githubRepo: 'GitHub Repository',
+      eyebrow: '100% Browser-Native WASM · Zero Backend Required',
+      heroTitle: 'Virtual Knowledge Graphs & Dynamic Ontology for Industrial Operations',
+      heroLead: `Explore ${demoCount} interactive 3D industrial twins running real PostgreSQL (PGlite WASM), PostGIS & EPANET physics/spatial engines, precompiled Ontop OBDA SQL rewrites, in-transaction W3C SHACL safety guardrails, SHA-256 PROV-O audit chains, and live \`v1.0 → v1.1\` schema evolution directly in your browser.`,
+      arch: [
+        {
+          title: '1. Zero-Copy Multi-Schema Sources',
+          desc: 'PGlite 0.6.1 (+ PostGIS 3.7 WASM) models isolated enterprise schemas in browser memory.',
+        },
+        {
+          title: '2. Precompiled Ontop OBDA & 3D Layers',
+          desc: 'Interactive Three.js 4-layer stack traces Ontology → Virtual KG → R2RML Mapping → Source SQL.',
+        },
+        {
+          title: '3. Transactional SHACL Guardrails',
+          desc: '`shacl-engine` validates proposed actions inside `tx`; violations trigger instant rollback.',
+        },
+        {
+          title: '4. PROV-O Audit & Live Evolution',
+          desc: '`@noble/hashes` SHA-256 hash chain with row-version undo and live `v1.1` onboarding.',
+        },
+      ],
+      sectionTitle: `Interactive Scenarios (${demoCount})`,
+      sectionSubtitle:
+        "Static subpath-safe bundles (`base: './'`) · Optional `VITE_RUNTIME_MODE=http` Docker stack",
+      standardsLabel: 'Standards',
+      enginesLabel: 'Browser Engines',
+      modeWasm: 'Browser-Native WASM',
+      modeSim: 'Browser-Native 3D Sim',
+      modeHttp: 'HTTP Mode',
+      launchDemo: 'Launch Interactive 3D Demo',
+      docsOntology: 'Docs & Ontology',
+      extendTitle: 'Extensible Monorepo Contract',
+      extendDesc:
+        'All demos share `packages/vkg-3d-layers`, `packages/vkg-browser-runtime`, and `packages/vkg-i18n` via npm workspaces. Add a new scenario directory with `demo.json`, `README.md`, and `web/`, then rebuild:',
+      extendSnippet: `demos/<new-slug>/
+├── demo.json     # bilingual manifest discovered dynamically by scripts/build-site.mjs
+├── README.md     # static quickstart + optional http mode docs
+└── web/          # Vite app using base: './' and workspace packages
+npm run build:site`,
+      footerLicensePrefix: 'Licensed under ',
+      footerLicenseLink: 'Apache-2.0',
+      footerLicenseMid: ' · ',
+      footerNoticesLink: 'Third-Party Notices',
+      footerLicenseSuffix: ' (Water PostGIS WASM bundle under GPL-2.0-or-later)',
+    },
+  };
+}
+
+function getDemoModeKey(demo) {
+  if (demo.defaultMode === 'static') {
+    return demo.hasBackend ? 'modeWasm' : 'modeSim';
+  }
+  return 'modeHttp';
+}
+
 function renderPortalHtml(demos) {
+  const portalCopy = buildPortalCopy(demos.length);
+  const zhCopy = portalCopy.zh;
+
   const cardsHtml = demos
     .map((demo, idx) => {
-      const tagsHtml = demo.tags
+      const zhDemo = demo.i18n.zh;
+      const tagsHtml = zhDemo.tags
         .map((t) => `<span class="chip chip-tag">${escapeHtml(t)}</span>`)
         .join('');
-      const enginesHtml = demo.engines
+      const enginesHtml = zhDemo.engines
         .map((e) => `<span class="chip chip-engine">${escapeHtml(e)}</span>`)
         .join('');
-      const highlightsHtml = demo.highlights
-        .map((h) => `<li>${escapeHtml(h)}</li>`)
-        .join('');
+      const highlightsHtml = zhDemo.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('');
       const num = String(idx + 1).padStart(2, '0');
-      const modeText =
-        demo.defaultMode === 'static'
-          ? demo.hasBackend
-            ? 'Browser-Native WASM'
-            : 'Browser-Native 3D Sim'
-          : 'HTTP Mode';
+      const modeText = zhCopy[getDemoModeKey(demo)];
 
       return `
-        <article class="demo-card" data-demo-slug="${escapeHtml(demo.slug)}">
+        <article class="demo-card" data-demo-slug="${escapeHtml(demo.slug)}" data-demo-num="${num}">
           <div class="card-top">
-            <span class="domain-badge">${num} · ${escapeHtml(demo.domain)}</span>
+            <span class="domain-badge">${num} · ${escapeHtml(zhDemo.domain)}</span>
             <span class="mode-badge">${escapeHtml(modeText)}</span>
           </div>
-          <h2 class="card-title">${escapeHtml(demo.title)}</h2>
-          <p class="card-subtitle">${escapeHtml(demo.subtitle)}</p>
-          <p class="card-desc">${escapeHtml(demo.description)}</p>
+          <h2 class="card-title">${escapeHtml(zhDemo.title)}</h2>
+          <p class="card-subtitle">${escapeHtml(zhDemo.subtitle)}</p>
+          <p class="card-desc">${escapeHtml(zhDemo.description)}</p>
           <ul class="card-highlights">${highlightsHtml}</ul>
           <div class="chip-section">
-            <span class="chip-label">Standards</span>
-            <div class="chip-row">${tagsHtml}</div>
+            <span class="chip-label" data-chip-label="standards">${escapeHtml(zhCopy.standardsLabel)}</span>
+            <div class="chip-row chip-row-tags">${tagsHtml}</div>
           </div>
           <div class="chip-section">
-            <span class="chip-label">Browser Engines</span>
-            <div class="chip-row">${enginesHtml}</div>
+            <span class="chip-label" data-chip-label="engines">${escapeHtml(zhCopy.enginesLabel)}</span>
+            <div class="chip-row chip-row-engines">${enginesHtml}</div>
           </div>
           <div class="card-actions">
-            <a class="btn-launch" href="./${escapeHtml(demo.slug)}/">
-              Launch Interactive 3D Demo
+            <a class="btn-launch" href="./${escapeHtml(demo.slug)}/?lang=zh">
+              <span class="btn-launch-label">${escapeHtml(zhCopy.launchDemo)}</span>
               <span aria-hidden="true">→</span>
             </a>
             <a class="btn-source" href="${GITHUB_REPO_URL}/tree/main/demos/${escapeHtml(demo.slug)}" target="_blank" rel="noreferrer">
-              Docs &amp; Ontology
+              ${escapeHtml(zhCopy.docsOntology)}
             </a>
           </div>
         </article>`;
     })
     .join('\n');
 
+  const archHtml = zhCopy.arch
+    .map(
+      (item, idx) => `
+          <div class="arch-pill" data-arch-idx="${idx}">
+            <strong>${escapeHtml(item.title)}</strong>
+            <span>${renderCodeTicksHtml(item.desc)}</span>
+          </div>`,
+    )
+    .join('\n');
+
+  const embeddedPayload = {
+    copy: portalCopy,
+    demos: demos.map((d, idx) => ({
+      slug: d.slug,
+      num: String(idx + 1).padStart(2, '0'),
+      modeKey: getDemoModeKey(d),
+      i18n: d.i18n,
+    })),
+  };
+
   return `<!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VKG Industrial Demos · Browser-Native Virtual Knowledge Graph &amp; Dynamic Ontology</title>
+    <title>${escapeHtml(zhCopy.pageTitle)}</title>
     <link
       rel="icon"
       type="image/svg+xml"
@@ -255,6 +455,7 @@ function renderPortalHtml(demos) {
         display: flex;
         align-items: center;
         gap: 0.65rem;
+        flex-wrap: wrap;
       }
 
       .btn-ghost {
@@ -276,6 +477,13 @@ function renderPortalHtml(demos) {
       .btn-ghost:hover {
         border-color: var(--line-strong);
         transform: translateY(-1px);
+      }
+
+      .btn-lang {
+        border-color: var(--line-strong);
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
       }
 
       .hero {
@@ -579,53 +787,48 @@ function renderPortalHtml(demos) {
     <header class="container topbar">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
-        <span>VKG Industrial Demos</span>
+        <span id="brand-name">${escapeHtml(zhCopy.brandName)}</span>
       </div>
       <div class="topbar-actions">
-        <button id="theme-toggle" class="btn-ghost" type="button" aria-label="Toggle color theme">
-          Theme: Dark
+        <button
+          id="lang-toggle"
+          class="btn-ghost btn-lang"
+          type="button"
+          data-lang-toggle
+          aria-pressed="false"
+          aria-label="切换为英文界面"
+        >
+          中文 · EN
         </button>
-        <a class="btn-ghost" href="${GITHUB_REPO_URL}" target="_blank" rel="noreferrer">
-          GitHub Repository
+        <button
+          id="theme-toggle"
+          class="btn-ghost"
+          type="button"
+          aria-label="${escapeHtml(zhCopy.themeAriaLabel)}"
+        >
+          ${escapeHtml(zhCopy.themeDark)}
+        </button>
+        <a id="github-link" class="btn-ghost" href="${GITHUB_REPO_URL}" target="_blank" rel="noreferrer">
+          ${escapeHtml(zhCopy.githubRepo)}
         </a>
       </div>
     </header>
 
     <main class="container">
       <section class="hero">
-        <span class="eyebrow">100% Browser-Native WASM · Zero Backend Required</span>
-        <h1>Virtual Knowledge Graphs &amp; Dynamic Ontology for Industrial Operations</h1>
-        <p class="hero-lead">
-          Explore ${demos.length} interactive 3D industrial twins running real PostgreSQL (PGlite WASM),
-          PostGIS &amp; EPANET physics/spatial engines, precompiled Ontop OBDA SQL rewrites,
-          in-transaction W3C SHACL safety guardrails, SHA-256 PROV-O audit chains, and live
-          <code>v1.0 → v1.1</code> schema evolution directly in your browser.
-        </p>
+        <span id="hero-eyebrow" class="eyebrow">${escapeHtml(zhCopy.eyebrow)}</span>
+        <h1 id="hero-title">${escapeHtml(zhCopy.heroTitle)}</h1>
+        <p id="hero-lead" class="hero-lead">${renderCodeTicksHtml(zhCopy.heroLead)}</p>
 
         <div class="arch-strip">
-          <div class="arch-pill">
-            <strong>1. Zero-Copy Multi-Schema Sources</strong>
-            <span>PGlite 0.6.1 (+ PostGIS 3.7 WASM) models isolated enterprise schemas in browser memory.</span>
-          </div>
-          <div class="arch-pill">
-            <strong>2. Precompiled Ontop OBDA &amp; 3D Layers</strong>
-            <span>Interactive Three.js 4-layer stack traces Ontology → R2RML Mapping → VKG → Source SQL.</span>
-          </div>
-          <div class="arch-pill">
-            <strong>3. Transactional SHACL Guardrails</strong>
-            <span><code>shacl-engine</code> validates proposed actions inside <code>tx</code>; violations trigger instant rollback.</span>
-          </div>
-          <div class="arch-pill">
-            <strong>4. PROV-O Audit &amp; Live Evolution</strong>
-            <span><code>@noble/hashes</code> SHA-256 hash chain with row-version undo and live <code>v1.1</code> onboarding.</span>
-          </div>
+${archHtml}
         </div>
       </section>
 
       <section>
         <div class="section-head">
-          <h2>Interactive Scenarios (${demos.length})</h2>
-          <p>Static subpath-safe bundles (<code>base: './'</code>) · Optional <code>VITE_RUNTIME_MODE=http</code> Docker stack</p>
+          <h2 id="section-title">${escapeHtml(zhCopy.sectionTitle)}</h2>
+          <p id="section-subtitle">${renderCodeTicksHtml(zhCopy.sectionSubtitle)}</p>
         </div>
         <div class="demo-grid">
           ${cardsHtml}
@@ -633,52 +836,195 @@ function renderPortalHtml(demos) {
       </section>
 
       <section class="extend-card">
-        <h3>Extensible Monorepo Contract</h3>
-        <p>
-          All demos share <code>packages/vkg-3d-layers</code> and <code>packages/vkg-browser-runtime</code> via npm workspaces.
-          Add a new scenario directory with <code>demo.json</code>, <code>README.md</code>, and <code>web/</code>, then rebuild:
-        </p>
-        <pre>demos/&lt;new-slug&gt;/
-├── demo.json     # manifest discovered dynamically by scripts/build-site.mjs
-├── README.md     # static quickstart + optional http mode docs
-└── web/          # Vite app using base: './' and workspace packages
-npm run build:site</pre>
+        <h3 id="extend-title">${escapeHtml(zhCopy.extendTitle)}</h3>
+        <p id="extend-desc">${renderCodeTicksHtml(zhCopy.extendDesc)}</p>
+        <pre id="extend-snippet">${escapeHtml(zhCopy.extendSnippet)}</pre>
       </section>
     </main>
 
     <footer class="container">
-      <div>
-        Licensed under <a href="./LICENSE">Apache-2.0</a> ·
-        <a href="./THIRD_PARTY_NOTICES.md">Third-Party Notices</a> (Water PostGIS WASM bundle under GPL-2.0-or-later)
+      <div id="footer-license">
+        <span>${escapeHtml(zhCopy.footerLicensePrefix)}</span><a id="footer-license-link" href="./LICENSE">${escapeHtml(zhCopy.footerLicenseLink)}</a><span>${escapeHtml(zhCopy.footerLicenseMid)}</span><a id="footer-notices-link" href="./THIRD_PARTY_NOTICES.md">${escapeHtml(zhCopy.footerNoticesLink)}</a><span>${escapeHtml(zhCopy.footerLicenseSuffix)}</span>
       </div>
       <div>
         <a href="${GITHUB_REPO_URL}" target="_blank" rel="noreferrer">${GITHUB_REPO_URL}</a>
       </div>
     </footer>
 
-    <script>
-      (function () {
-        var root = document.documentElement;
-        var btn = document.getElementById('theme-toggle');
-        var key = 'vkg-portal-theme';
-        function apply(theme) {
-          root.setAttribute('data-theme', theme);
-          if (btn) btn.textContent = theme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+    <script id="vkg-portal-data" type="application/json">${safeJsonSerialize(embeddedPayload)}</script>
+    <script type="module">
+      import {
+        buildDemoHref,
+        getLocale,
+        getLocaleToggleMeta,
+        initLocale,
+        subscribeLocale,
+        syncDocumentLocale,
+        toggleLocale,
+      } from './vkg-i18n.js';
+
+      const dataEl = document.getElementById('vkg-portal-data');
+      const payload = JSON.parse(dataEl ? dataEl.textContent || '{}' : '{}');
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('theme-toggle');
+      const langBtn = document.getElementById('lang-toggle');
+      const THEME_KEY = 'vkg-portal-theme';
+
+      function setInlineCodeText(el, text) {
+        if (!el) return;
+        const parts = String(text || '').split(/\`([^\`]+)\`/g);
+        el.replaceChildren();
+        parts.forEach((part, idx) => {
+          if (idx % 2 === 1) {
+            const code = document.createElement('code');
+            code.textContent = part;
+            el.appendChild(code);
+          } else if (part.length > 0) {
+            el.appendChild(document.createTextNode(part));
+          }
+        });
+      }
+
+      function syncThemeButton(locale) {
+        if (!themeBtn) return;
+        const copy = payload.copy[locale] || payload.copy.zh;
+        const isDark = root.getAttribute('data-theme') !== 'light';
+        themeBtn.textContent = isDark ? copy.themeDark : copy.themeLight;
+        themeBtn.setAttribute('aria-label', copy.themeAriaLabel);
+      }
+
+      function applyTheme(theme) {
+        root.setAttribute('data-theme', theme);
+        syncThemeButton(getLocale());
+      }
+
+      function renderChips(container, items, className) {
+        if (!container) return;
+        container.replaceChildren();
+        for (const item of items) {
+          const span = document.createElement('span');
+          span.className = className;
+          span.textContent = item;
+          container.appendChild(span);
         }
-        try {
-          var saved = localStorage.getItem(key);
-          if (saved === 'light' || saved === 'dark') apply(saved);
-        } catch (e) {}
-        if (btn) {
-          btn.addEventListener('click', function () {
-            var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-            apply(next);
-            try {
-              localStorage.setItem(key, next);
-            } catch (e) {}
-          });
+      }
+
+      function applyLocale(locale) {
+        const copy = payload.copy[locale] || payload.copy.zh;
+        const toggleMeta = getLocaleToggleMeta(locale);
+        syncDocumentLocale(locale, { title: copy.pageTitle });
+
+        if (langBtn) {
+          langBtn.textContent = toggleMeta.label;
+          langBtn.setAttribute('aria-label', toggleMeta.ariaLabel);
+          langBtn.setAttribute('aria-pressed', String(toggleMeta.ariaPressed));
         }
-      })();
+
+        const setText = (id, value) => {
+          const node = document.getElementById(id);
+          if (node) node.textContent = value;
+        };
+
+        setText('brand-name', copy.brandName);
+        setText('github-link', copy.githubRepo);
+        setText('hero-eyebrow', copy.eyebrow);
+        setText('hero-title', copy.heroTitle);
+        setInlineCodeText(document.getElementById('hero-lead'), copy.heroLead);
+        setText('section-title', copy.sectionTitle);
+        setInlineCodeText(document.getElementById('section-subtitle'), copy.sectionSubtitle);
+        setText('extend-title', copy.extendTitle);
+        setInlineCodeText(document.getElementById('extend-desc'), copy.extendDesc);
+        setText('extend-snippet', copy.extendSnippet);
+
+        document.querySelectorAll('.arch-pill[data-arch-idx]').forEach((pill) => {
+          const idx = Number(pill.getAttribute('data-arch-idx'));
+          const item = copy.arch[idx];
+          if (!item) return;
+          const strong = pill.querySelector('strong');
+          const span = pill.querySelector('span');
+          if (strong) strong.textContent = item.title;
+          setInlineCodeText(span, item.desc);
+        });
+
+        const footerLicense = document.getElementById('footer-license');
+        if (footerLicense) {
+          const spans = footerLicense.querySelectorAll('span');
+          if (spans[0]) spans[0].textContent = copy.footerLicensePrefix;
+          if (spans[1]) spans[1].textContent = copy.footerLicenseMid;
+          if (spans[2]) spans[2].textContent = copy.footerLicenseSuffix;
+          setText('footer-license-link', copy.footerLicenseLink);
+          setText('footer-notices-link', copy.footerNoticesLink);
+        }
+
+        for (const demo of payload.demos || []) {
+          const card = document.querySelector(\`.demo-card[data-demo-slug="\${demo.slug}"]\`);
+          if (!card) continue;
+          const locData = demo.i18n[locale] || demo.i18n.zh;
+          const domainBadge = card.querySelector('.domain-badge');
+          const modeBadge = card.querySelector('.mode-badge');
+          const titleEl = card.querySelector('.card-title');
+          const subtitleEl = card.querySelector('.card-subtitle');
+          const descEl = card.querySelector('.card-desc');
+          const highlightsEl = card.querySelector('.card-highlights');
+          const standardsLabel = card.querySelector('[data-chip-label="standards"]');
+          const enginesLabel = card.querySelector('[data-chip-label="engines"]');
+          const launchLink = card.querySelector('.btn-launch');
+          const launchLabel = card.querySelector('.btn-launch-label');
+          const sourceLink = card.querySelector('.btn-source');
+
+          if (domainBadge) domainBadge.textContent = \`\${demo.num} · \${locData.domain}\`;
+          if (modeBadge) modeBadge.textContent = copy[demo.modeKey] || '';
+          if (titleEl) titleEl.textContent = locData.title;
+          if (subtitleEl) subtitleEl.textContent = locData.subtitle;
+          if (descEl) descEl.textContent = locData.description;
+          if (highlightsEl) {
+            highlightsEl.replaceChildren();
+            for (const h of locData.highlights) {
+              const li = document.createElement('li');
+              li.textContent = h;
+              highlightsEl.appendChild(li);
+            }
+          }
+          if (standardsLabel) standardsLabel.textContent = copy.standardsLabel;
+          if (enginesLabel) enginesLabel.textContent = copy.enginesLabel;
+          renderChips(card.querySelector('.chip-row-tags'), locData.tags, 'chip chip-tag');
+          renderChips(card.querySelector('.chip-row-engines'), locData.engines, 'chip chip-engine');
+          if (launchLabel) launchLabel.textContent = copy.launchDemo;
+          if (launchLink) launchLink.setAttribute('href', buildDemoHref(demo.slug, locale));
+          if (sourceLink) sourceLink.textContent = copy.docsOntology;
+        }
+
+        syncThemeButton(locale);
+      }
+
+      try {
+        const savedTheme = localStorage.getItem(THEME_KEY);
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+          root.setAttribute('data-theme', savedTheme);
+        }
+      } catch {}
+
+      const initialLocale = initLocale({ syncDocument: true, syncUrl: false });
+      subscribeLocale(applyLocale);
+      applyLocale(initialLocale);
+
+      if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+          const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+          applyTheme(next);
+          try {
+            localStorage.setItem(THEME_KEY, next);
+          } catch {}
+        });
+      }
+
+      if (langBtn) {
+        langBtn.addEventListener('click', () => {
+          const nextLocale = getLocale() === 'zh' ? 'en' : 'zh';
+          const nextTitle = (payload.copy[nextLocale] || payload.copy.zh).pageTitle;
+          toggleLocale({ title: nextTitle });
+        });
+      }
     </script>
   </body>
 </html>
@@ -704,6 +1050,10 @@ function main() {
     return;
   }
 
+  if (!fs.existsSync(VKG_I18N_BROWSER_ENTRY)) {
+    throw new Error(`Missing vkg-i18n browser entry at ${VKG_I18N_BROWSER_ENTRY}`);
+  }
+
   fs.rmSync(SITE_DIST_DIR, { recursive: true, force: true });
   fs.mkdirSync(SITE_DIST_DIR, { recursive: true });
 
@@ -716,6 +1066,7 @@ function main() {
     fs.cpSync(srcDist, destDist, { recursive: true });
   }
 
+  fs.copyFileSync(VKG_I18N_BROWSER_ENTRY, path.join(SITE_DIST_DIR, 'vkg-i18n.js'));
   fs.writeFileSync(path.join(SITE_DIST_DIR, '.nojekyll'), '', 'utf8');
   fs.writeFileSync(path.join(SITE_DIST_DIR, 'index.html'), renderPortalHtml(demos), 'utf8');
   fs.writeFileSync(path.join(SITE_DIST_DIR, 'demos.json'), JSON.stringify(demos, null, 2) + '\n', 'utf8');

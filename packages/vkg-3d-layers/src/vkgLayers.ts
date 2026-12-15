@@ -28,6 +28,8 @@ import type {
   VkgLayerHeights,
   VkgLayerKey,
   VkgLayerLabel,
+  VkgLocale,
+  VkgLocaleRefreshPatch,
   VkgMode,
   VkgQueryOverlay,
   VkgSelectionChain,
@@ -107,12 +109,28 @@ export const VKG_FLAT_SCALE = 0.3;
 export const VKG_PHASES = [0, 0.9, 1.8, 2.6] as const;
 export const VKG_FLOW_PARTICLES = 240;
 
-const DEFAULT_LAYER_LABELS: Record<VkgLayerKey, VkgLayerLabel> = {
-  ontology: { title: '本体', note: 'TBox：类与类之间的关系' },
-  graph: { title: '虚拟知识图谱', note: '实体按需生成，同一 IRI 跨源融合' },
-  mapping: { title: '映射', note: 'R2RML / OBDA：源表结果 → RDF 三元组' },
-  data: { title: '数据源', note: '多源异构数据库，查询时联邦访问' },
+export const DEFAULT_LAYER_LABELS_BY_LOCALE: Readonly<
+  Record<VkgLocale, Readonly<Record<VkgLayerKey, VkgLayerLabel>>>
+> = {
+  zh: {
+    ontology: { title: '领域本体层', note: 'TBox：类与类之间的关系' },
+    graph: { title: '虚拟知识图谱层', note: '实体按需生成，同一 IRI 跨源融合' },
+    mapping: { title: 'R2RML 映射层', note: 'R2RML / OBDA：源表结果 → RDF 三元组' },
+    data: { title: '源数据库层', note: '多源异构数据库，查询时联邦访问' },
+  },
+  en: {
+    ontology: { title: 'Ontology', note: 'TBox: domain classes & subclass relations' },
+    graph: { title: 'Virtual Knowledge Graph', note: 'On-demand entities fused by shared IRI' },
+    mapping: { title: 'R2RML Mapping', note: 'R2RML / OBDA: SQL rows → RDF triples' },
+    data: { title: 'Source Databases', note: 'Heterogeneous databases queried live' },
+  },
 };
+
+export function getDefaultLayerLabels(
+  locale: VkgLocale = 'zh',
+): Readonly<Record<VkgLayerKey, VkgLayerLabel>> {
+  return DEFAULT_LAYER_LABELS_BY_LOCALE[locale] ?? DEFAULT_LAYER_LABELS_BY_LOCALE.zh;
+}
 
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 const SAFE_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\([0-9.,%\s/+-]+\)|[a-zA-Z]{3,24})$/;
@@ -304,6 +322,7 @@ export function createVkgLayerEngine(
     insets: initialConfig.insets ? { ...initialConfig.insets } : undefined,
   };
   let bounds = resolveBounds(config.bounds);
+  let locale: VkgLocale = config.locale ?? 'zh';
   let mode: VkgMode = config.mode ?? 'night';
   let view: VkgView = config.initialView ?? 'physical';
   const manageFog = () => config.manageFog !== false;
@@ -386,7 +405,8 @@ export function createVkgLayerEngine(
   const layerPins = new Map<VkgLayerKey, Pin>();
 
   const layerLabelHtml = (key: VkgLayerKey) => {
-    const label = config.layerLabels?.[key] ?? DEFAULT_LAYER_LABELS[key];
+    const defaults = getDefaultLayerLabels(locale);
+    const label = config.layerLabels?.[key] ?? defaults[key];
     return `<b>${escapeHtml(label.title)}</b><span>${escapeHtml(label.note)}</span>`;
   };
 
@@ -514,12 +534,26 @@ export function createVkgLayerEngine(
 
   const sourcePinHtml = (source: VkgSourceSpec) => {
     const badge = source.isNew ? '<em class="pin-badge">NEW</em>' : '';
+    const offText = locale === 'en' ? 'Disconnected' : '未接入';
     const sub = !source.enabled
-      ? '<span>未接入</span>'
+      ? `<span>${offText}</span>`
       : source.label && source.label !== source.catalog
         ? `<span>${escapeHtml(source.label)}</span>`
         : '';
     return `<b>${escapeHtml(source.catalog)}${badge}</b>${sub}`;
+  };
+
+  const gatePinHtml = (mapping: string) =>
+    locale === 'en'
+      ? `<code>${escapeHtml(mapping)}</code> mapping`
+      : `<code>${escapeHtml(mapping)}</code> 映射`;
+
+  const entityPinHtml = (label: string, sourceIds: readonly string[]) =>
+    `<b>${escapeHtml(label)}</b>${sourceDotsHtml(sourceIds)}`;
+
+  const relationPinHtml = (label: string) => {
+    const formatted = label.includes(':') ? label : `:${label}`;
+    return `<code>${escapeHtml(formatted)}</code>`;
   };
 
   const sourceDotsHtml = (sourceIds: readonly string[]) => {
@@ -627,9 +661,25 @@ export function createVkgLayerEngine(
     return `${text}${badge}`;
   };
 
+  const syncClassesVisual = () => {
+    for (const spec of config.classes) {
+      const entry = classNodes.get(spec.id);
+      if (!entry) continue;
+      entry.spec = spec;
+      const displayName = spec.label ?? spec.id;
+      entry.mesh.userData.vkgClassName = displayName;
+      entry.pin.element.dataset.clsName = displayName;
+      entry.pin.element.classList.toggle('is-new', Boolean(spec.isNew));
+      entry.pin.element.innerHTML = classPinHtml(spec);
+    }
+  };
+
   const buildClasses = (force = false) => {
-    const nextSig = `${bounds.ontologyHalfW}|${bounds.heights.ontology}|${config.classes.map((c) => `${c.id}:${c.label ?? ''}:${c.isParent ? 1 : 0}:${c.isNew ? 1 : 0}`).join(',')}|${config.subclasses.map((pair) => pair.join('<')).join(',')}`;
-    if (!force && nextSig === classSignature) return false;
+    const nextSig = `${bounds.ontologyHalfW}|${bounds.heights.ontology}|${config.classes.map((c) => `${c.id}:${c.isParent ? 1 : 0}`).join(',')}|${config.subclasses.map((pair) => pair.join('<')).join(',')}`;
+    if (!force && nextSig === classSignature) {
+      syncClassesVisual();
+      return false;
+    }
 
     classSignature = nextSig;
     stage.disposeGroup(classGroup);
@@ -700,6 +750,12 @@ export function createVkgLayerEngine(
   const flowParticles: FlowParticle[] = [];
   const querySphereMeshes: THREE.Mesh[] = [];
   let selectionSphereMesh: THREE.Mesh | null = null;
+  const queryGatePins: Array<{ pin: Pin; mapping: string }> = [];
+  const queryEntityPins = new Map<string, { pin: Pin; sources: readonly string[] }>();
+  const queryRelationPins = new Map<string, Pin>();
+  let selectionLabelPin: { pin: Pin; sources: readonly string[] } | null = null;
+  let selectionGatePin: { pin: Pin; mapping: string } | null = null;
+  let currentTourMarkerPin: Pin | null = null;
   let currentOverlay: VkgQueryOverlay | null = null;
   let currentSelection: VkgSelectionChain | null = null;
   let queryActive = false;
@@ -747,6 +803,9 @@ export function createVkgLayerEngine(
     tweens.length = 0;
     flowLinks.length = 0;
     querySphereMeshes.length = 0;
+    queryGatePins.length = 0;
+    queryEntityPins.clear();
+    queryRelationPins.clear();
     resetFlowParticles();
     stage.removePins('pin-vkg-chain');
     for (const node of classNodes.values()) {
@@ -936,12 +995,13 @@ export function createVkgLayerEngine(
       if (entity.mapping && !gatesShown.has(entity.mapping)) {
         gatesShown.add(entity.mapping);
         const gatePin = stage.addPin(
-          `<code>${escapeHtml(entity.mapping)}</code> 映射`,
+          gatePinHtml(entity.mapping),
           gatePos.clone().setY(bounds.heights.mapping + 10),
           'pin-gate pin-vkg-chain',
           'layers',
           false,
         );
+        queryGatePins.push({ pin: gatePin, mapping: entity.mapping });
         tweens.push({
           t0: 1.5,
           t1: 1.6,
@@ -1044,12 +1104,13 @@ export function createVkgLayerEngine(
       const showEntityPin = entity.labeled ?? entity.hit;
       if (showEntityPin) {
         const entityPin = stage.addPin(
-          `<b>${escapeHtml(entity.label)}</b>${sourceDotsHtml(entity.sources)}`,
+          entityPinHtml(entity.label, entity.sources),
           graphPos.clone().setY(bounds.heights.graph + 16),
           'pin-entity pin-vkg-chain',
           'layers',
           false,
         );
+        queryEntityPins.set(entity.id, { pin: entityPin, sources: entity.sources });
         tweens.push({
           t0: 2.9,
           t1: 3.0,
@@ -1062,10 +1123,10 @@ export function createVkgLayerEngine(
 
     // Phase 3 (2.7s–3.2s): 拱形关系曲线（QuadraticBezierCurve3, mid.y += 14 + dist * 0.08）
     const defaultLabelRelations = overlay.relations.length <= 3;
-    for (const relation of overlay.relations) {
+    overlay.relations.forEach((relation, relIdx) => {
       const a = entityPosById.get(relation.from);
       const b = entityPosById.get(relation.to);
-      if (!a || !b) continue;
+      if (!a || !b) return;
       const mid = a.clone().add(b).multiplyScalar(0.5);
       mid.y += 14 + a.distanceTo(b) * 0.08;
       const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
@@ -1092,14 +1153,17 @@ export function createVkgLayerEngine(
       });
 
       if ((relation.labeled ?? defaultLabelRelations) && relation.label) {
-        const formatted = relation.label.includes(':') ? relation.label : `:${relation.label}`;
         const relPin = stage.addPin(
-          `<code>${escapeHtml(formatted)}</code>`,
+          relationPinHtml(relation.label),
           curve.getPoint(0.5),
           'pin-relation pin-vkg-chain',
           'layers',
           false,
         );
+        queryRelationPins.set(`${relation.from}|${relation.to}|${relIdx}`, relPin);
+        if (!queryRelationPins.has(`${relation.from}|${relation.to}`)) {
+          queryRelationPins.set(`${relation.from}|${relation.to}`, relPin);
+        }
         tweens.push({
           t0: 2.9,
           t1: 3.0,
@@ -1108,7 +1172,7 @@ export function createVkgLayerEngine(
           },
         });
       }
-    }
+    });
 
     queryActive = true;
     if (!preserveTimeline) {
@@ -1123,6 +1187,8 @@ export function createVkgLayerEngine(
     stage.disposeGroup(selectionGroup);
     stage.removePins('pin-vkg-selected');
     selectionSphereMesh = null;
+    selectionLabelPin = null;
+    selectionGatePin = null;
     if (!chain) return;
 
     const ink = PALETTE[mode].ink;
@@ -1151,12 +1217,13 @@ export function createVkgLayerEngine(
     selectionGroup.add(gate);
 
     if (chain.mapping) {
-      stage.addPin(
-        `<code>${escapeHtml(chain.mapping)}</code> 映射`,
+      const sGatePin = stage.addPin(
+        gatePinHtml(chain.mapping),
         gatePos.clone().setY(bounds.heights.mapping + 10),
         'pin-gate pin-vkg-selected',
         'layers',
       );
+      selectionGatePin = { pin: sGatePin, mapping: chain.mapping };
     }
 
     // 映射门 → 关联数据源柱体连线
@@ -1208,12 +1275,13 @@ export function createVkgLayerEngine(
       selectionGroup.add(stage.makeLine([graphPos, clsNode.position], ink, 1.6, 0.8, true));
     }
 
-    stage.addPin(
-      `<b>${escapeHtml(chain.label)}</b>${sourceDotsHtml(chain.sources)}`,
+    const sLabelPin = stage.addPin(
+      entityPinHtml(chain.label, chain.sources),
       graphPos.clone().setY(bounds.heights.graph + 16),
       'pin-selected pin-selected-graph pin-vkg-selected',
       'layers',
     );
+    selectionLabelPin = { pin: sLabelPin, sources: chain.sources };
   };
 
   // ── 相机分层构图计算（复刻 city/scene.ts L1781–1804 & geo/scene.ts L691–698）──
@@ -1268,6 +1336,7 @@ export function createVkgLayerEngine(
   const tour = (step: VkgTourCameraStep | null) => {
     if (disposed) return;
     stage.removePins('pin-marker');
+    currentTourMarkerPin = null;
     if (!step) {
       stage.cancelFlight();
       return;
@@ -1331,7 +1400,12 @@ export function createVkgLayerEngine(
     }
 
     if (anchor && step.marker) {
-      stage.addPin(`<i></i><span>${escapeHtml(step.marker)}</span>`, anchor, 'pin-marker', pinView);
+      currentTourMarkerPin = stage.addPin(
+        `<i></i><span>${escapeHtml(step.marker)}</span>`,
+        anchor,
+        'pin-marker',
+        pinView,
+      );
     }
   };
 
@@ -1561,6 +1635,106 @@ export function createVkgLayerEngine(
   applyModePalette();
   applyMix();
 
+  const refreshLabels = (patch: VkgLocaleRefreshPatch) => {
+    if (disposed) return;
+    if (patch.locale) {
+      locale = patch.locale;
+      config = { ...config, locale };
+    }
+    if (patch.layerLabels !== undefined) {
+      config = {
+        ...config,
+        layerLabels: { ...config.layerLabels, ...patch.layerLabels },
+      };
+    }
+    refreshLayerLabelPins();
+
+    if (patch.sources) {
+      const nextSourcesById = new Map(patch.sources.map((s) => [s.id, s]));
+      config = {
+        ...config,
+        sources: config.sources.map((existing) => nextSourcesById.get(existing.id) ?? existing),
+      };
+      for (const spec of patch.sources) {
+        const entry = pillars.get(spec.id);
+        if (entry) entry.spec = spec;
+      }
+    }
+    syncPillarsVisual();
+
+    if (patch.classes) {
+      const nextClassesById = new Map(patch.classes.map((c) => [c.id, c]));
+      config = {
+        ...config,
+        classes: config.classes.map((existing) => nextClassesById.get(existing.id) ?? existing),
+      };
+      syncClassesVisual();
+    }
+
+    for (const gate of queryGatePins) {
+      gate.pin.element.innerHTML = gatePinHtml(gate.mapping);
+    }
+
+    if (patch.entityLabels && currentOverlay) {
+      const entityLabels = patch.entityLabels;
+      currentOverlay = {
+        ...currentOverlay,
+        entities: currentOverlay.entities.map((e) => {
+          const nextLabel = entityLabels[e.id];
+          return nextLabel !== undefined ? { ...e, label: nextLabel } : e;
+        }),
+      };
+      for (const [id, entry] of queryEntityPins) {
+        const nextLabel = entityLabels[id];
+        if (nextLabel !== undefined) {
+          entry.pin.element.innerHTML = entityPinHtml(nextLabel, entry.sources);
+        }
+      }
+    }
+
+    if (patch.relationLabels && currentOverlay) {
+      const relLabels = patch.relationLabels;
+      currentOverlay = {
+        ...currentOverlay,
+        relations: currentOverlay.relations.map((rel, idx) => {
+          const nextLabel =
+            relLabels[`${rel.from}|${rel.to}|${idx}`] ?? relLabels[`${rel.from}|${rel.to}`];
+          return nextLabel !== undefined ? { ...rel, label: nextLabel } : rel;
+        }),
+      };
+      currentOverlay.relations.forEach((rel, idx) => {
+        const pin =
+          queryRelationPins.get(`${rel.from}|${rel.to}|${idx}`) ??
+          queryRelationPins.get(`${rel.from}|${rel.to}`);
+        if (pin && rel.label) {
+          pin.element.innerHTML = relationPinHtml(rel.label);
+        }
+      });
+    }
+
+    if (selectionGatePin) {
+      selectionGatePin.pin.element.innerHTML = gatePinHtml(selectionGatePin.mapping);
+    }
+    if (patch.selectionLabel !== undefined && currentSelection) {
+      currentSelection = { ...currentSelection, label: patch.selectionLabel };
+      if (selectionLabelPin) {
+        selectionLabelPin.pin.element.innerHTML = entityPinHtml(
+          patch.selectionLabel,
+          selectionLabelPin.sources,
+        );
+      }
+    }
+
+    if (patch.tourMarker !== undefined && currentTourMarkerPin) {
+      if (patch.tourMarker === null || patch.tourMarker === '') {
+        currentTourMarkerPin.shown = false;
+      } else {
+        currentTourMarkerPin.shown = true;
+        currentTourMarkerPin.element.innerHTML = `<i></i><span>${escapeHtml(patch.tourMarker)}</span>`;
+      }
+    }
+  };
+
   // ── 引擎句柄方法 ──
   return {
     setMode(next) {
@@ -1571,6 +1745,17 @@ export function createVkgLayerEngine(
       if (currentSelection) buildSelection(currentSelection);
       applyMix();
     },
+
+    setLocale(next) {
+      if (disposed || next === locale) return;
+      refreshLabels({ locale: next });
+    },
+
+    getLocale() {
+      return locale;
+    },
+
+    refreshLabels,
 
     setView(next, options?: VkgSetViewOptions) {
       if (disposed) return;
@@ -1602,7 +1787,8 @@ export function createVkgLayerEngine(
     updateConfig(next) {
       if (disposed) return;
       const boundsChanged = next.bounds !== undefined;
-      const labelsChanged = next.layerLabels !== undefined;
+      const localeChanged = next.locale !== undefined && next.locale !== locale;
+      const labelsChanged = next.layerLabels !== undefined || localeChanged;
       const sourcesChanged = next.sources !== undefined;
       const classesChanged = next.classes !== undefined || next.subclasses !== undefined;
       const ambientChanged = next.ambientAnchors !== undefined;
@@ -1630,9 +1816,16 @@ export function createVkgLayerEngine(
         insets: next.insets ? { ...config.insets, ...next.insets } : config.insets,
       };
 
+      if (next.locale) {
+        locale = next.locale;
+      }
+
       if (next.mode && next.mode !== mode) {
         mode = next.mode;
       }
+
+      let sourcesRebuilt = false;
+      let classesRebuilt = false;
 
       if (boundsChanged) {
         bounds = resolveBounds(config.bounds);
@@ -1640,19 +1833,25 @@ export function createVkgLayerEngine(
         buildAmbientDots();
         buildPillars(true);
         buildClasses(true);
+        sourcesRebuilt = true;
+        classesRebuilt = true;
       } else {
         if (labelsChanged) refreshLayerLabelPins();
         if (ambientChanged) buildAmbientDots();
-        if (sourcesChanged) buildPillars(false);
-        if (classesChanged) buildClasses(false);
+        if (sourcesChanged) sourcesRebuilt = buildPillars(false);
+        else if (localeChanged) syncPillarsVisual();
+        if (classesChanged) classesRebuilt = buildClasses(false);
       }
 
       applyModePalette();
 
-      if (boundsChanged || sourcesChanged || classesChanged) {
+      if (boundsChanged || sourcesChanged || classesRebuilt) {
         if (currentOverlay) buildQueryChain(currentOverlay, false, true);
         if (currentSelection) buildSelection(currentSelection);
+      } else if (localeChanged) {
+        refreshLabels({ locale });
       }
+      void sourcesRebuilt;
       applyMix();
     },
 
@@ -1666,8 +1865,9 @@ export function createVkgLayerEngine(
         applyMix();
         return;
       }
-      const replay = options?.replay !== false;
-      buildQueryChain(overlay, replay, false);
+      const preserveTimeline = options?.preserveTimeline === true;
+      const replay = preserveTimeline ? false : options?.replay !== false;
+      buildQueryChain(overlay, replay, preserveTimeline);
       applyMix();
     },
 
@@ -1721,6 +1921,12 @@ export function createVkgLayerEngine(
       pillars.clear();
       classNodes.clear();
       layerPins.clear();
+      queryGatePins.length = 0;
+      queryEntityPins.clear();
+      queryRelationPins.clear();
+      selectionLabelPin = null;
+      selectionGatePin = null;
+      currentTourMarkerPin = null;
       pillarMeshes = [];
       classMeshes = [];
       currentOverlay = null;

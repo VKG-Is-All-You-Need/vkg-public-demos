@@ -12,8 +12,115 @@ import type {
   EvolutionStatus,
   GridSnapshot,
   PresetQuery,
+  ShaclReport,
+  ShaclViolation,
   VkgQueryResult,
 } from './types';
+
+function stripQualifier(raw: string): string {
+  const s = String(raw ?? '').trim();
+  const hashIdx = s.lastIndexOf('#');
+  if (hashIdx >= 0) return s.slice(hashIdx + 1);
+  const slashIdx = s.lastIndexOf('/');
+  if (slashIdx >= 0) return s.slice(slashIdx + 1);
+  const colonIdx = s.lastIndexOf(':');
+  if (colonIdx >= 0) return s.slice(colonIdx + 1);
+  return s;
+}
+
+export function normalizeShaclViolation(v: ShaclViolation): ShaclViolation {
+  const cleanShape = stripQualifier(v.source_shape);
+  const cleanPath = stripQualifier(v.result_path);
+  return {
+    ...v,
+    rule_code: v.rule_code ?? `${cleanShape}.${cleanPath}`,
+  };
+}
+
+export function normalizeShaclReport(report: ShaclReport): ShaclReport {
+  return {
+    ...report,
+    violations: (report.violations ?? []).map(normalizeShaclViolation),
+  };
+}
+
+export function normalizeActionResult(
+  result: ActionResult,
+  _mode: RuntimeMode = 'browser',
+): ActionResult {
+  const payload = result.prov?.payload ?? {};
+  const after = result.prov?.after_state ?? {};
+  const metrics = result.simulated_metrics ?? {};
+  const receiptParams: Record<string, string | number | boolean> = {
+    ...(result.receipt_params ?? {}),
+  };
+
+  if (result.action_type === 'switch_tie_line') {
+    if (receiptParams.line_id === undefined) {
+      const pLine = payload.line_id ?? after.line_id;
+      if (pLine !== undefined) {
+        receiptParams.line_id = Number(pLine);
+      } else {
+        const m = result.target.match(/\bTIE[-_]?(\d+)\b/i);
+        if (m) receiptParams.line_id = Number(m[1]);
+      }
+    }
+    if (receiptParams.close === undefined) {
+      if (payload.close !== undefined) {
+        receiptParams.close = Boolean(payload.close);
+      } else if (after.is_closed !== undefined) {
+        receiptParams.close = Boolean(after.is_closed);
+      } else {
+        receiptParams.close = !/分闸|断开|open/i.test(result.message);
+      }
+    }
+  } else if (result.action_type === 'shed_noncritical_load') {
+    if (receiptParams.bus_id === undefined) {
+      const pBus = payload.bus_id ?? after.bus_id;
+      if (pBus !== undefined) {
+        receiptParams.bus_id = Number(pBus);
+      } else {
+        const m = result.target.match(/\bB(\d{2})\b/i);
+        if (m) receiptParams.bus_id = Number(m[1]);
+      }
+    }
+    if (receiptParams.shed_mw === undefined) {
+      if (payload.shed_mw !== undefined) {
+        receiptParams.shed_mw = Number(payload.shed_mw);
+      } else {
+        const m = result.message.match(/([0-9]+(?:\.[0-9]+)?)\s*MW/i);
+        if (m) receiptParams.shed_mw = Number(m[1]);
+      }
+    }
+  } else if (result.action_type === 'dispatch_maintenance_order') {
+    const orderId = metrics.order_id ?? after.order_id ?? result.prov?.entity_uri?.split('/').pop();
+    const crewId = metrics.crew_id ?? payload.crew_id;
+    const crewName = metrics.crew_name;
+    const partId = metrics.part_id ?? payload.part_id;
+    if (orderId !== undefined) receiptParams.order_id = String(orderId);
+    if (crewId !== undefined) receiptParams.crew_id = String(crewId);
+    if (crewName !== undefined) receiptParams.crew_name = String(crewName);
+    if (partId !== undefined && partId !== null) receiptParams.part_id = String(partId);
+  } else if (result.action_type === 'dispatch_v2g_discharge') {
+    const hubId = metrics.hub_id ?? payload.hub_id;
+    const busId = metrics.connected_bus_id;
+    const soc = metrics.soc_percent;
+    const mw = metrics.requested_discharge_mw ?? payload.discharge_mw;
+    const vmAfter = metrics.bus_vm_pu_after;
+    if (hubId !== undefined) receiptParams.hub_id = String(hubId);
+    if (busId !== undefined) receiptParams.bus_id = Number(busId);
+    if (soc !== undefined) receiptParams.soc_percent = Number(soc);
+    if (mw !== undefined) receiptParams.discharge_mw = Number(mw);
+    if (vmAfter !== undefined) receiptParams.bus_vm_pu_after = Number(vmAfter);
+  }
+
+  return {
+    ...result,
+    shacl_report: normalizeShaclReport(result.shacl_report),
+    receipt_code: result.receipt_code ?? `${result.action_type}.${result.status}`,
+    receipt_params: receiptParams,
+  };
+}
 
 export {
   BrowserDemoClient,
@@ -265,19 +372,52 @@ export class HttpDemoClient implements DemoApiClient {
   }
 }
 
+function wrapWithNormalization(inner: DemoApiClient): DemoApiClient {
+  return {
+    mode: inner.mode,
+    health: (signal) => inner.health(signal),
+    gridState: (signal) => inner.gridState(signal),
+    faultScenarios: (signal) => inner.faultScenarios(signal),
+    injectFault: (scenarioId, signal) => inner.injectFault(scenarioId, signal),
+    resetSim: (signal) => inner.resetSim(signal),
+    demoReset: (targetVersion, signal) => inner.demoReset(targetVersion, signal),
+    vkgPresets: (signal) => inner.vkgPresets(signal),
+    vkgQuery: (sparql, signal) => inner.vkgQuery(sparql, signal),
+    switchTieLine: async (payload, signal) =>
+      normalizeActionResult(await inner.switchTieLine(payload, signal), inner.mode),
+    shedLoad: async (payload, signal) =>
+      normalizeActionResult(await inner.shedLoad(payload, signal), inner.mode),
+    dispatchWorkOrder: async (payload, signal) =>
+      normalizeActionResult(await inner.dispatchWorkOrder(payload, signal), inner.mode),
+    dispatchV2G: async (payload, signal) =>
+      normalizeActionResult(await inner.dispatchV2G(payload, signal), inner.mode),
+    audit: (limit, signal) => inner.audit(limit, signal),
+    rollbackOp: (opId, operator, signal) => inner.rollbackOp(opId, operator, signal),
+    evolutionStatus: (signal) => inner.evolutionStatus(signal),
+    evolutionInjectSource: (signal) => inner.evolutionInjectSource(signal),
+    evolutionDiscover: (signal) => inner.evolutionDiscover(signal),
+    evolutionValidate: (versionId, signal) => inner.evolutionValidate(versionId, signal),
+    evolutionApply: (versionId, signal) => inner.evolutionApply(versionId, signal),
+    evolutionRollback: (versionId, signal) => inner.evolutionRollback(versionId, signal),
+    close: inner.close ? () => inner.close!() : undefined,
+  };
+}
+
 const USE_HTTP_BACKEND = import.meta.env.VITE_RUNTIME_MODE === 'http';
 
-const activeClient: DemoApiClient = USE_HTTP_BACKEND
+const rawClient: BrowserDemoClient | HttpDemoClient = USE_HTTP_BACKEND
   ? new HttpDemoClient()
   : createBrowserDemoClient();
+
+const activeClient: DemoApiClient = wrapWithNormalization(rawClient);
 
 export function getRuntimeMode(): RuntimeMode {
   return activeClient.mode;
 }
 
 export function getRuntimeProgress(): RuntimeInitProgress {
-  if (activeClient instanceof BrowserDemoClient) {
-    return activeClient.getProgress();
+  if (rawClient instanceof BrowserDemoClient) {
+    return rawClient.getProgress();
   }
   return {
     ready: true,
@@ -290,8 +430,8 @@ export function getRuntimeProgress(): RuntimeInitProgress {
 export function subscribeRuntimeProgress(
   listener: (progress: RuntimeInitProgress) => void,
 ): () => void {
-  if (activeClient instanceof BrowserDemoClient) {
-    return activeClient.subscribeProgress(listener);
+  if (rawClient instanceof BrowserDemoClient) {
+    return rawClient.subscribeProgress(listener);
   }
   listener(getRuntimeProgress());
   return () => {};

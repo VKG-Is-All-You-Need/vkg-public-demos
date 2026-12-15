@@ -14,6 +14,7 @@ import { clamp01 } from './util';
 import type {
   VkgFlywheelNodeMeta,
   VkgFlywheelStage,
+  VkgLocale,
   VkgTourActionState,
   VkgTourAgentBanner,
   VkgTourController,
@@ -32,6 +33,7 @@ import type {
 export type {
   VkgFlywheelNodeMeta,
   VkgFlywheelStage,
+  VkgLocale,
   VkgTourActionState,
   VkgTourAgentBanner,
   VkgTourController,
@@ -59,43 +61,93 @@ export const VKG_FLYWHEEL_STAGE_ORDER: readonly VkgFlywheelStage[] = [
   'evolve',
 ] as const;
 
-export const VKG_FLYWHEEL_NODES: readonly VkgFlywheelNodeMeta[] = [
-  {
-    id: 'sense',
-    index: 1,
-    label: '感知触发',
-    shortNote: '异常事件与实时工况捕获',
-    angleDeg: -90,
-  },
-  {
-    id: 'reason',
-    index: 2,
-    label: '语义认知',
-    shortNote: 'VKG 跨源推理与根因定位',
-    angleDeg: -18,
-  },
-  {
-    id: 'guard',
-    index: 3,
-    label: '红线决策',
-    shortNote: 'SHACL 规则校验与安全拦截',
-    angleDeg: 54,
-  },
-  {
-    id: 'act',
-    index: 4,
-    label: '受控执行',
-    shortNote: '合规写回与业务闭环处置',
-    angleDeg: 126,
-  },
-  {
-    id: 'evolve',
-    index: 5,
-    label: '数据反哺',
-    shortNote: '新事实回流与本体热演化',
-    angleDeg: 198,
-  },
-] as const;
+export const VKG_FLYWHEEL_NODES_BY_LOCALE: Readonly<
+  Record<VkgLocale, readonly VkgFlywheelNodeMeta[]>
+> = {
+  zh: [
+    {
+      id: 'sense',
+      index: 1,
+      label: '感知触发',
+      shortNote: '异常事件与实时工况捕获',
+      angleDeg: -90,
+    },
+    {
+      id: 'reason',
+      index: 2,
+      label: '语义认知',
+      shortNote: 'VKG 跨源推理与根因定位',
+      angleDeg: -18,
+    },
+    {
+      id: 'guard',
+      index: 3,
+      label: '红线决策',
+      shortNote: 'SHACL 规则校验与安全拦截',
+      angleDeg: 54,
+    },
+    {
+      id: 'act',
+      index: 4,
+      label: '受控执行',
+      shortNote: '合规写回与业务闭环处置',
+      angleDeg: 126,
+    },
+    {
+      id: 'evolve',
+      index: 5,
+      label: '数据反哺',
+      shortNote: '新事实回流与本体热演化',
+      angleDeg: 198,
+    },
+  ],
+  en: [
+    {
+      id: 'sense',
+      index: 1,
+      label: 'Sense',
+      shortNote: 'Capture anomalies & live telemetry',
+      angleDeg: -90,
+    },
+    {
+      id: 'reason',
+      index: 2,
+      label: 'Reason',
+      shortNote: 'Cross-source VKG root-cause inference',
+      angleDeg: -18,
+    },
+    {
+      id: 'guard',
+      index: 3,
+      label: 'Guard',
+      shortNote: 'SHACL safety rules & hard blocking',
+      angleDeg: 54,
+    },
+    {
+      id: 'act',
+      index: 4,
+      label: 'Act',
+      shortNote: 'Compliant write-back & closed-loop ops',
+      angleDeg: 126,
+    },
+    {
+      id: 'evolve',
+      index: 5,
+      label: 'Evolve',
+      shortNote: 'Fact feedback & live ontology evolution',
+      angleDeg: 198,
+    },
+  ],
+} as const;
+
+export const VKG_FLYWHEEL_NODES: readonly VkgFlywheelNodeMeta[] =
+  VKG_FLYWHEEL_NODES_BY_LOCALE.zh;
+
+export function getVkgFlywheelNodes(
+  locale: VkgLocale = 'zh',
+): readonly VkgFlywheelNodeMeta[] {
+  return VKG_FLYWHEEL_NODES_BY_LOCALE[locale] ?? VKG_FLYWHEEL_NODES_BY_LOCALE.zh;
+}
 
 function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
   return (
@@ -130,6 +182,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
   const { storageKey } = options;
   const reducedMotion = Boolean(options.reducedMotion);
   const listenEscape = options.listenEscape !== false;
+  let locale: VkgLocale = options.locale ?? 'zh';
 
   let scenarios: VkgTourScenario[] = options.scenarios
     ? options.scenarios.map((s) => ({ ...s, steps: [...s.steps] }))
@@ -158,7 +211,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
   let errorMessage: string | null = null;
   let loadingText: string | null = null;
   let measuredMs: number | null = null;
-  let runtimePatch: VkgTourStepRuntimePatch | null = null;
+  let runtimePatches: VkgTourStepRuntimePatch[] = [];
   let completedLoops = 0;
   let loopCountedForCurrentRun = false;
 
@@ -236,16 +289,35 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     }
   };
 
-  const getEffectiveStep = (): VkgTourStep | null => {
+  const resolveEffectiveRuntimePatch = (): VkgTourStepRuntimePatch | null => {
+    if (runtimePatches.length === 0) return null;
+    const merged: VkgTourStepRuntimePatch = {};
+    for (const patch of runtimePatches) {
+      if (patch.text !== undefined) merged.text = patch.text;
+      if (patch.agentBanner !== undefined) merged.agentBanner = patch.agentBanner;
+      if (patch.metrics !== undefined) merged.metrics = patch.metrics;
+      if (patch.measuredMs !== undefined) merged.measuredMs = patch.measuredMs;
+      if (typeof patch.projectForLocale === 'function') {
+        const projected = patch.projectForLocale(locale);
+        if (projected.text !== undefined) merged.text = projected.text;
+        if (projected.agentBanner !== undefined) merged.agentBanner = projected.agentBanner;
+        if (projected.metrics !== undefined) merged.metrics = projected.metrics;
+        if (projected.measuredMs !== undefined) merged.measuredMs = projected.measuredMs;
+      }
+    }
+    return merged;
+  };
+
+  const getEffectiveStep = (effPatch = resolveEffectiveRuntimePatch()): VkgTourStep | null => {
     if (!active || index < 0) return null;
     const raw = steps[index];
     if (!raw) return null;
-    if (!runtimePatch) return raw;
+    if (!effPatch) return raw;
     return {
       ...raw,
-      text: runtimePatch.text ?? raw.text,
-      agentBanner: runtimePatch.agentBanner ?? raw.agentBanner,
-      metrics: runtimePatch.metrics ?? raw.metrics,
+      text: effPatch.text ?? raw.text,
+      agentBanner: effPatch.agentBanner ?? raw.agentBanner,
+      metrics: effPatch.metrics ?? raw.metrics,
     };
   };
 
@@ -276,16 +348,18 @@ export function createTourController(options: VkgTourOptions): VkgTourController
   };
 
   const getState = (): VkgTourState => {
-    const eff = getEffectiveStep();
+    const effPatch = resolveEffectiveRuntimePatch();
+    const eff = getEffectiveStep(effPatch);
     const runtimeBanner: VkgTourAgentBanner | null = eff
-      ? (runtimePatch?.agentBanner ?? eff.agentBanner ?? null)
+      ? (effPatch?.agentBanner ?? eff.agentBanner ?? null)
       : null;
     const runtimeMetrics: readonly VkgTourMetric[] | null = eff
-      ? (runtimePatch?.metrics ?? eff.metrics ?? null)
+      ? (effPatch?.metrics ?? eff.metrics ?? null)
       : null;
 
     return {
       active,
+      locale,
       index,
       total: steps.length,
       step: eff,
@@ -427,11 +501,9 @@ export function createTourController(options: VkgTourOptions): VkgTourController
         }
 
         if (patch && typeof patch === 'object') {
-          runtimePatch = {
-            ...(runtimePatch ?? {}),
-            ...patch,
-          };
-          measuredMs = patch.measuredMs ?? Date.now() - actionStartMs;
+          runtimePatches = [...runtimePatches, patch];
+          const resolved = resolveEffectiveRuntimePatch();
+          measuredMs = resolved?.measuredMs ?? patch.measuredMs ?? Date.now() - actionStartMs;
         } else {
           measuredMs = Date.now() - actionStartMs;
         }
@@ -511,7 +583,9 @@ export function createTourController(options: VkgTourOptions): VkgTourController
       ) {
         return;
       }
-      void executeStepAction(step.autoAction!, stepEpoch);
+      const latestStep = steps[index] ?? step;
+      if (!latestStep.autoAction) return;
+      void executeStepAction(latestStep.autoAction, stepEpoch);
     }, clickMs);
   };
 
@@ -538,7 +612,8 @@ export function createTourController(options: VkgTourOptions): VkgTourController
 
     actionPhaseTimer = setTimeout(() => {
       actionPhaseTimer = null;
-      beginClickPhase(step, stepEpoch);
+      const latestStep = steps[index] ?? step;
+      beginClickPhase(latestStep, stepEpoch);
     }, delayMs);
   };
 
@@ -562,7 +637,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     errorMessage = null;
     loadingText = null;
     measuredMs = null;
-    runtimePatch = null;
+    runtimePatches = [];
     actionState = 'idle';
     actionError = null;
     stepDurationMs = 0;
@@ -584,12 +659,13 @@ export function createTourController(options: VkgTourOptions): VkgTourController
   ) => {
     if (disposed || !active || epoch !== stepEpoch) return;
 
-    runtimePatch = patch && typeof patch === 'object' ? patch : null;
+    runtimePatches = patch && typeof patch === 'object' ? [patch] : [];
+    const resolved = resolveEffectiveRuntimePatch();
     status = 'ready';
     loadingText = null;
     errorMessage = null;
     actionError = null;
-    measuredMs = runtimePatch?.measuredMs ?? elapsedMs;
+    measuredMs = resolved?.measuredMs ?? elapsedMs;
 
     const guided = isGuidedStep(rawStep);
     actionState = guided ? 'guiding' : 'idle';
@@ -656,7 +732,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     paused = false;
     errorMessage = null;
     measuredMs = null;
-    runtimePatch = null;
+    runtimePatches = [];
     actionState = 'idle';
     actionError = null;
     stepDurationMs = !isGuidedStep(step) && step.duration > 0 ? step.duration * 1000 : 0;
@@ -908,7 +984,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
       errorMessage = null;
       loadingText = null;
       measuredMs = null;
-      runtimePatch = null;
+      runtimePatches = [];
       actionState = 'idle';
       actionError = null;
       stepDurationMs = 0;
@@ -920,8 +996,8 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     enterStep(startStep);
   };
 
-  const setScenarios = (nextScenarios: readonly VkgTourScenario[]) => {
-    if (disposed) return;
+  const syncScenariosPreservingPosition = (nextScenarios: readonly VkgTourScenario[]) => {
+    const prevStepId = active && index >= 0 ? (steps[index]?.id ?? null) : null;
     scenarios = nextScenarios.map((s) => ({ ...s, steps: [...s.steps] }));
     const matched =
       (activeScenarioId ? scenarios.find((s) => s.id === activeScenarioId) : undefined) ??
@@ -937,15 +1013,41 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     if (active) {
       if (steps.length === 0) {
         exit('complete');
-        return;
+        return false;
       }
-      if (index >= steps.length) {
-        enterStep(steps.length - 1);
-        return;
+      if (prevStepId) {
+        const matchedIdx = steps.findIndex((s) => s.id === prevStepId);
+        if (matchedIdx >= 0) {
+          index = matchedIdx;
+        } else if (index >= steps.length) {
+          index = steps.length - 1;
+        }
+      } else if (index >= steps.length) {
+        index = steps.length - 1;
       }
+      if (status === 'loading') {
+        loadingText = steps[index]?.loadingText ?? loadingText;
+      }
+    }
+    return true;
+  };
+
+  const setScenarios = (nextScenarios: readonly VkgTourScenario[]) => {
+    if (disposed) return;
+    if (!syncScenariosPreservingPosition(nextScenarios)) return;
+    emitChange();
+  };
+
+  const setLocale = (nextLocale: VkgLocale, nextScenarios?: readonly VkgTourScenario[]) => {
+    if (disposed) return;
+    locale = nextLocale;
+    if (nextScenarios) {
+      if (!syncScenariosPreservingPosition(nextScenarios)) return;
     }
     emitChange();
   };
+
+  const getLocale = (): VkgLocale => locale;
 
   const markLoopCompleted = () => {
     if (disposed) return;
@@ -983,7 +1085,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
       errorMessage = null;
       loadingText = null;
       measuredMs = null;
-      runtimePatch = null;
+      runtimePatches = [];
       actionState = 'idle';
       actionError = null;
       stepDurationMs = 0;
@@ -1005,6 +1107,8 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     isSeen,
     resetSeen,
     getState,
+    getLocale,
+    setLocale,
     setSteps,
     switchScenario,
     retry,

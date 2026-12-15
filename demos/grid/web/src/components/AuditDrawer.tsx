@@ -1,20 +1,13 @@
 import { CheckCircle2, ChevronRight, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react';
 import type { RuntimeMode } from '../api';
-import type { AuditResponse } from '../types';
-
-const ACTION_LABELS: Record<string, string> = {
-  switch_tie_line: '联络开关合环转供',
-  shed_noncritical_load: '有序削峰减载',
-  dispatch_maintenance_order: '派发抢修工单',
-  dispatch_v2g_discharge: 'V2G 反向放电支撑',
-  rollback: '一键安全撤回',
-  rollback_operation: '一键安全撤回',
-  evolve_ontology: '本体版本在线演化',
-  demo_reset: '保留审计演练复位',
-};
+import type { GridMessageKey } from '../i18n/dict';
+import { formatProvSummary, formatRuntimeError } from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
+import type { AuditResponse, GridSnapshot } from '../types';
 
 interface Props {
   audit: AuditResponse | null;
+  snapshot?: GridSnapshot | null;
   runtimeMode?: RuntimeMode;
   primaryRollbackOpId?: string | null;
   busy: boolean;
@@ -29,6 +22,7 @@ interface Props {
  */
 export function AuditDrawer({
   audit,
+  snapshot = null,
   runtimeMode = 'browser',
   primaryRollbackOpId = null,
   busy,
@@ -36,28 +30,28 @@ export function AuditDrawer({
   onRollback,
   onRefresh,
 }: Props) {
+  const { locale, t } = useLocale();
   const isBrowserMode = runtimeMode === 'browser';
   const chain = audit?.chain;
   const ops = audit?.operations ?? [];
   const fallbackRollbackOpId =
     primaryRollbackOpId ?? ops.find((op) => op.status === 'COMMITTED' && !op.rolled_back)?.op_id ?? null;
+  const displayError = formatRuntimeError(error, locale);
 
   return (
     <div className="drawer-pane">
       <div className="drawer-pane-head">
         <div>
           <span className="strip-label">
-            {isBrowserMode ? '本地可校验审计（SHA-256 PROV-O）' : '全链路操作追溯与一键撤回'}
+            {isBrowserMode ? t('audit.headBrowser') : t('audit.headHttp')}
           </span>
           <p className="card-hint">
-            {isBrowserMode
-              ? '每次受控执行均经 @noble/hashes SHA-256 链式存证于本地 PGlite，支持行版本核对一键撤回。'
-              : '每次受控执行均完整留痕且防篡改，任何操作可随时精准回退。'}
+            {isBrowserMode ? t('audit.hintBrowser') : t('audit.hintHttp')}
           </p>
         </div>
         <button type="button" className="btn-ghost btn-xs" onClick={onRefresh} disabled={busy}>
           <RefreshCw size={12} />
-          <span>刷新核验</span>
+          <span>{t('audit.refreshBtn')}</span>
         </button>
       </div>
 
@@ -71,25 +65,28 @@ export function AuditDrawer({
           <div className="chain-info">
             <div className="chain-title">
               {chain.valid
-                ? `防篡改追溯链完整可信（共 ${chain.total_records} 条存证）`
-                : `追溯链校验异常：${chain.broken_at} (${chain.reason})`}
+                ? t('audit.chainValid', { count: chain.total_records })
+                : t('audit.chainBroken', {
+                    brokenAt: chain.broken_at ?? 'unknown',
+                    reason: chain.reason,
+                  })}
             </div>
-            <span className="card-hint">演练复位仅重置电网工况，所有操作留痕永久保留。</span>
+            <span className="card-hint">{t('audit.chainResetNote')}</span>
           </div>
         </div>
       )}
 
-      {error && <div className="alert-banner alert-danger">{error}</div>}
+      {displayError && <div className="alert-banner alert-danger">{displayError}</div>}
 
       <div className="prov-list">
         {ops.length === 0 ? (
-          <div className="empty-state">
-            暂无已生效的处置记录。前往「AI 处置与红线」批准合规方案后，此处将实时生成可追溯记录与一键撤回入口。
-          </div>
+          <div className="empty-state">{t('audit.empty')}</div>
         ) : (
           ops.map((op) => {
             const canRollback = op.status === 'COMMITTED' && !op.rolled_back;
-            const actionTitle = ACTION_LABELS[op.action_type] ?? op.action_type;
+            const actionKey = `audit.action.${op.action_type}` as GridMessageKey;
+            const translatedAction = t(actionKey);
+            const actionTitle = translatedAction !== actionKey ? translatedAction : op.action_type;
             return (
               <article
                 key={op.op_id}
@@ -116,14 +113,14 @@ export function AuditDrawer({
                     }`}
                   >
                     {op.status === 'ROLLED_BACK'
-                      ? '撤回记录'
+                      ? t('audit.statusRolledBack')
                       : op.status === 'EVOLVED'
-                        ? '版本演化'
+                        ? t('audit.statusEvolved')
                         : op.status === 'RESET'
-                          ? '演练复位'
+                          ? t('audit.statusReset')
                           : op.rolled_back
-                            ? '已撤回'
-                            : '已生效'}
+                            ? t('audit.statusReverted')
+                            : t('audit.statusCommitted')}
                   </span>
                 </div>
 
@@ -132,9 +129,11 @@ export function AuditDrawer({
                   <span className="prov-ver-tag">{op.semantic_version}</span>
                 </div>
 
+                <p className="prov-summary">{formatProvSummary(op, locale, snapshot)}</p>
+
                 <div className="prov-card-foot">
                   <span className="prov-time">
-                    {new Date(op.created_at).toLocaleString('zh-CN')}
+                    {new Date(op.created_at).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')}
                   </span>
                   {canRollback && (
                     <button
@@ -147,7 +146,7 @@ export function AuditDrawer({
                       onClick={() => onRollback(op.op_id)}
                     >
                       <RotateCcw size={12} />
-                      <span>一键撤回</span>
+                      <span>{t('audit.rollbackBtn')}</span>
                     </button>
                   )}
                 </div>
@@ -155,7 +154,7 @@ export function AuditDrawer({
                 <details className="tech-evidence compact-evidence">
                   <summary>
                     <ChevronRight size={12} className="tech-chevron" />
-                    <span>查看底层技术证据（PROV-O 溯源 URI 与 SHA-256 哈希）</span>
+                    <span>{t('audit.evidenceSummary')}</span>
                   </summary>
                   <div className="tech-evidence-body">
                     <dl className="prov-uris">
@@ -199,11 +198,15 @@ export function AuditDrawer({
         <details className="tech-evidence">
           <summary>
             <ChevronRight size={13} className="tech-chevron" />
-            <span>查看整链校验摘要（SHA-256 HEAD）</span>
+            <span>{t('audit.chainHeadSummary')}</span>
           </summary>
           <div className="tech-evidence-body">
             <code className="chain-hash">HEAD: {chain.head_hash}</code>
-            <p className="card-hint">校验结论：{chain.reason}</p>
+            <p className="card-hint">
+              {t('audit.chainReason', {
+                reason: chain.valid ? t('audit.chainOkReason') : chain.reason,
+              })}
+            </p>
           </div>
         </details>
       )}

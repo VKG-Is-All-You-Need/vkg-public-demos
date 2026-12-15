@@ -12,6 +12,9 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { RuntimeMode } from '../api';
+import type { LocalizedMessage } from '../i18n/dict';
+import { formatRuntimeError } from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { EvolutionStatus } from '../types';
 
 interface Props {
@@ -20,7 +23,7 @@ interface Props {
   busy: boolean;
   switchingTarget: string | null;
   lastSwitchSeconds: number | null;
-  message: string | null;
+  message: LocalizedMessage | null;
   error: string | null;
   onInjectSource: () => void;
   onDiscover: () => void;
@@ -45,6 +48,7 @@ export function EvolutionPanel({
   onRollbackV10,
   onJumpToV2GQuery,
 }: Props) {
+  const { locale, t } = useLocale();
   const isBrowserMode = runtimeMode === 'browser';
   const [diffTab, setDiffTab] = useState<'ontology.ttl' | 'mapping.ttl' | 'shapes.ttl'>(
     'mapping.ttl',
@@ -69,15 +73,15 @@ export function EvolutionPanel({
   const sourceInjected = evolution?.source_injected ?? false;
   const v11Generated = evolution?.candidate_v11_generated ?? false;
   const activeDiffText = evolution?.diffs?.[diffTab] ?? '';
+  const displayMessage = message ? t(message.key, message.params) : null;
+  const displayError = formatRuntimeError(error, locale);
 
   return (
     <div className="drawer-pane">
       <div className="drawer-pane-head">
         <div>
-          <span className="strip-label">新业务在线热扩展（V2G 充电站）</span>
-          <p className="card-hint">
-            自动识别新设备表并在线切换查询层，原有业务库零重启、零改造。
-          </p>
+          <span className="strip-label">{t('evo.headTitle')}</span>
+          <p className="card-hint">{t('evo.headHint')}</p>
         </div>
         <span className={`version-badge ${isV11Active ? 'is-v11' : ''}`}>
           {evolution?.active_version ?? 'v1.0'}
@@ -91,13 +95,13 @@ export function EvolutionPanel({
           <div>
             <strong>
               {isBrowserMode
-                ? `正在本地 PGlite 事务内原子切换语义目录至 ${switchingTarget}…`
-                : `原业务库继续服务，查询层正在切换至 ${switchingTarget}…`}
+                ? t('evo.switchBrowser', { target: switchingTarget })
+                : t('evo.switchHttp', { target: switchingTarget })}
             </strong>
             <span>
               {isBrowserMode
-                ? `已耗时 ${elapsedSec.toFixed(1)} 秒（预编译改写 + 本地多 Schema 实时查询 · PGlite WASM）`
-                : `已耗时 ${elapsedSec.toFixed(1)} 秒（原有数据库容器与数据卷零重启）`}
+                ? t('evo.elapsedBrowser', { sec: elapsedSec.toFixed(1) })
+                : t('evo.elapsedHttp', { sec: elapsedSec.toFixed(1) })}
             </span>
           </div>
         </div>
@@ -108,10 +112,10 @@ export function EvolutionPanel({
         <div className={`evo-step ${sourceInjected ? 'is-done' : ''}`}>
           <div className="evo-step-head">
             <span className="evo-num">1</span>
-            <h4>园区接入 V2G 新设备表</h4>
+            <h4>{t('evo.step1Title')}</h4>
             {sourceInjected && <CheckCircle2 size={14} className="txt-emerald" />}
           </div>
-          <p>在独立业务库写入 3 座光储充 V2G 双向充电站（含 1 座低电量测试站）。</p>
+          <p>{t('evo.step1Desc')}</p>
           <button
             type="button"
             className="btn-primary btn-xs full-w"
@@ -120,17 +124,17 @@ export function EvolutionPanel({
             onClick={onInjectSource}
           >
             <Database size={13} />
-            <span>{sourceInjected ? '重新同步 V2G 新业务表' : '写入 V2G 新业务数据'}</span>
+            <span>{sourceInjected ? t('evo.step1BtnUpdate') : t('evo.step1BtnInject')}</span>
           </button>
         </div>
 
         <div className={`evo-step ${v11Generated ? 'is-done' : ''}`}>
           <div className="evo-step-head">
             <span className="evo-num">2</span>
-            <h4>AI 自动识别新表结构</h4>
+            <h4>{t('evo.step2Title')}</h4>
             {v11Generated && <CheckCircle2 size={14} className="txt-emerald" />}
           </div>
-          <p>自动扫描新表字段，生成可审阅的 v1.1 扩展规则与安全红线草案。</p>
+          <p>{t('evo.step2Desc')}</p>
           <button
             type="button"
             className="btn-primary btn-xs full-w"
@@ -139,17 +143,17 @@ export function EvolutionPanel({
             onClick={onDiscover}
           >
             <Search size={13} />
-            <span>自动识别字段并生成 v1.1 草案</span>
+            <span>{t('evo.step2Btn')}</span>
           </button>
         </div>
 
         <div className={`evo-step ${v11Validated ? 'is-done' : ''}`}>
           <div className="evo-step-head">
             <span className="evo-num">3</span>
-            <h4>自动安全门禁校验</h4>
+            <h4>{t('evo.step3Title')}</h4>
             {v11Validated && <CheckCircle2 size={14} className="txt-emerald" />}
           </div>
-          <p>自动验证语义映射完整性与防过放红线（SOC ≥ 20%），通过才放行上线。</p>
+          <p>{t('evo.step3Desc')}</p>
           <button
             type="button"
             className="btn-primary btn-xs full-w"
@@ -158,17 +162,17 @@ export function EvolutionPanel({
             onClick={onValidate}
           >
             <ShieldCheck size={13} />
-            <span>执行自动门禁预检</span>
+            <span>{t('evo.step3Btn')}</span>
           </button>
         </div>
 
         <div className={`evo-step ${isV11Active ? 'is-done' : ''}`}>
           <div className="evo-step-head">
             <span className="evo-num">4</span>
-            <h4>批准一键热上线 / 安全回退</h4>
+            <h4>{t('evo.step4Title')}</h4>
             {isV11Active && <CheckCircle2 size={14} className="txt-emerald" />}
           </div>
-          <p>原业务库继续服务不中断，3D 架构层实时长出绿色 V2G 源柱与新概念。</p>
+          <p>{t('evo.step4Desc')}</p>
           <div className="btn-row">
             <button
               type="button"
@@ -178,7 +182,7 @@ export function EvolutionPanel({
               onClick={onApplyV11}
             >
               <RefreshCw size={13} />
-              <span>批准热上线 v1.1</span>
+              <span>{t('evo.step4ApplyBtn')}</span>
             </button>
             <button
               type="button"
@@ -188,39 +192,42 @@ export function EvolutionPanel({
               onClick={onRollbackV10}
             >
               <RotateCcw size={13} />
-              <span>安全切回 v1.0</span>
+              <span>{t('evo.step4RollbackBtn')}</span>
             </button>
           </div>
         </div>
       </div>
 
-      {message && (
+      {displayMessage && (
         <div className="alert-banner alert-success evo-banner">
           <span>
-            {message}
-            {lastSwitchSeconds !== null && `（本次实测耗时 ${lastSwitchSeconds.toFixed(1)} 秒）`}
+            {displayMessage}
+            {lastSwitchSeconds !== null &&
+              t('evo.elapsedSuffix', { sec: lastSwitchSeconds.toFixed(1) })}
           </span>
           {isV11Active && (
             <button type="button" className="btn-ghost btn-xs" onClick={onJumpToV2GQuery}>
-              立即盘点 3 座 V2G 站点 →
+              {t('evo.jumpToV2gBtn')}
             </button>
           )}
         </div>
       )}
-      {error && <div className="alert-banner alert-danger">{error}</div>}
+      {displayError && <div className="alert-banner alert-danger">{displayError}</div>}
 
       {/* 默认收起的技术证据折叠块（metadata / ontop validate / pyshacl / TTL Diff） */}
       <details className="tech-evidence">
         <summary>
           <ChevronRight size={13} className="tech-chevron" />
-          <span>查看底层技术证据（元数据实查 / 门禁报告 / 本体 Diff）</span>
+          <span>{t('evo.evidenceSummary')}</span>
         </summary>
         <div className="tech-evidence-body">
           {v11Record?.validation && (
             <div className="evo-card">
               <h5>
-                <GitBranch size={13} /> v1.1 门禁校验（
-                {v11Record.validation.passed ? 'PASSED' : 'FAILED'}）
+                <GitBranch size={13} />{' '}
+                {t('evo.gateTitle', {
+                  status: v11Record.validation.passed ? t('evo.gatePassed') : t('evo.gateFailed'),
+                })}
               </h5>
               <div className="val-badges">
                 <span
@@ -228,7 +235,7 @@ export function EvolutionPanel({
                     v11Record.validation.ontop_validate.passed ? 'pill-emerald' : 'pill-red'
                   }`}
                 >
-                  {isBrowserMode ? 'Ontop 5.5.0 预编译+探针: ' : 'ontop validate: '}
+                  {isBrowserMode ? t('evo.ontopBrowser') : t('evo.ontopHttp')}
                   {v11Record.validation.ontop_validate.passed ? 'PASS' : 'FAIL'}
                 </span>
                 <span
@@ -238,7 +245,7 @@ export function EvolutionPanel({
                       : 'pill-red'
                   }`}
                 >
-                  {isBrowserMode ? 'shacl-engine SOC=78% 通过' : 'SOC=78% 通过'}
+                  {isBrowserMode ? t('evo.socValidBrowser') : t('evo.socValidHttp')}
                 </span>
                 <span
                   className={`status-pill ${
@@ -247,7 +254,7 @@ export function EvolutionPanel({
                       : 'pill-red'
                   }`}
                 >
-                  {isBrowserMode ? 'shacl-engine SOC=14% 拦截' : 'SOC=14% 拦截'}
+                  {isBrowserMode ? t('evo.socLowBrowser') : t('evo.socLowHttp')}
                 </span>
               </div>
             </div>
@@ -287,7 +294,7 @@ export function EvolutionPanel({
           <div className="evo-card">
             <div className="diff-head">
               <h4>
-                <FileDiff size={13} /> Diff (v1.0 → v1.1)
+                <FileDiff size={13} /> {t('evo.diffTitle')}
               </h4>
               <div className="diff-tabs">
                 {(['ontology.ttl', 'mapping.ttl', 'shapes.ttl'] as const).map((tab) => (
@@ -322,9 +329,7 @@ export function EvolutionPanel({
                 })}
               </pre>
             ) : (
-              <p className="muted-note">
-                请先执行步骤 2 生成不可变候选目录 <code>semantic/v1.1/</code> 后审阅 Diff。
-              </p>
+              <p className="muted-note">{t('evo.diffEmpty')}</p>
             )}
           </div>
         </div>

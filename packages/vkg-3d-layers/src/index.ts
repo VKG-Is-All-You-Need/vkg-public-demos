@@ -12,6 +12,7 @@ export {
 export {
   ACCENT,
   AMBER,
+  DEFAULT_LAYER_LABELS_BY_LOCALE,
   PALETTE,
   VKG_DEFAULT_LAYER_HEIGHTS,
   VKG_DEFAULT_ONTOLOGY_HALF,
@@ -22,11 +23,14 @@ export {
   VKG_PHASES,
   computeRepelledLayout,
   createVkgLayerEngine,
+  getDefaultLayerLabels,
   type VkgPalette,
 } from './vkgLayers';
 export {
   VKG_FLYWHEEL_NODES,
+  VKG_FLYWHEEL_NODES_BY_LOCALE,
   VKG_FLYWHEEL_STAGE_ORDER,
   createTourController,
+  getVkgFlywheelNodes,
 } from './vkgTour';
 export { createTourGuideOverlay } from './vkgGuide';
