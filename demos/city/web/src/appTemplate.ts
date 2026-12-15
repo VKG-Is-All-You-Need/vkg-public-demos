@@ -4,7 +4,6 @@ import {
   getLocaleToggleMeta,
   type Locale,
 } from 'vkg-i18n';
-import { sparkle } from './city/copilot';
 import { renderIcon, renderWeatherIcon } from './city/icons';
 import { HERO_WIKI_SHORTCUTS } from './engine/cityWiki';
 import { CITY_PLAYBOOKS } from './engine/playbooks';
@@ -262,7 +261,7 @@ export function renderCityPage(lang: Locale): string {
         </div>
         <div class="topbar-actions">
           <button type="button" class="cp-launch" data-copilot-launch aria-expanded="false">
-            ${sparkle}<span data-i18n="chat.open">${escapeHtml(tCity(lang,'chat.open'))}</span>
+            ${renderIcon('sparkles', 18)}<span data-i18n="chat.open">${escapeHtml(tCity(lang,'chat.open'))}</span>
           </button>
           <span class="topbar-pill is-ver" data-topbar-version>v1.0 · PGlite</span>
           <button type="button" class="topbar-pill" data-lang-toggle="${escapeHtml(toggleMeta.nextLocale)}" title="${escapeHtml(toggleMeta.ariaLabel)}" aria-label="${escapeHtml(toggleMeta.ariaLabel)}" aria-pressed="${String(toggleMeta.ariaPressed)}">${escapeHtml(toggleMeta.label)}</button>
@@ -335,7 +334,7 @@ export function renderCityPage(lang: Locale): string {
                 <div class="agent-trace" data-agent-trace hidden></div>
 
                 <button type="button" data-copilot-launch class="cp-shortcut" aria-expanded="false">
-                  ${sparkle}<span data-i18n="chat.launch">${escapeHtml(tCity(lang,'chat.launch'))}</span> ↗
+                  ${renderIcon('sparkles', 18)}<span data-i18n="chat.launch">${escapeHtml(tCity(lang,'chat.launch'))}</span> ↗
                 </button>
                 <details class="agent-drawer" data-tool-drawer>
                   <summary data-i18n="agent.tools">${escapeHtml(tCity(lang, 'agent.tools'))}</summary>
@@ -389,7 +388,7 @@ export function renderCityPage(lang: Locale): string {
 
             <aside class="copilot" data-copilot hidden data-i18n-aria="chat.title" aria-label="${escapeHtml(tCity(lang,'chat.title'))}">
               <div class="cp-head">
-                <div class="cp-logo">${sparkle}</div>
+                <div class="cp-logo">${renderIcon('sparkles', 18)}</div>
                 <div class="cp-title">
                   <strong data-i18n="chat.title">${escapeHtml(tCity(lang,'chat.title'))}</strong>
                   <span data-chat-model></span>

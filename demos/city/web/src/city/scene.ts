@@ -3376,6 +3376,7 @@ export async function createCityScene(
       updateTargets();
     },
     select(info) {
+      const chatting = container.parentElement!.classList.contains('copilot-on');
       const prevSelection = selection;
       const selectionChanged =
         Boolean(info) &&
@@ -3393,7 +3394,7 @@ export async function createCityScene(
         if (selectionChanged && view === 'city') focusUrban(info.selection);
       } else if (info?.selection.type === 'building') {
         const building = buildingOf(info.selection.id);
-        if (!emphasis.has(building.id) || wikiCard.classList.contains('is-linked-wiki')) {
+        if (chatting || !emphasis.has(building.id) || wikiCard.classList.contains('is-linked-wiki')) {
           stage.addPin(
             escapeHtml(info.label),
             toWorld(rectCenter(building.footprint), roofOf(building) + 10),
@@ -3430,7 +3431,7 @@ export async function createCityScene(
                 const b = nodeById.get(edge.b)!;
                 return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
               })();
-        if (!marks.has(`${info.selection.type}:${info.selection.id}`)) {
+        if (chatting || !marks.has(`${info.selection.type}:${info.selection.id}`)) {
           stage.addPin(escapeHtml(info.label), toWorld(p, 16), 'pin-selected', 'city');
         }
         if (selectionChanged && view === 'city') {
@@ -3451,18 +3452,21 @@ export async function createCityScene(
         }
       } else if (info?.selection.type === 'pump' && view === 'city') {
         const pump = operationalOverlay?.drainagePumps.find((p) => p.id === info.selection.id);
+        if (chatting && pump) stage.addPin(escapeHtml(info.label), toWorld(pump, 15), 'pin-selected', 'city');
         if (selectionChanged && pump) {
           follow = null;
           stage.flyTo(toWorld({ x: pump.x, y: pump.y }), near(320));
         }
       } else if (info?.selection.type === 'emergency' && view === 'city') {
         const ev = operationalOverlay?.emergencyVehicles.find((e) => e.id === info.selection.id);
+        if (chatting && ev) stage.addPin(escapeHtml(info.label), toWorld(ev, 15), 'pin-selected', 'city');
         if (selectionChanged && ev) {
           follow = null;
           stage.flyTo(toWorld({ x: ev.x, y: ev.y }), near(320));
         }
       } else if (info?.selection.type === 'flood_sensor' && view === 'city') {
         const fs = operationalOverlay?.floodSensors.find((f) => f.id === info.selection.id);
+        if (chatting && fs) stage.addPin(escapeHtml(info.label), toWorld(fs, 15), 'pin-selected', 'city');
         if (selectionChanged && fs) {
           follow = null;
           stage.flyTo(toWorld({ x: fs.x, y: fs.y }), near(320));

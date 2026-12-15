@@ -1,4 +1,5 @@
-import { escapeHtml as esc } from 'vkg-3d-layers';
+import { citationReferences, element, entityButton, renderChatMarkdown } from './chatMarkdown';
+import { resolveWikiCitations, type WikiCitation } from '../engine/cityWiki';
 import { currentLang, tr } from '../i18n/runtime';
 import { formatByokError } from '../i18n/domain';
 import { formatTime } from '../lib/city/time';
@@ -13,7 +14,6 @@ import {
 import { getToolDescriptor, type ToolContext, type ToolInvocationResult } from '../engine/toolRegistry';
 import type { ActionProposal } from '../engine/cityActions';
 import type { PlaybookStepLog } from '../engine/playbooks';
-import type { Chip } from '../engine/exploration';
 
 interface Turn {
   question: string;
@@ -21,6 +21,7 @@ interface Turn {
   endpoint?: string;
   model?: string;
   reply?: string;
+  citations: Map<string, WikiCitation>;
   error?: string;
   results: ToolInvocationResult[];
   steps: PlaybookStepLog[];
@@ -45,111 +46,156 @@ const paths = [
   'M5 18C1 8 10 5 21 3c-1 11-4 19-16 15Zm-2 3 12-12',
   'M4 7h16M4 17h16M9 4v6m6 4v6',
 ];
-const icon = (d: string) =>
-  `<svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-export const sparkle = icon('M10 3c0 6-2 8-8 9 6 1 8 3 8 9 1-6 3-8 9-9-6-1-8-3-9-9ZM19 2v6m-3-3h6');
-
-function suggestions() {
-  return prompts
-    .map(
-      ([zh, en], i) =>
-        `<button type="button" data-prompt-chip="${i}">${icon(paths[i])}<span>${esc(tr(zh, en))}</span><b>↗</b></button>`,
-    )
-    .join('');
+const sparkPath = 'M10 3c0 6-2 8-8 9 6 1 8 3 8 9 1-6 3-8 9-9-6-1-8-3-9-9ZM19 2v6m-3-3h6';
+const svgAttrs = {
+  width: '18',
+  height: '18',
+  viewBox: '0 0 24 24',
+  stroke: 'currentColor',
+  'stroke-width': '1.8',
+  fill: 'none',
+  'stroke-linecap': 'round',
+  'stroke-linejoin': 'round',
+  'aria-hidden': 'true',
+};
+function icon(d: string) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, value] of Object.entries(svgAttrs)) svg.setAttribute(key, value);
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
 }
 
-function link(c: Chip) {
-  return `<button type="button" class="cp-chip" data-chat-entity="${esc(c.key)}">${esc(tr(c.zh, c.en))} ↗</button>`;
+function suggestions() {
+  return prompts.map(([zh, en], i) => {
+    const button = element('button');
+    button.type = 'button';
+    button.dataset.promptChip = String(i);
+    button.append(icon(paths[i]), element('span', tr(zh, en)), element('b', '↗'));
+    return button;
+  });
+}
+
+function resultList(result: ToolInvocationResult) {
+  const rows = result.rows!;
+  const traffic = result.toolId === 'get_traffic_overview';
+  const timeline = result.toolId === 'trace_person_day';
+  const list = element('ol', undefined, 'cp-list' + (timeline ? ' cp-day' : traffic ? ' cp-traffic' : ''));
+  list.dataset.chatList = '';
+  rows.forEach((r, i) => {
+    const li = element('li');
+    if (r.time !== undefined) {
+      const jump = element('button', formatTime(r.time));
+      jump.type = 'button';
+      jump.dataset.chatTime = String(r.time);
+      li.append(jump);
+    } else if (traffic) li.append(element('b', String(i + 1)));
+    const label = tr(r.zh, r.en);
+    if (r.key) {
+      const button = element('button', label + ' ↗');
+      button.type = 'button';
+      button.dataset.chatEntity = r.key;
+      li.append(button);
+    } else li.append(element('span', label));
+    if (traffic) {
+      const bar = element('i');
+      bar.style.setProperty(
+        '--bar',
+        Math.round((Number(r.value) / Math.max(1, Number(rows[0]?.value))) * 100) + '%',
+      );
+      li.append(bar);
+    }
+    if (r.value !== undefined) li.append(element('strong', r.value + (traffic ? tr(' 辆', ' cars') : '')));
+    list.append(li);
+  });
+  return list;
+}
+
+function dataTable(rows: Record<string, unknown>[]) {
+  const wrap = element('div', undefined, 'cp-table');
+  const table = element('table');
+  const keys = Object.keys(rows[0]);
+  const header = table.createTHead().insertRow();
+  header.append(...keys.map((k) => element('th', k)));
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    tr.append(...keys.map((k) => element('td', String(row[k] ?? '—').slice(0, 100))));
+  }
+  wrap.append(table);
+  return wrap;
+}
+
+function evidence(turn: Turn) {
+  const proof = element('details', undefined, 'cp-proof');
+  proof.dataset.chatEvidence = '';
+  proof.append(
+    element('summary', tr('工具调用与 SQL 证据', 'Tools & SQL evidence') + ' · ' + turn.steps.length),
+  );
+  turn.steps.forEach((s, i) => {
+    const r = turn.results.find((r) => r.toolId === s.toolId && r.summaryEn === s.summaryEn);
+    const section = element('section');
+    section.append(
+      element('b', i + 1 + ' · ' + s.toolId),
+      element('p', tr(s.summaryZh, s.summaryEn)),
+      element('pre', JSON.stringify(s.args ?? {})),
+    );
+    if (r?.sql) section.append(element('pre', r.sql));
+    if (r && ['query_city_sql', 'describe_city_ontology_and_schema', 'run_vkg_query'].includes(r.toolId)) {
+      section.append(element('pre', JSON.stringify(r.data, null, 2)));
+    }
+    proof.append(section);
+  });
+  return proof;
 }
 
 function report(turn: Turn) {
+  const question =
+    turn.starter === undefined ? turn.question : tr(prompts[turn.starter][0], prompts[turn.starter][1]);
+  const ask = element('p', question, 'cp-ask');
+  const article = element('article', undefined, 'cp-answer');
+  article.dataset.byokOutput = '';
+  const author = element('div', undefined, 'cp-author');
+  author.append(icon(sparkPath), turn.model ?? tr('内置 VKG 助手', 'Built-in VKG assistant'));
+  article.append(author);
   const result = turn.results.at(-1);
-  const chips = [...new Map(turn.results.flatMap((r) => r.chips ?? []).map((c) => [c.key, c])).values()];
-  const answer = turn.error
-    ? formatByokError(turn.error, currentLang())
-    : turn.reply ||
-      (result?.proposal
-        ? tr('安全检查已完成，请核对下方方案。', 'Safety check complete. Review the plan below.')
-        : result
-          ? tr(result.summaryZh, result.summaryEn)
-          : '');
-  // Only a resolved tool result can become an interactive link.
-  const content = answer
-    .split(/(\[\[[^\]\n]+\]\])/g)
-    .map((part) => {
-      const c = part.startsWith('[[')
-        ? chips.find((item) => [item.key, item.zh, item.en].includes(part.slice(2, -2)))
-        : undefined;
-      return c ? link(c) : esc(part);
-    })
-    .join('');
+  if (turn.error) article.append(element('p', formatByokError(turn.error, currentLang()), 'cp-copy is-error'));
+  else if (turn.reply) article.append(renderChatMarkdown(turn.reply, turn.citations, currentLang()));
+  else if (result)
+    article.append(
+      element(
+        'p',
+        result.proposal
+          ? tr('安全检查已完成，请核对下方方案。', 'Safety check complete. Review the plan below.')
+          : tr(result.summaryZh, result.summaryEn),
+        'cp-copy',
+      ),
+    );
+
   const visible = [...turn.results].reverse().find((r) => r.rows?.length);
-  const rows = visible?.rows ?? [];
-  const traffic = visible?.toolId === 'get_traffic_overview';
-  const timeline = visible?.toolId === 'trace_person_day';
-  const details = rows
-    .map((r, i) => {
-      const value = tr(r.zh, r.en);
-      const width = Math.round((Number(r.value) / Math.max(1, Number(rows[0]?.value))) * 100);
-      return `<li>${
-        r.time !== undefined
-          ? `<button type="button" data-chat-time="${r.time}">${formatTime(r.time)}</button>`
-          : traffic
-            ? `<b>${i + 1}</b>`
-            : ''
-      }
-      ${r.key ? `<button type="button" data-chat-entity="${esc(r.key)}">${esc(value)} ↗</button>` : `<span>${esc(value)}</span>`}
-      ${traffic ? `<i style="--bar:${width}%"></i>` : ''}
-      ${r.value === undefined ? '' : `<strong>${esc(r.value)}${traffic ? tr(' 辆', ' cars') : ''}</strong>`}</li>`;
-    })
-    .join('');
+  const used = new Set(visible?.rows?.map((r) => r.key));
+  const cited = new Set([...turn.citations.values()].map((c) => c.key));
+  const chips = new Map(turn.results.flatMap((r) => r.chips ?? []).map((c) => [c.key, c]));
+  const buttons = element('div', undefined, 'cp-chips');
+  for (const c of chips.values()) {
+    if (
+      !cited.has(c.key) &&
+      (!used.has(c.key) || (visible?.toolId === 'trace_person_day' && /^(person|company):/.test(c.key)))
+    ) {
+      buttons.append(entityButton(c, currentLang()));
+    }
+  }
+  if (buttons.childElementCount) article.append(buttons);
+  if (visible) article.append(resultList(visible));
   const sql = turn.results.find((r) => r.toolId === 'query_city_sql');
-  const tabular = sql ? (sql.data.rows as Record<string, unknown>[]).slice(0, 6) : [];
-  const table = tabular.length
-    ? `<div class="cp-table"><table><thead><tr>${Object.keys(tabular[0])
-        .map((k) => `<th>${esc(k)}</th>`)
-        .join('')}</tr></thead>
-    <tbody>${tabular
-      .map(
-        (obj) =>
-          `<tr>${Object.values(obj)
-            .map((v) => `<td>${esc(String(v ?? '—').slice(0, 100))}</td>`)
-            .join('')}</tr>`,
-      )
-      .join('')}</tbody></table></div>`
-    : '';
-  const used = new Set(rows.map((r) => r.key));
-  const buttons = chips.filter((c) => !used.has(c.key) || (timeline && /^(person|company):/.test(c.key)));
-  return `<p class="cp-ask">${esc(turn.starter === undefined ? turn.question : tr(prompts[turn.starter][0], prompts[turn.starter][1]))}</p>
-    <article class="cp-answer" data-byok-output>
-      <div class="cp-author">${sparkle}${esc(turn.model ?? tr('内置 VKG 助手', 'Built-in VKG assistant'))}</div>
-      <p class="cp-copy ${turn.error ? 'is-error' : ''}">${content}</p>
-      ${buttons.length ? `<div class="cp-chips">${buttons.map(link).join('')}</div>` : ''}
-      ${details ? `<ol class="cp-list ${timeline ? 'cp-day' : traffic ? 'cp-traffic' : ''}" data-chat-list>${details}</ol>` : ''}
-      ${table}
-      ${
-        turn.steps.length
-          ? `<details class="cp-proof" data-chat-evidence>
-        <summary>${tr('工具调用与 SQL 证据', 'Tools & SQL evidence')} · ${turn.steps.length}</summary>
-        ${turn.steps
-          .map((s, i) => {
-            const r = turn.results.find((r) => r.toolId === s.toolId && r.summaryEn === s.summaryEn);
-            return `<section><b>${i + 1} · ${esc(s.toolId)}</b>
-          <p>${esc(tr(s.summaryZh, s.summaryEn))}</p>
-          <pre>${esc(JSON.stringify(s.args ?? {}))}</pre>
-          ${r?.sql ? `<pre>${esc(r.sql)}</pre>` : ''}
-          ${
-            r && ['query_city_sql', 'describe_city_ontology_and_schema', 'run_vkg_query'].includes(r.toolId)
-              ? `<pre>${esc(JSON.stringify(r.data, null, 2))}</pre>`
-              : ''
-          }</section>`;
-          })
-          .join('')}
-      </details>`
-          : ''
-      }
-      <div data-decision></div>
-    </article>`;
+  const rows = (sql?.data.rows as Record<string, unknown>[] | undefined)?.slice(0, 6);
+  if (rows?.length) article.append(dataTable(rows));
+  if (turn.steps.length) article.append(evidence(turn));
+  const slot = element('div');
+  slot.dataset.decision = '';
+  article.append(slot);
+  return [ask, article];
 }
 
 export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: AbortSignal) {
@@ -234,13 +280,13 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
       : -1;
     const opened = [...output.querySelectorAll<HTMLDetailsElement>('[data-chat-evidence]')].map((d) => d.open);
     const y = thread.scrollTop;
-    output.innerHTML = turns.map(report).join('');
+    output.replaceChildren(...turns.flatMap(report));
     output
       .querySelectorAll<HTMLDetailsElement>('[data-chat-evidence]')
       .forEach((d, i) => (d.open = !!opened[i]));
     if (selected && index >= 0) output.querySelectorAll('[data-decision]')[index]?.append(selected);
     get('[data-chat-intro]').hidden = !!turns.length || !!running;
-    starters.innerHTML = suggestions();
+    starters.replaceChildren(...suggestions());
     starters.hidden = !!turns.length || !!running;
     get('[data-chat-examples]').hidden = !turns.length;
     thread.scrollTop = y;
@@ -285,6 +331,7 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
       const turn: Turn = {
         question,
         starter,
+        citations: new Map(),
         results: [],
         steps: [],
         ...(external ? { model: model.value, endpoint: base.value } : {}),
@@ -332,10 +379,18 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
             lang: currentLang(),
           });
           turn.steps = res.steps;
-          turn.reply = res.replyText;
+          proposal = res.proposal ?? undefined;
+          if (res.ok && res.replyText) {
+            turn.citations = await resolveWikiCitations(
+              ctx.pg,
+              ctx.activeVersion,
+              ctx.detail,
+              citationReferences(res.replyText),
+            );
+            turn.reply = res.replyText;
+          }
           if (!res.ok) turn.error = res.errorMessage;
           else if (turn.endpoint === base.value && turn.model === model.value) connection = 'connected';
-          proposal = res.proposal ?? undefined;
         } else {
           // Yield a paint for local SQL work, even when data is already cached.
           await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -360,6 +415,13 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
           turn.steps,
           output.querySelectorAll<HTMLElement>('[data-decision]')[turns.length - 1],
         );
+      // Align the author line inside this scrollport, without moving the map
+      // or the page. For short answers the browser clamps to the end.
+      const latest = output.lastElementChild;
+      if (latest && !panel.hidden) {
+        const inset = parseFloat(getComputedStyle(thread).paddingTop);
+        thread.scrollTop += latest.getBoundingClientRect().top - thread.getBoundingClientRect().top - inset;
+      }
       if (turn.error && external && turn.error !== 'Cancelled') {
         failure = turn.error;
         connection = null;

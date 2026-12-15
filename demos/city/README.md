@@ -28,7 +28,7 @@ Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preser
    - **BYOK（Bring Your Own Key）OpenAI 兼容接口安全保障**：
      - API Key **仅保存在页面内存中**（绝不写入 `localStorage` / `sessionStorage`，不记录日志）；仅可持久化 `baseUrl` 与 `model`；
      - HTTPS 页面仅接入 HTTPS 接口。HTTP 预览页还允许环回和私有 IPv4 地址。请求使用 `redirect: 'error'`、限制最多 6 轮工具调用与超时；
-     - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，只有手动点击“同意执行方案”才会提交。
+     - 模型回复只通过 DOM 节点和文本渲染 Markdown。对象引用按当前可见范围解析，HTML 和外部链接只显示为普通文字；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，只有手动点击“同意执行方案”才会提交。
 
 4. **单事务在线本体演进（`v1.0 ↔ v1.1`）**
    - 一键原子创建 `hydro_ext.flood_sensors` / `hydro_ext.flood_readings`（4 处内涝水位传感器 `city:FloodSensor`）、运行正/反双例 W3C SHACL 自检、写入 PROV-O 演进审计并热切换语义包；失败自动回滚并保持 `v1.0`；切回 `v1.0` 时保留 `hydro_ext` 数据与完整哈希链，仅按语义版本门控隐藏 `v1.1` 能力。
@@ -82,6 +82,7 @@ npm install
 npm run typecheck -w demos/city/web
 npm run test -w demos/city/web
 npm run build:site
+npm run verify:browser -- --city-markdown-only --screenshots-dir .runtime/city-markdown
 npm run verify:browser -- --city-copilot-only --screenshots-dir .runtime/city-copilot
 npm run verify:browser -- --city-links-only --screenshots-dir .runtime/city-links
 npm run verify:browser -- --city-nature-only --screenshots-dir .runtime/city-nature

@@ -14,6 +14,8 @@ import {
   setByokApiKey,
   validateByokBaseUrl,
 } from '../engine/byokClient';
+import { resolveWikiCitations } from '../engine/cityWiki';
+import { cityPrompt, toolMessage } from '../engine/modelContext';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
 import { renderWikiDossierHtml } from '../city/wikiView';
 import { runBuiltin, prompts } from '../engine/builtinAssistant';
@@ -206,6 +208,41 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     ctx.signal = stop.signal;
     stop.abort();
     expect((await runByokAgentTurn(request)).errorMessage).toBe('Cancelled');
+  });
+
+  it('resolves exact bilingual citations using the live version and privacy mode', async () => {
+    const aliases = ['市立医院', '林晓', '星河科技', '拾光咖啡'];
+    const keys = ['building:10', 'edge:14', 'pump:PUMP-01', 'emergency:AMB-01', 'person:P01',
+      'company:starlight', 'sensor:S01', 'tree:1', 'lamp:1', 'park:lakeside'];
+    const refs = await resolveWikiCitations(engine.getPgRuntime(), 'v1.0', true, [...keys,...aliases,'foo','building:999','flood_sensor:FS-01']);
+    for (const k of keys) expect(refs.get(k.toLowerCase())?.key).toBe(k);
+    expect(aliases.map(a=>refs.get(a)?.key)).toEqual(['building:10','person:P01','company:starlight','building:1']);
+    expect(refs.get('edge:14')?.zh).toBe('梧桐路急救通道');
+    expect(refs.get('pump:pump-01')?.zh).toBe('涵洞泵站 PUMP-01');
+    expect(refs.get('emergency:amb-01')?.zh).toBe('急救车 AMB-01');
+    for (const key of ['foo','building:999','flood_sensor:fs-01']) expect(refs.has(key)).toBe(false);
+    const masked = await resolveWikiCitations(engine.getPgRuntime(),'v1.0',false,['林晓','person:P01']);
+    expect(masked.size).toBe(0);
+  });
+
+  it('projects named business entities and local time without sending revision bookkeeping', async () => {
+    const ctx = engine.createToolContext({simTime:at(1,18,15), sources:fullSources, detail:true});
+    for (const lang of ['zh','en'] as const) {
+      const prompt = await cityPrompt(ctx,lang);
+      expect(prompt).toContain(lang==='zh'?'周二 18:15':'Tuesday 18:15');
+      expect(prompt).toContain(lang==='zh'?'市立医院':'City Hospital');
+      expect(prompt).toContain(lang==='zh'?'梧桐路急救通道':'Hospital Lifeline Rd');
+      expect(prompt).toContain('[[entity_id]]');
+      expect(prompt).not.toMatch(/152100|simTime|stateRevision|PII|state_rev/i);
+      const tool = await invokeCityTool('estimateFloodImpact',{pumpId:'PUMP-01'},ctx);
+      const msg = JSON.parse(await toolMessage(ctx,tool,lang));
+      expect(msg.data.targetRoadId).toEqual({entity_id:'edge:14',name:lang==='zh'?'梧桐路急救通道':'Hospital Lifeline Rd'});
+      expect(msg.summary).not.toMatch(/road #14|路段 #14/);
+    }
+    const proposal = await invokeCityTool('propose_close_road_corridor',{roadId:14},ctx);
+    expect(await toolMessage(ctx,proposal,'zh')).not.toMatch(/stateRevision|proposalId|PROP-/);
+    expect(proposal.proposal?.stateRevision).toBe(engine.getStateRevision());
+    await engine.cancelProposal(proposal.proposal!.proposalId);
   });
 
   it('prevents duplicate proposal execution and blocks stale stateRevision proposals', async () => {

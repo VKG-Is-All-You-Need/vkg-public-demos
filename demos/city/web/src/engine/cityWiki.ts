@@ -935,6 +935,69 @@ export const HERO_WIKI_SHORTCUTS: readonly {
   { entityKey: 'flood_sensor:FS-01', labelZh: 'v1.1 水位计 FS-01', labelEn: 'v1.1 Flood FS-01', minVersion: 'v1.1' },
 ];
 
+// Shared by fuzzy search and exact, permission-aware citation lookup.
+const wikiInventory = `
+        SELECT 'company:' || slug AS key, name_zh AS zh, name_en AS en, ':Company' AS cls FROM hr.companies
+        UNION ALL SELECT 'merchant:' || slug, name_zh, name_en, ':Merchant' FROM commerce.shops
+        UNION ALL SELECT 'building:' || id, name_zh, name_en, CASE WHEN id = 10 THEN ':Hospital' ELSE ':Building' END FROM gis.buildings
+        UNION ALL SELECT 'sensor:' || id, '客流计 ' || id, 'Footfall Counter ' || id, ':FootfallSensor' FROM iot.devices WHERE kind = 'footfall'
+        UNION ALL SELECT 'sensor:' || id, id || ' · ' || mount_zh, id || ' · ' || mount_en, ':EnvSensor' FROM iot.devices WHERE kind = 'env'
+        UNION ALL SELECT 'person:' || id, coalesce(name_zh, '访客 ' || id), coalesce(name_en, 'Guest ' || id), ':Person'
+          FROM community.people WHERE $2 AND (name_zh IS NOT NULL OR lower(id) = ANY($1::text[]) OR 'person:' || lower(id) = ANY($1::text[]))
+        UNION ALL SELECT 'node:' || id, name_zh, name_en, ':Intersection' FROM gis.intersections
+        UNION ALL SELECT 'edge:' || id, name_zh, name_en, ':RoadSegment' FROM gis.roads
+        UNION ALL SELECT 'vehicle:' || id, plate_zh, plate_en, ':Vehicle' FROM traffic.vehicles
+        UNION ALL SELECT 'pump:' || id, id || ' · ' || name_zh, id || ' · ' || name_en, ':DrainagePump' FROM ops.drainage_pumps
+        UNION ALL SELECT 'emergency:' || id, id || ' · ' || plate_zh, id || ' · ' || plate_en, ':EmergencyVehicle' FROM ops.emergency_vehicles`;
+
+export interface WikiCitation {
+  key: string;
+  zh: string;
+  en: string;
+}
+
+/** Resolve one batch of model references. Never turn fuzzy matches into navigation targets. */
+export async function resolveWikiCitations(
+  pg: PgRuntime, version: SemanticVersionId, detail: boolean, references: Iterable<string>,
+): Promise<Map<string, WikiCitation>> {
+  const wanted = new Set(Array.from(references, ref => ref.trim().toLowerCase()).filter(Boolean));
+  const result = new Map<string, WikiCitation>();
+  if (!wanted.size) return result;
+  const shortcuts = HERO_WIKI_SHORTCUTS.filter(h => version === 'v1.1' || h.minVersion === 'v1.0');
+  for (const h of shortcuts) {
+    if (wanted.has(h.labelZh.toLowerCase()) || wanted.has(h.labelEn.toLowerCase())) wanted.add(h.entityKey.toLowerCase());
+  }
+  const flood = version === 'v1.1' ? `
+    UNION ALL SELECT 'flood_sensor:' || id, name_zh || ' ' || id, name_en || ' ' || id, ':FloodSensor'
+      FROM hydro_ext.flood_sensors` : '';
+  const { rows } = await pg.query<WikiCitation>(`
+    WITH inventory AS (${wikiInventory}
+      UNION ALL SELECT key, zh, en, cls FROM gis.urban_index
+      ${flood}
+    )
+    SELECT key, zh, en FROM inventory
+    WHERE lower(key) = ANY($1::text[]) OR lower(zh) = ANY($1::text[]) OR lower(en) = ANY($1::text[])
+    ORDER BY key`, [[...wanted], detail]);
+  for (const row of rows) {
+    const shortcut = shortcuts.find(h => h.entityKey === row.key);
+    const chip = { ...row };
+    if (shortcut) {
+      chip.zh = shortcut.labelZh;
+      chip.en = shortcut.labelEn;
+    } else if (row.key.startsWith('emergency:')) {
+      const id = row.key.split(':')[1];
+      chip.zh = '急救车 ' + id;
+      chip.en = 'Ambulance ' + id;
+    }
+    // The building is the default for shared building/merchant or hospital/company names.
+    for (const label of [row.key, row.zh, row.en, chip.zh, chip.en]) {
+      const name = label.toLowerCase();
+      if (!result.has(name)) result.set(name, chip);
+    }
+  }
+  return result;
+}
+
 export async function searchWikiEntities(
   pg: PgRuntime,
   query: string,
@@ -972,21 +1035,10 @@ export async function searchWikiEntities(
     items.unshift(...urban);
     const matches = await pg.query<{key: string; zh: string; en: string; cls: string}>(`
       WITH inventory AS (
-        SELECT 'company:' || slug AS key, name_zh AS zh, name_en AS en, ':Company' AS cls FROM hr.companies
-        UNION ALL SELECT 'merchant:' || slug, name_zh, name_en, ':Merchant' FROM commerce.shops
-        UNION ALL SELECT 'building:' || id, name_zh, name_en, CASE WHEN id = 10 THEN ':Hospital' ELSE ':Building' END FROM gis.buildings
-        UNION ALL SELECT 'sensor:' || id, '客流计 ' || id, 'Footfall Counter ' || id, ':FootfallSensor' FROM iot.devices WHERE kind = 'footfall'
-        UNION ALL SELECT 'sensor:' || id, id || ' · ' || mount_zh, id || ' · ' || mount_en, ':EnvSensor' FROM iot.devices WHERE kind = 'env'
-        UNION ALL SELECT 'person:' || id, coalesce(name_zh, '访客 ' || id), coalesce(name_en, 'Guest ' || id), ':Person'
-          FROM community.people WHERE $2 AND (name_zh IS NOT NULL OR lower(id) = $1 OR 'person:' || lower(id) = $1)
-        UNION ALL SELECT 'node:' || id, name_zh, name_en, ':Intersection' FROM gis.intersections
-        UNION ALL SELECT 'edge:' || id, name_zh, name_en, ':RoadSegment' FROM gis.roads
-        UNION ALL SELECT 'vehicle:' || id, plate_zh, plate_en, ':Vehicle' FROM traffic.vehicles
-        UNION ALL SELECT 'pump:' || id, id || ' · ' || name_zh, id || ' · ' || name_en, ':DrainagePump' FROM ops.drainage_pumps
-        UNION ALL SELECT 'emergency:' || id, id || ' · ' || plate_zh, id || ' · ' || plate_en, ':EmergencyVehicle' FROM ops.emergency_vehicles
-      ) SELECT * FROM inventory WHERE strpos(lower(key || ' ' || zh || ' ' || en || ' ' || cls), $1) > 0
-        ORDER BY lower(key) = $1 DESC, lower(split_part(key, ':', 2)) = $1 DESC,
-          (lower(zh) = $1 OR lower(en) = $1) DESC, length(key), key LIMIT 12`, [q, detail]);
+        ${wikiInventory}
+      ) SELECT * FROM inventory WHERE strpos(lower(key || ' ' || zh || ' ' || en || ' ' || cls), $3) > 0
+        ORDER BY lower(key) = $3 DESC, lower(split_part(key, ':', 2)) = $3 DESC,
+          (lower(zh) = $3 OR lower(en) = $3) DESC, length(key), key LIMIT 12`, [[q], detail, q]);
     for (const m of matches.rows) items.push({ entityKey: m.key, titleZh: m.zh, titleEn: m.en,
       className: m.cls, minVersion: 'v1.0' });
     if (activeVersion === 'v1.1') {

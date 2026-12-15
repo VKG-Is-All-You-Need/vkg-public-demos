@@ -752,7 +752,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (proposal) agentTraceEl.hidden = true;
     proposalCard.className = 'proposal-box ' + (!proposal?.conforms ? 'is-blocked' : execution?.status === 'rolled_back' ? 'is-undone' : execution ? 'is-committed' : 'is-pass');
     proposalCard.innerHTML = proposal
-      ? renderAgentResult(proposal, execution ?? null, lastAgentTrace?.steps ?? [], currentLang(), activePlaybook) : '';
+      ? renderAgentResult(proposal, execution ?? null, inChat() ? [] : lastAgentTrace?.steps ?? [], currentLang(), activePlaybook) : '';
     if (evidenceOpen) proposalCard.querySelector<HTMLDetailsElement>('[data-action-evidence]')!.open = true;
     syncAgentControls();
   };

@@ -2380,6 +2380,136 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   }
 }
 
+async function verifyCityMarkdown(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({viewport:{width:1600,height:954}});
+  const panel = page.locator('[data-copilot]');
+  const model = 'deepseek-v4.1-flash-1214';
+  const mock = 'https://mock-markdown.test/v1';
+  const errors = [];
+  const prompts = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const replies = [
+    [
+      '## 一、实时态势概览（18:15）',
+      '- **天气**：中雨，气温 15.9°C，降水 1.9 mm。',
+      '- **医院**：[[building:10]] 有 1 条开放的急救通道，途经 [[edge:14]]。',
+      '- **排水泵**：[[pump:PUMP-01]] 待命 25%，[[pump:PUMP-02]] 待命 30%，[[pump:PUMP-03]] 待命 20%。',
+      '- **应急车辆**：[[emergency:AMB-01]] 待命，预计 6.8 分钟到达；[[emergency:AMB-02]] 待命，预计 7.4 分钟到达。',
+      '## 二、接下来可以查看',
+      '1. [[林晓]] 在 [[星河科技]] 的出勤记录。',
+      '2. [[拾光咖啡]] 的客流与 [[sensor:S01]] 的打卡明细。',
+      '3. [[park:lakeside]] 的树木和路灯。',
+    ],
+    [
+      '## Evening operations · 18:15',
+      '**Hospital access** is open. Ambulances can reach [[building:10]] via [[edge:14]].',
+      '### Available ambulances',
+      '| Vehicle | Status | ETA |','| --- | --- | ---: |',
+      '| [[emergency:AMB-01]] | Standby | 6.8 min |',
+      '| [[emergency:AMB-02]] | Standby | 7.4 min |',
+      '### Drainage',
+      '• [[pump:PUMP-01]] is on standby at **25%**.',
+      '* Check the water level before *increasing power*.',
+      '### Places to explore',
+      '1. [[building:10|Hospital]] and [[park:lakeside]].',
+      '2. [[tree:1]] and [[lamp:1]].',
+    ],
+  ];
+  // No tool calls on purpose. The model can cite any authorized registry object.
+  await page.route(mock+'/**', async route => {
+    const request = route.request();
+    const headers = { 'access-control-allow-origin':'*', 'access-control-allow-methods':'POST, OPTIONS',
+      'access-control-allow-headers':'Authorization, Content-Type' };
+    if (request.method() === 'OPTIONS') return route.fulfill({status:204,headers});
+    const system = request.postDataJSON().messages[0].content;
+    const copy = replies[prompts.length];
+    prompts.push(system);
+    const content = [...copy,'',prompts.length === 1 ? '### 查询示例' : '### Example query',
+      '```sql','SELECT name_en FROM gis.buildings','```',
+      '[[unknown]] <img src=x onerror=alert(1)> <script>window.__MD_XSS=1</script> [click](javascript:alert(1))'].join('\n');
+    await route.fulfill({status:200,headers,json:{choices:[{message:{role:'assistant',content}}]}});
+  });
+  const click = selector => page.locator(selector).click({timeout:15000});
+  const ask = async (text, i) => {
+    await panel.locator('[data-byok-prompt]').fill(text);
+    await click('[data-byok-send]');
+    const answer = panel.locator('.cp-answer').nth(i);
+    const body = answer.locator('.cp-markdown');
+    await body.locator('h2').first().waitFor({timeout:20000});
+    const content = await body.textContent();
+    if (/##|\*\*|\[\[/.test(content) || !content.includes('unknown') || !content.includes('javascript:alert(1)') ||
+        await body.locator('script,img,a,[onclick],[onerror]').count() || await page.evaluate(() => window.__MD_XSS)) {
+      throw new Error('Markdown text or unsafe HTML in City reply');
+    }
+    if (!await body.locator('strong').count() || !await body.locator('ul,ol').count() ||
+        await body.locator('pre code').textContent() !== 'SELECT name_en FROM gis.buildings') throw new Error('Missing Markdown structure');
+    const top = await answer.evaluate(el => el.querySelector('.cp-author').getBoundingClientRect().top -
+      el.closest('[data-chat-thread]').getBoundingClientRect().top);
+    if (top < 10 || top > 28) throw new Error('Clipped or misplaced reply header '+top);
+    if (!prompts[i]?.includes(i ? 'City Hospital' : '市立医院') || /152100|stateRevision|simTime|PII/.test(prompts[i])) {
+      throw new Error('Unlocalized snapshot or internal debug metadata');
+    }
+    return body;
+  };
+  const shot = async name => {
+    if (!screenshotsDir) return;
+    await page.mouse.move(2,2);
+    await page.locator('[data-city-stage]').evaluate(el => window.scrollTo({
+      top: scrollY + el.getBoundingClientRect().top - 85, behavior:'instant',
+    }));
+    await saveScreenshot(page,screenshotsDir,name,1200);
+  };
+  try {
+    await page.goto(baseUrl+'city/?lang=zh',{waitUntil:'domcontentloaded',timeout:60000});
+    await page.locator('[data-city-stage]').scrollIntoViewIfNeeded();
+    await page.waitForFunction(()=>window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__.ready,null,{timeout:90000});
+    await page.evaluate(()=>{
+      const d = window.__CITY_DEBUG__;
+      d.endTour();
+      d.setPlaying(false);
+      d.setDay(1);
+      d.setTimeOfDay(18*3600+900);
+      window.__markdownMarker = d;
+    });
+    if (await page.locator('html').getAttribute('data-theme') !== 'light') await click('[data-theme-toggle]');
+    await click('header [data-copilot-launch]');
+    await click('[data-byok-config-btn]');
+    await panel.locator('[data-byok-baseurl]').fill(mock);
+    await panel.locator('[data-byok-model]').fill(model);
+    await panel.locator('[data-byok-apikey]').fill('mock-ephemeral');
+    await click('[data-byok-close]');
+    const zh = await ask('我能看到哪些城市实况？',0);
+    for (const [key,name] of Object.entries({'building:10':'市立医院','edge:14':'梧桐路急救通道',
+      'pump:PUMP-01':'涵洞泵站 PUMP-01','emergency:AMB-01':'急救车 AMB-01','person:P01':'林晓','company:starlight':'星河科技'})) {
+      const label = await zh.locator('[data-chat-entity="'+key+'"]').first().textContent({timeout:5000});
+      if (label !== name+' ↗') throw new Error('Wrong inline citation '+key+' '+label);
+    }
+    await shot('01-copilot-markdown-zh-light.png');
+    await zh.locator('[data-chat-entity="building:10"]').click();
+    await page.locator('[data-active-entity-key="building:10"] .card-title').filter({hasText:'市立医院'}).waitFor();
+    await page.waitForFunction(()=>{
+      const target = window.__CITY_DEBUG__.getCameraPose()?.target;
+      return target && Math.abs(target[0]+105)<1 && Math.abs(target[2]-120)<1;
+    },null,{timeout:12000});
+    await page.locator('.pin-selected').filter({hasText:'市立医院'}).waitFor({timeout:10000});
+    await click('[data-theme-toggle]');
+    await click('header [data-lang-toggle]');
+    await zh.locator('[data-chat-entity="building:10"]').filter({hasText:'City Hospital'}).waitFor();
+    await page.locator('[data-active-entity-key="building:10"] .card-title').filter({hasText:'City Hospital'}).waitFor();
+    const en = await ask('Summarize the evening situation.',1);
+    if (await en.locator('tbody tr').count() !== 2 || await en.locator('em').count() !== 1 ||
+        !await page.evaluate(()=>window.__markdownMarker === window.__CITY_DEBUG__)) throw new Error('Markdown table or in-place switch failed');
+    await shot('02-copilot-markdown-en-dark.png');
+    await click('header [data-lang-toggle]');
+    await en.locator('[data-chat-entity="building:10"]').first().filter({hasText:'市立医院'}).waitFor();
+    if (errors.length) throw new Error(errors.join('\n'));
+    console.log('[verify-browser] City external Markdown, citations, camera, XSS and locale round trip passed');
+  } finally {
+    await page.close();
+  }
+}
+
+
 async function verifyCityByokIsolated(browser, baseUrl, screenshotsDir) {
   let sawHistory = false;
   let sawSql = false;
@@ -2801,10 +2931,20 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-markdown-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityMarkdown(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-copilot-only')) {
       const browser = await launchBrowser();
       try {
         await verifyCityByokIsolated(browser, baseUrl, screenshotsDir);
+        await verifyCityMarkdown(browser, baseUrl, screenshotsDir);
       } finally {
         await browser.close();
       }
@@ -2870,6 +3010,7 @@ async function main() {
     await runWithNetworkRetry('city-byok', async () => {
       const browser = await launchBrowser();
       try {
+        await verifyCityMarkdown(browser, baseUrl, screenshotsDir);
         await verifyCityByokIsolated(browser, baseUrl);
       } finally {
         await browser.close();
