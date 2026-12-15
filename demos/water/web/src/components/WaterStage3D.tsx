@@ -1,4 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  formatCrewName,
+  formatCrewSpecialty,
+  formatDrainName,
+  formatFacilityName,
+  formatFacilityType,
+  formatNodeName,
+  formatNodeType,
+  formatPipeClass,
+  formatPipeMaterial,
+  formatPipeName,
+  formatRuntimeError,
+  formatStatusLabel,
+  formatValveName,
+  formatValveRole,
+  formatValveTeam,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type {
   PlanView,
   QueryExecutionResult,
@@ -47,8 +65,6 @@ interface Props {
   rightDrawer?: React.ReactNode;
 }
 
-const QUERY_STEPS = ['规则推理', '语义翻译', '原地查询', '融合结果'] as const;
-
 export const WaterStage3D: React.FC<Props> = ({
   snapshot,
   activeQuery,
@@ -73,6 +89,10 @@ export const WaterStage3D: React.FC<Props> = ({
   busy,
   rightDrawer,
 }) => {
+  const { locale, t } = useLocale();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pinsRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<WaterSceneController | null>(null);
@@ -121,13 +141,14 @@ export const WaterStage3D: React.FC<Props> = ({
           view: viewMode,
           reducedMotion,
           insets: { right: drawerOpen ? 410 : 24, top: 64, bottom: 24 },
+          locale: localeRef.current,
         },
       );
       controllerRef.current = ctrl;
       setWebglError(null);
       onReadyRef.current(ctrl);
     } catch (err) {
-      setWebglError(err instanceof Error ? err.message : 'WebGL 初始化失败');
+      setWebglError(err instanceof Error ? err.message : 'WEBGL_INIT_FAILED');
     }
 
     return () => {
@@ -168,7 +189,13 @@ export const WaterStage3D: React.FC<Props> = ({
     controllerRef.current?.setAutoRotate(autoRotate);
   }, [autoRotate]);
 
-  const vkgInfoDetails = vkgInfo ? describeVkgInfoTarget(vkgInfo, snapshot) : null;
+  const vkgInfoDetails = vkgInfo ? describeVkgInfoTarget(vkgInfo, snapshot, locale) : null;
+  const querySteps = [
+    t('stage.step1'),
+    t('stage.step2'),
+    t('stage.step3'),
+    t('stage.step4'),
+  ] as const;
   const hasVisibleDrawer = drawerOpen && !isAutoTouring;
   const stageClassName = [
     'stage',
@@ -187,16 +214,25 @@ export const WaterStage3D: React.FC<Props> = ({
           <div className="pins" ref={pinsRef} />
           {webglError && (
             <div className="stage-fallback">
-              <span>3D WebGL 降级提示：{webglError}（可使用左上角 2D 平面图与右侧工作台）</span>
+              <span>
+                {t('stage.webglFallback', {
+                    error:
+                    webglError === 'WEBGL_INIT_FAILED'
+                      ? locale === 'en'
+                        ? 'WebGL initialization failed'
+                        : 'WebGL 初始化失败'
+                      : formatRuntimeError(webglError, locale) ?? webglError,
+                })}
+              </span>
             </div>
           )}
         </div>
 
         {/* Native VKG 4-Stage Query Timeline Pill Bar (auto-hidden in physical view) */}
-        <ol className="steps" aria-label="跨系统查询四阶段进度">
-          {QUERY_STEPS.map((label, i) => (
+        <ol className="steps" aria-label={t('stage.stepsAria')}>
+          {querySteps.map((label, i) => (
             <li
-              key={label}
+              key={i}
               className={i === phase ? 'is-current' : i < phase ? 'is-done' : undefined}
             >
               <span>{i + 1}</span>
@@ -218,32 +254,32 @@ export const WaterStage3D: React.FC<Props> = ({
                   onVkgInfoChange(null);
                 }
               }}
-              title="展开/收起 2D 管网平面图"
+              title={t('stage.minimapToggleTitle')}
             >
-              🗺 平面图 {minimapOpen ? '▴' : '▾'}
+              {t('stage.minimapBtn', { arrow: minimapOpen ? '▴' : '▾' })}
             </button>
             <button
               type="button"
               className={autoRotate ? 'is-pressed' : ''}
               onClick={() => setAutoRotate((v) => !v)}
-              title="切换自动环绕"
+              title={t('stage.autoRotateTitle')}
             >
-              {autoRotate ? '⏸ 环绕' : '▶ 环绕'}
+              {autoRotate ? t('stage.autoRotatePause') : t('stage.autoRotatePlay')}
             </button>
             <button
               type="button"
               onClick={() => controllerRef.current?.resetView()}
-              title="重置相机视角"
+              title={t('stage.resetViewTitle')}
             >
-              ↺ 归位
+              {t('stage.resetView')}
             </button>
             {viewMode === 'layers' && activeQuery && (
               <button
                 type="button"
                 onClick={() => controllerRef.current?.replayQuery()}
-                title="重播跨库粒子查询流"
+                title={t('stage.replayQueryTitle')}
               >
-                ▶ 重播流
+                {t('stage.replayQuery')}
               </button>
             )}
           </div>
@@ -262,38 +298,47 @@ export const WaterStage3D: React.FC<Props> = ({
           {selected && (
             <aside className="inspector-card">
               <div className="inspector-head">
-                <span className="tag tag-accent">{selected.kind.toUpperCase()}</span>
-                <button type="button" className="icon-close" onClick={() => onSelect(null)}>
+                <span className="tag tag-accent">{t(`inspector.kind.${selected.kind}`)}</span>
+                <button
+                  type="button"
+                  className="icon-close"
+                  aria-label={t('common.close')}
+                  onClick={() => onSelect(null)}
+                >
                   ✕
                 </button>
               </div>
               {selected.kind === 'facility' && (
                 <>
-                  <h4>{selected.data.name}</h4>
+                  <h4>{formatFacilityName(selected.data, locale)}</h4>
                   <dl className="kv-grid">
-                    <dt>对象编号</dt><dd>{selected.data.facility_id}</dd>
-                    <dt>类型</dt><dd>{selected.data.facility_type}{selected.data.is_critical ? ' · 关键保压' : ''}</dd>
-                    <dt>供水节点</dt><dd>{selected.data.served_by_node_id}</dd>
-                    <dt>实时水压</dt>
-                    <dd className={selected.data.pressure_m < selected.data.min_pressure_m ? 'text-danger' : 'text-ok'}>
-                      {selected.data.pressure_m.toFixed(2)} mH₂O (红线 {selected.data.min_pressure_m}m)
+                    <dt>{t('inspector.facilityId')}</dt><dd>{selected.data.facility_id}</dd>
+                    <dt>{t('inspector.type')}</dt>
+                    <dd>
+                      {formatFacilityType(selected.data.facility_type, locale)}
+                      {selected.data.is_critical ? ` · ${t('inspector.criticalBadge')}` : ''}
                     </dd>
-                    <dt>压降幅值</dt><dd>-{selected.data.pressure_drop_m.toFixed(2)} mH₂O</dd>
+                    <dt>{t('inspector.servedByNode')}</dt><dd>{selected.data.served_by_node_id}</dd>
+                    <dt>{t('inspector.pressure')}</dt>
+                    <dd className={selected.data.pressure_m < selected.data.min_pressure_m ? 'text-danger' : 'text-ok'}>
+                      {selected.data.pressure_m.toFixed(2)} mH₂O ({t('inspector.redlineSuffix', { min: selected.data.min_pressure_m })})
+                    </dd>
+                    <dt>{t('inspector.pressureDrop')}</dt><dd>-{selected.data.pressure_drop_m.toFixed(2)} mH₂O</dd>
                   </dl>
                 </>
               )}
               {selected.kind === 'valve' && (
                 <>
-                  <h4>{selected.data.name}</h4>
+                  <h4>{formatValveName(selected.data, locale)}</h4>
                   <dl className="kv-grid">
-                    <dt>阀门编号</dt><dd>{selected.data.valve_id}</dd>
-                    <dt>角色</dt><dd>{selected.data.valve_role}</dd>
-                    <dt>状态</dt>
+                    <dt>{t('inspector.valveId')}</dt><dd>{selected.data.valve_id}</dd>
+                    <dt>{t('inspector.role')}</dt><dd>{formatValveRole(selected.data.valve_role, locale)}</dd>
+                    <dt>{t('inspector.status')}</dt>
                     <dd className={selected.data.status === 'CLOSED' ? 'text-danger' : 'text-ok'}>
-                      {selected.data.status} (v{selected.data.row_version})
+                      {formatStatusLabel(selected.data.status, locale)} (v{selected.data.row_version})
                     </dd>
-                    <dt>控制管段</dt><dd>{selected.data.pipe_id}</dd>
-                    <dt>运维班组</dt><dd>{selected.data.crew_team}</dd>
+                    <dt>{t('inspector.pipeId')}</dt><dd>{selected.data.pipe_id}</dd>
+                    <dt>{t('inspector.crewTeam')}</dt><dd>{formatValveTeam(selected.data.crew_team, locale)}</dd>
                   </dl>
                   {onQuickCloseValve && selected.data.status === 'OPEN' && (
                     <button
@@ -302,70 +347,76 @@ export const WaterStage3D: React.FC<Props> = ({
                       disabled={busy}
                       onClick={() => onQuickCloseValve(selected.data.valve_id)}
                     >
-                      试关此阀（触发保压红线校验）
+                      {t('inspector.quickCloseValve')}
                     </button>
                   )}
                 </>
               )}
               {selected.kind === 'pipe' && (
                 <>
-                  <h4>{selected.data.name}</h4>
+                  <h4>{formatPipeName(selected.data, locale)}</h4>
                   <dl className="kv-grid">
-                    <dt>管段编号</dt><dd>{selected.data.pipe_id} ({selected.data.pipe_class})</dd>
-                    <dt>起止节点</dt><dd>{selected.data.from_node_id} → {selected.data.to_node_id}</dd>
-                    <dt>管径材质</dt><dd>DN{selected.data.diameter_mm} · {selected.data.material}</dd>
-                    <dt>实时流量</dt><dd>{selected.data.flow_lps.toFixed(2)} L/s ({selected.data.velocity_ms.toFixed(2)} m/s)</dd>
-                    <dt>状态</dt><dd>{selected.data.status}</dd>
+                    <dt>{t('inspector.segmentId')}</dt>
+                    <dd>{selected.data.pipe_id} ({formatPipeClass(selected.data.pipe_class, locale)})</dd>
+                    <dt>{t('inspector.endpoints')}</dt><dd>{selected.data.from_node_id} → {selected.data.to_node_id}</dd>
+                    <dt>{t('inspector.specMaterial')}</dt>
+                    <dd>DN{selected.data.diameter_mm} · {formatPipeMaterial(selected.data.material, locale)}</dd>
+                    <dt>{t('inspector.flow')}</dt><dd>{selected.data.flow_lps.toFixed(2)} L/s ({selected.data.velocity_ms.toFixed(2)} m/s)</dd>
+                    <dt>{t('inspector.status')}</dt><dd>{formatStatusLabel(selected.data.status, locale)}</dd>
                   </dl>
                 </>
               )}
               {selected.kind === 'node' && (
                 <>
-                  <h4>{selected.data.name}</h4>
+                  <h4>{formatNodeName(selected.data, locale)}</h4>
                   <dl className="kv-grid">
-                    <dt>节点编号</dt><dd>{selected.data.node_id} ({selected.data.node_type})</dd>
-                    <dt>实时水压</dt>
+                    <dt>{t('inspector.nodeId')}</dt>
+                    <dd>{selected.data.node_id} ({formatNodeType(selected.data.node_type, locale)})</dd>
+                    <dt>{t('inspector.pressure')}</dt>
                     <dd className={selected.data.alert_level === 'CRITICAL' ? 'text-danger' : 'text-ok'}>
                       {selected.data.pressure_m.toFixed(2)} mH₂O
                     </dd>
-                    <dt>压降幅值</dt><dd>-{selected.data.pressure_drop_m.toFixed(2)} mH₂O</dd>
-                    <dt>告警级别</dt><dd>{selected.data.alert_level}</dd>
+                    <dt>{t('inspector.pressureDrop')}</dt><dd>-{selected.data.pressure_drop_m.toFixed(2)} mH₂O</dd>
+                    <dt>{t('inspector.alertLevel')}</dt><dd>{formatStatusLabel(selected.data.alert_level, locale)}</dd>
                   </dl>
                 </>
               )}
               {selected.kind === 'crew' && (
                 <>
-                  <h4>{selected.data.name}</h4>
+                  <h4>{formatCrewName(selected.data, locale)}</h4>
                   <dl className="kv-grid">
-                    <dt>车队编号</dt><dd>{selected.data.crew_id} ({selected.data.team_code})</dd>
-                    <dt>状态</dt><dd>{selected.data.status}</dd>
-                    <dt>专长</dt><dd>{selected.data.specialty}</dd>
-                    <dt>工单号</dt><dd>{selected.data.assigned_order_id ?? '空闲待命'}</dd>
+                    <dt>{t('inspector.crewId')}</dt><dd>{selected.data.crew_id} ({selected.data.team_code})</dd>
+                    <dt>{t('inspector.status')}</dt><dd>{formatStatusLabel(selected.data.status, locale)}</dd>
+                    <dt>{t('inspector.specialty')}</dt><dd>{formatCrewSpecialty(selected.data, locale)}</dd>
+                    <dt>{t('inspector.workOrder')}</dt><dd>{selected.data.assigned_order_id ?? t('inspector.standby')}</dd>
                   </dl>
                 </>
               )}
               {selected.kind === 'drain' && (
                 <>
-                  <h4>{selected.data.name}</h4>
+                  <h4>{formatDrainName(selected.data, locale)}</h4>
                   <dl className="kv-grid">
-                    <dt>排水井</dt><dd>{selected.data.drain_id} (v1.1)</dd>
-                    <dt>当前液位</dt>
+                    <dt>{t('inspector.drainId')}</dt><dd>{selected.data.drain_id} (v1.1)</dd>
+                    <dt>{t('inspector.waterLevel')}</dt>
                     <dd className={selected.data.water_level_cm >= selected.data.flood_risk_threshold_cm ? 'text-danger' : 'text-storm'}>
-                      {selected.data.water_level_cm.toFixed(1)} cm / 警戒 {selected.data.flood_risk_threshold_cm} cm
+                      {selected.data.water_level_cm.toFixed(1)} cm / {t('inspector.threshold', { threshold: selected.data.flood_risk_threshold_cm })}
                     </dd>
-                    <dt>降雨强度</dt><dd>{selected.data.rainfall_mm_hr} mm/hr</dd>
-                    <dt>状态</dt><dd>{selected.data.drain_status}</dd>
+                    <dt>{t('inspector.rainfall')}</dt><dd>{selected.data.rainfall_mm_hr} mm/hr</dd>
+                    <dt>{t('inspector.status')}</dt><dd>{formatStatusLabel(selected.data.drain_status, locale)}</dd>
                   </dl>
                 </>
               )}
               {selected.kind === 'leak' && (
                 <>
-                  <h4>爆管告警 · {selected.data.leak_id}</h4>
+                  <h4>{t('inspector.leakHeading', { leakId: selected.data.leak_id })}</h4>
                   <dl className="kv-grid">
-                    <dt>爆管管段</dt><dd>{selected.data.pipe_id}</dd>
-                    <dt>状态</dt><dd className={selected.data.status === 'ACTIVE' ? 'text-danger' : 'text-ok'}>{selected.data.status}</dd>
-                    <dt>漏损流量</dt><dd>{selected.data.leak_flow_lps.toFixed(2)} L/s</dd>
-                    <dt>最大压降</dt><dd>-{selected.data.pressure_drop_m.toFixed(2)} mH₂O</dd>
+                    <dt>{t('inspector.burstPipe')}</dt><dd>{selected.data.pipe_id}</dd>
+                    <dt>{t('inspector.status')}</dt>
+                    <dd className={selected.data.status === 'ACTIVE' ? 'text-danger' : 'text-ok'}>
+                      {formatStatusLabel(selected.data.status, locale)}
+                    </dd>
+                    <dt>{t('inspector.leakFlow')}</dt><dd>{selected.data.leak_flow_lps.toFixed(2)} L/s</dd>
+                    <dt>{t('inspector.maxDrop')}</dt><dd>-{selected.data.pressure_drop_m.toFixed(2)} mH₂O</dd>
                   </dl>
                 </>
               )}
@@ -376,7 +427,12 @@ export const WaterStage3D: React.FC<Props> = ({
             <aside className="inspector-card">
               <div className="inspector-head">
                 <span className="tag tag-warn">{vkgInfoDetails.badge}</span>
-                <button type="button" className="icon-close" onClick={() => onVkgInfoChange(null)}>
+                <button
+                  type="button"
+                  className="icon-close"
+                  aria-label={t('common.close')}
+                  onClick={() => onVkgInfoChange(null)}
+                >
                   ✕
                 </button>
               </div>

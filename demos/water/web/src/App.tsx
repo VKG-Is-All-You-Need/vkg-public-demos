@@ -1,10 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Locale, TemplateParams } from 'vkg-i18n';
 import { IS_STATIC_MODE, api } from './api';
 import { AuditDrawer } from './components/AuditDrawer';
-import { EvolutionPanel } from './components/EvolutionPanel';
+import { EvolutionPanel, type WaterEvolMessage } from './components/EvolutionPanel';
 import { KineticPanel } from './components/KineticPanel';
 import { QueryPanel } from './components/QueryPanel';
 import { WaterStage3D } from './components/WaterStage3D';
+import type { WaterMessageKey } from './i18n/dict';
+import {
+  formatRuntimeError,
+  formatShaclViolationMessage,
+  formatSwitchDuration,
+} from './i18n/domain';
+import { useLocale } from './i18n/useLocale';
 import type { ThemeMode, ViewMode, WaterSceneController } from './three/waterScene';
 import type {
   ActionResponse,
@@ -14,6 +22,7 @@ import type {
   QueryExecutionResult,
   RuntimeInitProgress,
   SelectedEntity,
+  ShaclViolation,
   Snapshot,
 } from './types';
 import { createTourController } from 'vkg-3d-layers/vkgTour';
@@ -27,10 +36,41 @@ import type {
 import {
   WATER_TOUR_STORAGE_KEY,
   buildWaterTourScenarios,
+  getWaterTourCameraMarker,
+  type WaterTourHooks,
   type WaterTourTabKey,
 } from './vkgAdapter';
 
 type TabKey = WaterTourTabKey;
+
+interface WaterToast {
+  key: WaterMessageKey;
+  params?: TemplateParams;
+  rawError?: string;
+  violation?: ShaclViolation;
+  durationSec?: number;
+}
+
+const RUNTIME_STAGE_KEYS: Record<string, { label: WaterMessageKey; detail: WaterMessageKey }> = {
+  idle: { label: 'runtime.stage.idle.label', detail: 'runtime.stage.idle.detail' },
+  'pglite:creating': {
+    label: 'runtime.stage.creating.label',
+    detail: 'runtime.stage.creating.detail',
+  },
+  'pglite:ready': {
+    label: 'runtime.stage.pgliteReady.label',
+    detail: 'runtime.stage.pgliteReady.detail',
+  },
+  'pglite:executing-ddl': {
+    label: 'runtime.stage.ddl.label',
+    detail: 'runtime.stage.ddl.detail',
+  },
+  'epanet:loading': {
+    label: 'runtime.stage.epanet.label',
+    detail: 'runtime.stage.epanet.detail',
+  },
+  ready: { label: 'runtime.stage.ready.label', detail: 'runtime.stage.ready.detail' },
+};
 
 const INITIAL_TOUR_STATE: VkgTourState = {
   active: false,
@@ -56,13 +96,6 @@ const INITIAL_TOUR_STATE: VkgTourState = {
   actionBusy: false,
   timerDurationMs: 0,
 };
-
-const DRAWER_TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
-  { key: 'query', label: '业务洞察' },
-  { key: 'kinetic', label: 'AI 处置与红线' },
-  { key: 'audit', label: '操作追溯' },
-  { key: 'evolution', label: '动态扩展' },
-];
 
 const FLYWHEEL_TO_SCENARIO1_STEP: Record<VkgFlywheelStage, number> = {
   sense: 0,
@@ -118,6 +151,10 @@ function rebindSelectedEntity(
 }
 
 export const App: React.FC = () => {
+  const { locale, toggleLocale, t, toggleMeta, portalHref } = useLocale();
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
+
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [viewMode, setViewMode] = useState<ViewMode>('physical');
   const [activeTab, setActiveTab] = useState<TabKey>('query');
@@ -128,11 +165,7 @@ export const App: React.FC = () => {
     api.getInitProgress(),
   );
   const [presets, setPresets] = useState<PresetQuery[]>([]);
-  const [queryModeLabel, setQueryModeLabel] = useState<string>(
-    IS_STATIC_MODE
-      ? '预编译改写 + 本地 PostGIS (PGlite WASM) 实时空间查询'
-      : '跨 Schema 空间虚拟查询（单一 PostGIS 多 Schema）',
-  );
+  const [rawQueryMode, setRawQueryMode] = useState<string | null>(null);
   const [queryResult, setQueryResult] = useState<QueryExecutionResult | null>(null);
   const [queryLoading, setQueryLoading] = useState(false);
   const [queryError, setQueryError] = useState<string | null>(null);
@@ -140,14 +173,14 @@ export const App: React.FC = () => {
   const [lastAction, setLastAction] = useState<ActionResponse | null>(null);
   const [audit, setAudit] = useState<AuditResponse | null>(null);
   const [evolution, setEvolution] = useState<EvolutionStatus | null>(null);
-  const [evolMsg, setEvolMsg] = useState<string | null>(null);
-  const [switchingText, setSwitchingText] = useState<string | null>(null);
+  const [evolMsg, setEvolMsg] = useState<WaterEvolMessage | null>(null);
+  const [switchingText, setSwitchingText] = useState<WaterMessageKey | null>(null);
   const [lastSwitchSeconds, setLastSwitchSeconds] = useState<number | null>(null);
 
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity | null>(null);
   const [vkgInfo, setVkgInfo] = useState<VkgInfoTarget | null>(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<WaterToast | null>(null);
 
   const [sceneCtrl, setSceneCtrl] = useState<WaterSceneController | null>(null);
   const [tourCtrl, setTourCtrl] = useState<VkgTourController | null>(null);
@@ -171,6 +204,7 @@ export const App: React.FC = () => {
   const evolutionRef = useRef<EvolutionStatus | null>(null);
   const sceneCtrlRef = useRef<WaterSceneController | null>(null);
   const tourCtrlRef = useRef<VkgTourController | null>(null);
+  const tourHooksRef = useRef<WaterTourHooks | null>(null);
   const tourStateRef = useRef<VkgTourState>(tourState);
   const viewModeRef = useRef<ViewMode>(viewMode);
   const drawerOpenRef = useRef<boolean>(drawerOpen);
@@ -221,7 +255,10 @@ export const App: React.FC = () => {
         return snap;
       } catch (err) {
         if (signal?.aborted) return null;
-        setToast(`管网权威快照刷新失败：${err instanceof Error ? err.message : String(err)}`);
+        setToast({
+          key: 'toast.snapshotFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
         return null;
       }
     },
@@ -243,7 +280,7 @@ export const App: React.FC = () => {
       }
       if (presetsRes.status === 'fulfilled') {
         setPresets(presetsRes.value.presets);
-        setQueryModeLabel(presetsRes.value.query_mode);
+        setRawQueryMode(presetsRes.value.query_mode);
       }
       let nextAudit = auditRef.current;
       if (auditRes.status === 'fulfilled') {
@@ -338,7 +375,10 @@ export const App: React.FC = () => {
       try {
         return await fn();
       } catch (err) {
-        setToast(`操作失败：${err instanceof Error ? err.message : String(err)}`);
+        setToast({
+          key: 'toast.actionFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
         if (options?.rethrow) throw err;
         return null;
       } finally {
@@ -363,44 +403,78 @@ export const App: React.FC = () => {
           await syncAuthoritativeSnapshot();
           await sidePromise;
 
+          const violationCount = res.shacl_report.violations.length;
           setToast(
             res.accepted
-              ? '阀门操作已提交。'
-              : `安全红线拦截：检测到 ${res.shacl_report.violations.length} 条医院/消防栓失压违例，事务已严格回滚！`,
+              ? { key: 'toast.valvesCommitted' }
+              : { key: 'toast.recklessBlocked', params: { count: violationCount } },
           );
 
           const hosp =
             res.critical_facilities.find((f) => f.facility_id === 'FAC-HOSP-01') ??
             res.critical_facilities[0];
           const hospP = hosp ? hosp.simulated_pressure_m.toFixed(2) : '0.66';
+          const opId = res.op_id;
 
           if (!res.accepted) {
+            const project = (
+              loc: Locale,
+            ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+              const isEn = loc === 'en';
+              return {
+                agentBanner: {
+                  status: 'blocked',
+                  text: isEn
+                    ? `SHACL Hard Block: Reckless trunk close would crash hospital pressure to ${hospP} mH₂O (< 15m guardrail); transaction rolled back cleanly (0 writes)!`
+                    : `红线硬拦截：粗暴关总阀将致三甲医院水压跌至 ${hospP} mH₂O（< 15m 红线），事务已严格回滚零改库！`,
+                },
+                metrics: [
+                  {
+                    label: isEn ? 'Forecast Hospital Pressure' : '医院预演水压',
+                    value: `${hospP} mH₂O (<15m)`,
+                    tone: 'danger',
+                  },
+                  {
+                    label: isEn ? 'SHACL Violations' : '命中红线违例',
+                    value: isEn ? `${violationCount}` : `${violationCount} 条`,
+                    tone: 'danger',
+                  },
+                  {
+                    label: isEn ? 'Production Mutations' : '生产库修改',
+                    value: isEn ? '0 rows (Rolled back)' : '0 行（严格回滚）',
+                    tone: 'ok',
+                  },
+                ],
+              };
+            };
+            return { ...project(localeRef.current), projectForLocale: project };
+          }
+          const project = (
+            loc: Locale,
+          ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+            const isEn = loc === 'en';
             return {
               agentBanner: {
-                status: 'blocked',
-                text: `红线硬拦截：粗暴关总阀将致三甲医院水压跌至 ${hospP} mH₂O（< 15m 红线），事务已严格回滚零改库！`,
+                status: 'executed',
+                text: isEn
+                  ? `Valve action validated & committed (${opId ?? 'applied'}).`
+                  : `阀门操作已校验提交（${opId ?? '已生效'}）。`,
               },
               metrics: [
-                { label: '医院预演水压', value: `${hospP} mH₂O (<15m)`, tone: 'danger' },
                 {
-                  label: '命中红线违例',
-                  value: `${res.shacl_report.violations.length} 条`,
-                  tone: 'danger',
+                  label: isEn ? 'Hospital Pressure' : '医院水压',
+                  value: `${hospP} mH₂O`,
+                  tone: 'ok',
                 },
-                { label: '生产库修改', value: '0 行（严格回滚）', tone: 'ok' },
+                {
+                  label: isEn ? 'Violations' : '违规条数',
+                  value: isEn ? '0' : '0 条',
+                  tone: 'ok',
+                },
               ],
             };
-          }
-          return {
-            agentBanner: {
-              status: 'executed',
-              text: `阀门操作已校验提交（${res.op_id ?? '已生效'}）。`,
-            },
-            metrics: [
-              { label: '医院水压', value: `${hospP} mH₂O`, tone: 'ok' },
-              { label: '违规条数', value: '0 条', tone: 'ok' },
-            ],
           };
+          return { ...project(localeRef.current), projectForLocale: project };
         },
         { rethrow },
       );
@@ -435,42 +509,78 @@ export const App: React.FC = () => {
           const snap = await syncAuthoritativeSnapshot();
           await sidePromise;
 
+          const firstViolation = res.shacl_report.violations[0];
           setToast(
             res.accepted
-              ? `合规方案已生效 (${res.op_id})！漏损归零，医院与消防栓保压恢复正常。`
-              : `操作被安全红线拦截：${res.shacl_report.violations[0]?.message ?? ''}`,
+              ? { key: 'toast.safeBundleAccepted', params: { opId: res.op_id ?? 'OK' } }
+              : { key: 'toast.actionBlocked', violation: firstViolation },
           );
 
           const minCritP =
             snap?.kpis.min_critical_pressure_m ?? res.simulated_min_junction_pressure_m;
           const leakLps = snap?.kpis.total_leak_flow_lps ?? res.simulated_leak_flow_lps;
+          const opId = res.op_id;
+          const violationCount = res.shacl_report.violations.length;
 
           if (res.accepted) {
+            const project = (
+              loc: Locale,
+            ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+              const isEn = loc === 'en';
+              return {
+                agentBanner: {
+                  status: 'executed',
+                  text: isEn
+                    ? `Safe bundle committed (${opId ?? 'OK'}): P-21 leak stopped, hospital repressurized live to ${minCritP.toFixed(1)} mH₂O!`
+                    : `精准闭环已生效 (${opId ?? 'OK'})：P-21 漏损归零，三甲医院水压实时复压至 ${minCritP.toFixed(1)} mH₂O！`,
+                },
+                metrics: [
+                  {
+                    label: isEn ? 'Live Leakage' : '实时漏损',
+                    value: `${leakLps.toFixed(1)} L/s`,
+                    tone: 'ok',
+                  },
+                  {
+                    label: isEn ? 'Min Hospital Pressure' : '医院最低保压',
+                    value: `${minCritP.toFixed(1)} mH₂O`,
+                    tone: 'ok',
+                  },
+                  {
+                    label: isEn ? 'Repair Crew' : '抢修车队',
+                    value: isEn ? 'CREW-01 Dispatched' : 'CREW-01 已派发',
+                    tone: 'ok',
+                  },
+                ],
+              };
+            };
+            return { ...project(localeRef.current), projectForLocale: project };
+          }
+          const project = (
+            loc: Locale,
+          ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+            const isEn = loc === 'en';
+            const detail = firstViolation
+              ? formatShaclViolationMessage(firstViolation, loc)
+              : isEn
+                ? 'Validation failed'
+                : '校验未通过';
             return {
               agentBanner: {
-                status: 'executed',
-                text: `精准闭环已生效 (${res.op_id ?? 'OK'})：P-21 漏损归零，三甲医院水压实时复压至 ${minCritP.toFixed(1)} mH₂O！`,
+                status: 'blocked',
+                text: isEn
+                  ? `SHACL guardrail blocked: ${detail}`
+                  : `安全红线拦截：${detail}`,
               },
               metrics: [
-                { label: '实时漏损', value: `${leakLps.toFixed(1)} L/s`, tone: 'ok' },
-                { label: '医院最低保压', value: `${minCritP.toFixed(1)} mH₂O`, tone: 'ok' },
-                { label: '抢修车队', value: 'CREW-01 已派发', tone: 'ok' },
+                {
+                  label: isEn ? 'Violations' : '违规条数',
+                  value: isEn ? `${violationCount}` : `${violationCount} 条`,
+                  tone: 'danger',
+                },
               ],
             };
-          }
-          return {
-            agentBanner: {
-              status: 'blocked',
-              text: `安全红线拦截：${res.shacl_report.violations[0]?.message ?? '校验未通过'}`,
-            },
-            metrics: [
-              {
-                label: '违规条数',
-                value: `${res.shacl_report.violations.length} 条`,
-                tone: 'danger',
-              },
-            ],
           };
+          return { ...project(localeRef.current), projectForLocale: project };
         },
         { rethrow },
       );
@@ -496,22 +606,36 @@ export const App: React.FC = () => {
 
           if (!targetOpId) {
             const snap = await syncAuthoritativeSnapshot();
-            setToast('当前暂无可撤回的处置记录（可先执行安全闭环方案后再体验撤回）。');
-            return {
-              agentBanner: {
-                status: 'info',
-                text: '当前尚无可撤回的处置记录：审计链完整，可返回上一步执行精准隔离后再体验一键撤回',
-              },
-              metrics: [
-                {
-                  label: '审计链状态',
-                  value: snap?.kpis.prov_chain_valid
-                    ? `完整 (${snap.kpis.prov_chain_length} 条)`
-                    : '已校验',
-                  tone: 'ok',
+            setToast({ key: 'toast.noRollbackOp' });
+            const chainValid = snap?.kpis.prov_chain_valid ?? false;
+            const chainLen = snap?.kpis.prov_chain_length ?? 0;
+            const project = (
+              loc: Locale,
+            ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+              const isEn = loc === 'en';
+              return {
+                agentBanner: {
+                  status: 'info',
+                  text: isEn
+                    ? 'No reversible action pending yet: the audit chain is intact—run the Safe Bundle step first to test one-click undo.'
+                    : '当前尚无可撤回的处置记录：审计链完整，可返回上一步执行精准隔离后再体验一键撤回',
                 },
-              ],
+                metrics: [
+                  {
+                    label: isEn ? 'Audit Chain Status' : '审计链状态',
+                    value: chainValid
+                      ? isEn
+                        ? `Valid (${chainLen} entries)`
+                        : `完整 (${chainLen} 条)`
+                      : isEn
+                        ? 'Verified'
+                        : '已校验',
+                    tone: 'ok',
+                  },
+                ],
+              };
             };
+            return { ...project(localeRef.current), projectForLocale: project };
           }
 
           const wasAct = manualStageRef.current === 'act';
@@ -528,26 +652,43 @@ export const App: React.FC = () => {
           const snap = await syncAuthoritativeSnapshot();
           const { audit: nextAudit } = await sidePromise;
 
-          setToast(`已完成行版本校验并一键撤回 ${targetOpId}，管网工况已无损恢复，撤回留痕已入链。`);
+          setToast({ key: 'toast.rollbackSuccess', params: { opId: targetOpId } });
 
+          const resolvedOpId = targetOpId;
           const chainLen = nextAudit?.chain.length ?? snap?.kpis.prov_chain_length ?? 0;
           const leakLps = snap?.kpis.total_leak_flow_lps ?? 0;
 
-          return {
-            agentBanner: {
-              status: 'evolved',
-              text: `一键撤回成功 (${targetOpId})：行版本校验通过，3D 管网已无损还原并写入防篡改撤回留痕！`,
-            },
-            metrics: [
-              { label: '撤回对象', value: targetOpId, tone: 'ok' },
-              { label: 'SHA-256 审计链', value: `完整 (${chainLen} 条)`, tone: 'ok' },
-              {
-                label: '还原后漏损',
-                value: `${leakLps.toFixed(1)} L/s`,
-                tone: leakLps > 0 ? 'warn' : 'ok',
+          const project = (
+            loc: Locale,
+          ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+            const isEn = loc === 'en';
+            return {
+              agentBanner: {
+                status: 'evolved',
+                text: isEn
+                  ? `One-click undo succeeded (${resolvedOpId}): row versions verified, 3D network restored cleanly, and undo appended to PROV-O chain!`
+                  : `一键撤回成功 (${resolvedOpId})：行版本校验通过，3D 管网已无损还原并写入防篡改撤回留痕！`,
               },
-            ],
+              metrics: [
+                {
+                  label: isEn ? 'Rolled Back Op' : '撤回对象',
+                  value: resolvedOpId,
+                  tone: 'ok',
+                },
+                {
+                  label: isEn ? 'SHA-256 Audit Chain' : 'SHA-256 审计链',
+                  value: isEn ? `Valid (${chainLen})` : `完整 (${chainLen} 条)`,
+                  tone: 'ok',
+                },
+                {
+                  label: isEn ? 'Restored Leak Flow' : '还原后漏损',
+                  value: `${leakLps.toFixed(1)} L/s`,
+                  tone: leakLps > 0 ? 'warn' : 'ok',
+                },
+              ],
+            };
           };
+          return { ...project(localeRef.current), projectForLocale: project };
         },
         { rethrow },
       );
@@ -560,7 +701,7 @@ export const App: React.FC = () => {
     async (rethrow = false): Promise<VkgTourStepRuntimePatch> => {
       const patch = await runSingleFlight(
         async (): Promise<VkgTourStepRuntimePatch> => {
-          setSwitchingText('原业务库继续服务，查询层正在切换至 v1.1…');
+          setSwitchingText('switching.toV11');
           const t0 = performance.now();
           try {
             // Ensure candidate v1.1 is provisioned, discovered, and approved before hot-swap
@@ -583,16 +724,17 @@ export const App: React.FC = () => {
             if (!tourStateRef.current.active) tourCtrlRef.current?.markLoopCompleted();
 
             const drainCount = snap?.drains.length ?? snap?.kpis.stormwater_drain_count ?? 6;
-            const switchDurationLabel =
-              elapsedSec < 1
-                ? `${Math.max(1, Math.round(elapsedSec * 1000))} ms`
-                : `${elapsedSec.toFixed(1)} 秒`;
-            setEvolMsg(
-              `步骤 4 完成：v1.1 已热切上线（本次实测 ${switchDurationLabel}），3D 舞台已长出 ${drainCount} 座蓝紫色暴雨排水井与新数据源柱体！`,
-            );
-            setToast(
-              `本体已热切至 v1.1（实测 ${switchDurationLabel}），${drainCount} 座暴雨排水井空间节点已在 3D 舞台显现。`,
-            );
+            const semVer = snap?.semantic_version ?? 'v1.1';
+            setEvolMsg({
+              key: 'evo.msgApplied',
+              durationSec: elapsedSec,
+              params: { count: drainCount },
+            });
+            setToast({
+              key: 'toast.v11Applied',
+              durationSec: elapsedSec,
+              params: { count: drainCount },
+            });
 
             try {
               await runPresetQuery('stormwater_v11_coupled');
@@ -600,18 +742,35 @@ export const App: React.FC = () => {
               // Query preview is secondary; v1.1 hot-swap and 3D drains are already live
             }
 
-            return {
-              measuredMs: Math.round(elapsedSec * 1000),
-              agentBanner: {
-                status: 'evolved',
-                text: `v1.1 热切生效（实测 ${switchDurationLabel}）：3D 舞台已浮现 ${drainCount} 座暴雨排水井与 hydro 新数据源！`,
-              },
-              metrics: [
-                { label: '当前本体版本', value: snap?.semantic_version ?? 'v1.1', tone: 'ok' },
-                { label: '3D 排水井显现', value: `${drainCount} 座`, tone: 'ok' },
-                { label: '实测热切耗时', value: switchDurationLabel, tone: 'ok' },
-              ],
+            const project = (
+              loc: Locale,
+            ): Omit<VkgTourStepRuntimePatch, 'projectForLocale'> => {
+              const isEn = loc === 'en';
+              const switchDurationLabel = formatSwitchDuration(elapsedSec, loc);
+              return {
+                measuredMs: Math.round(elapsedSec * 1000),
+                agentBanner: {
+                  status: 'evolved',
+                  text: isEn
+                    ? `v1.1 hot swap live (measured ${switchDurationLabel}): ${drainCount} stormwater drains and the hydro source pillar are now active on the 3D stage!`
+                    : `v1.1 热切生效（实测 ${switchDurationLabel}）：3D 舞台已浮现 ${drainCount} 座暴雨排水井与 hydro 新数据源！`,
+                },
+                metrics: [
+                  { label: isEn ? 'Ontology Version' : '当前本体版本', value: semVer, tone: 'ok' },
+                  {
+                    label: isEn ? '3D Stormwater Drains' : '3D 排水井显现',
+                    value: isEn ? `${drainCount} drains` : `${drainCount} 座`,
+                    tone: 'ok',
+                  },
+                  {
+                    label: isEn ? 'Measured Hot Swap' : '实测热切耗时',
+                    value: switchDurationLabel,
+                    tone: 'ok',
+                  },
+                ],
+              };
             };
+            return { ...project(localeRef.current), projectForLocale: project };
           } finally {
             setSwitchingText(null);
           }
@@ -672,7 +831,8 @@ export const App: React.FC = () => {
       return;
     }
 
-    const scenarios = buildWaterTourScenarios({
+    const hooks: WaterTourHooks = {
+      getLocale: () => localeRef.current,
       getSnapshot: () => snapshotRef.current,
       isV11Approved: () => evolutionRef.current?.semantic_state.approved_version === 'v1.1',
       setViewNoFly: (nextView) => {
@@ -735,13 +895,16 @@ export const App: React.FC = () => {
       runSafeBundleAction: () => execSafeBundleRef.current(true),
       runRollbackLatestAction: () => execRollbackRef.current(undefined, true),
       runApplyV11Action: () => execApplyV11Ref.current(true),
-    });
+    };
+    tourHooksRef.current = hooks;
+    const scenarios = buildWaterTourScenarios(hooks, localeRef.current);
 
     const ctrl = createTourController({
       storageKey: WATER_TOUR_STORAGE_KEY,
       scenarios,
       initialScenarioId: 'water-flywheel-loop',
       initialAutoDemo: false,
+      locale: localeRef.current,
       isExternalActionBusy: () => actionLockRef.current,
       reducedMotion,
       onChange: (nextState) => setTourState(nextState),
@@ -776,9 +939,24 @@ export const App: React.FC = () => {
 
     return () => {
       ctrl.dispose();
+      tourHooksRef.current = null;
       setTourCtrl(null);
     };
   }, [sceneCtrl, reducedMotion]);
+
+  // Synchronize live in-place language changes across 3D scene pins/labels and active tour state without resets
+  useEffect(() => {
+    const marker = tourStateRef.current.active
+      ? getWaterTourCameraMarker(tourStateRef.current.step?.id, locale)
+      : undefined;
+    sceneCtrlRef.current?.setLocale(locale, marker);
+    if (tourCtrlRef.current && tourHooksRef.current) {
+      tourCtrlRef.current.setLocale(
+        locale,
+        buildWaterTourScenarios(tourHooksRef.current, locale),
+      );
+    }
+  }, [locale]);
 
   // Launch first-visit guided tour only after browser WASM runtime is ready (avoids racing cold-start init)
   const tourAutoStartedRef = useRef(false);
@@ -850,7 +1028,7 @@ export const App: React.FC = () => {
     void runSingleFlight(async () => {
       const currentVer = snapshotRef.current?.semantic_version ?? 'v1.0';
       if (currentVer !== 'v1.0') {
-        setSwitchingText('原业务库继续服务，查询层正在切回 v1.0…');
+        setSwitchingText('switching.toV10');
       }
       const t0 = performance.now();
       try {
@@ -864,9 +1042,10 @@ export const App: React.FC = () => {
         // Apply authoritative reset snapshot directly to 3D stage immediately
         applyAuthoritativeSnapshot(res.snapshot, ++snapshotSeqRef.current);
         void refreshSideChannels();
-        setToast(
-          `演练已复位至 v1.0 基准工况（完整保留 ${res.audit_chain.length} 条防篡改操作追溯，耗时 ${elapsedSec.toFixed(1)}s）。`,
-        );
+        setToast({
+          key: 'toast.demoResetDone',
+          params: { count: res.audit_chain.length, sec: elapsedSec.toFixed(1) },
+        });
       } finally {
         setSwitchingText(null);
       }
@@ -886,7 +1065,7 @@ export const App: React.FC = () => {
       } catch {
         // 3D burst snapshot is already live even if Ontop query transiently fails
       }
-      setToast('已注入中环主干 P-21 爆管险情（3D 水力与爆管涟漪已实时同步）。');
+      setToast({ key: 'toast.burstInjected' });
     });
 
   const handleRecklessClose = () => {
@@ -929,7 +1108,11 @@ export const App: React.FC = () => {
 
   const handleCustomCrew = (crewId: string) =>
     void runSingleFlight(async () => {
-      const res = await api.dispatchCrew(crewId, `应急派单抢修 (${crewId})`);
+      const summary =
+        localeRef.current === 'en'
+          ? `Emergency dispatch (${crewId})`
+          : `应急派单抢修 (${crewId})`;
+      const res = await api.dispatchCrew(crewId, summary);
       setLastAction(res);
       setManualFlywheelStage(res.accepted ? 'act' : 'guard');
       setManualFlywheelBlocked(!res.accepted);
@@ -950,25 +1133,21 @@ export const App: React.FC = () => {
     void runSingleFlight(async () => {
       await api.evolutionProvision();
       await refreshAll(undefined, { awaitSideChannels: true });
-      setEvolMsg('步骤 1 完成：已写入 6 座暴雨内涝排水井监测点（含 2 座超 120cm 高液位告警井）。');
+      setEvolMsg({ key: 'evo.msgProvisioned' });
     });
 
   const handleDiscover = () =>
     void runSingleFlight(async () => {
       await api.evolutionDiscover();
       await refreshAll(undefined, { awaitSideChannels: true });
-      setEvolMsg('步骤 2 完成：已自动识别新表空间结构并生成 v1.1 扩展方案（可在下方展开技术 Diff）。');
+      setEvolMsg({ key: 'evo.msgDiscovered' });
     });
 
   const handleValidateApprove = () =>
     void runSingleFlight(async () => {
       const rep = await api.evolutionValidateApprove();
       await refreshAll(undefined, { awaitSideChannels: true });
-      setEvolMsg(
-        rep.passed
-          ? '步骤 3 完成：语义一致性与 120cm 内涝红线校验全部通过，已批准绑定 v1.1。'
-          : '校验未通过，请展开下方技术证据排查。',
-      );
+      setEvolMsg({ key: rep.passed ? 'evo.msgValidatedPass' : 'evo.msgValidatedFail' });
     });
 
   const handleApplyV11 = () => {
@@ -981,7 +1160,7 @@ export const App: React.FC = () => {
 
   const handleRollbackV10 = () =>
     void runSingleFlight(async () => {
-      setSwitchingText('原业务库继续服务，查询层正在切回 v1.0…');
+      setSwitchingText('switching.toV10');
       const t0 = performance.now();
       try {
         await api.evolutionRollback('v1.0');
@@ -990,9 +1169,7 @@ export const App: React.FC = () => {
         const sidePromise = refreshSideChannels();
         await syncAuthoritativeSnapshot();
         await sidePromise;
-        setEvolMsg(
-          `已无损切回 v1.0（本次实测 ${elapsedSec < 1 ? `${Math.max(1, Math.round(elapsedSec * 1000))} ms` : `${elapsedSec.toFixed(1)} 秒`}）。`,
-        );
+        setEvolMsg({ key: 'evo.msgRolledBack', durationSec: elapsedSec });
         try {
           await runPresetQuery('leak_affected_facilities');
         } catch {
@@ -1014,28 +1191,91 @@ export const App: React.FC = () => {
   const flywheelBlocked = tourState.active
     ? tourState.runtimeBanner?.status === 'blocked'
     : manualFlywheelBlocked;
-  const guideSyncKey = `${drawerOpen}:${activeTab}:${audit?.operations.length ?? 0}:${evolution?.semantic_state.active_version ?? ''}:${evolution?.semantic_state.approved_version ?? ''}:${kpis?.total_leak_flow_lps ?? ''}`;
+  const guideSyncKey = `${locale}:${drawerOpen}:${activeTab}:${audit?.operations.length ?? 0}:${evolution?.semantic_state.active_version ?? ''}:${evolution?.semantic_state.approved_version ?? ''}:${kpis?.total_leak_flow_lps ?? ''}`;
+
+  const drawerTabs: ReadonlyArray<{ key: TabKey; label: string }> = [
+    { key: 'query', label: t('drawer.tabQuery') },
+    { key: 'kinetic', label: t('drawer.tabKinetic') },
+    { key: 'audit', label: t('drawer.tabAudit') },
+    { key: 'evolution', label: t('drawer.tabEvolution') },
+  ];
+
+  const toastText = useMemo(() => {
+    if (!toast) return null;
+    const params: Record<string, string | number | boolean | null | undefined> = {
+      ...toast.params,
+    };
+    if (toast.rawError !== undefined) {
+      params.detail = formatRuntimeError(toast.rawError, locale) ?? toast.rawError;
+    }
+    if (toast.violation !== undefined) {
+      params.detail = formatShaclViolationMessage(toast.violation, locale);
+    }
+    if (toast.durationSec !== undefined) {
+      params.duration = formatSwitchDuration(toast.durationSec, locale);
+    }
+    return t(toast.key, params);
+  }, [toast, locale, t]);
+
+  const bootProgressText = useMemo(() => {
+    if (runtimeProgress.error) {
+      return {
+        label: t('runtime.stage.error.label'),
+        detail: formatRuntimeError(runtimeProgress.error, locale) ?? runtimeProgress.error,
+      };
+    }
+    if (!IS_STATIC_MODE && runtimeProgress.stage === 'ready') {
+      return {
+        label: t('runtime.stage.http.label'),
+        detail: t('runtime.stage.http.detail'),
+      };
+    }
+    const keys = RUNTIME_STAGE_KEYS[runtimeProgress.stage];
+    if (keys) {
+      return {
+        label: t(keys.label),
+        detail: t(keys.detail),
+      };
+    }
+    return {
+      label: runtimeProgress.label,
+      detail: runtimeProgress.detail,
+    };
+  }, [runtimeProgress, locale, t]);
+
+  const displayQueryModeLabel = IS_STATIC_MODE
+    ? t('query.modeBrowser')
+    : !rawQueryMode || /跨\s*Schema|单一\s*PostGIS/i.test(rawQueryMode)
+      ? t('query.modeHttp')
+      : rawQueryMode;
 
   return (
     <div className="app-shell vkg-xp water-stage-xp" data-view={viewMode}>
       {/* Compact Executive Single-Line Topbar */}
       <header className="topbar">
         <div className="brand">
+          <a
+            className="btn btn-sm portal-back-link"
+            href={portalHref}
+            title={t('common.portalBackTitle')}
+          >
+            {t('common.portalBackLabel')}
+          </a>
           <div className="brand-mark">W</div>
-          <h1>城市供水生命线 · 动态本体 AI 应急台</h1>
+          <h1>{t('topbar.heading')}</h1>
         </div>
 
-        <div className="kpi-strip">
+        <div className="kpi-strip" aria-label={t('topbar.kpisAria')}>
           <div className={`kpi-pill ${kpis && !kpis.critical_compliant ? 'is-danger' : 'is-ok'}`}>
-            <span>医院供水保压</span>
+            <span>{t('topbar.kpiHospital')}</span>
             <strong>{kpis ? `${kpis.min_critical_pressure_m.toFixed(1)} mH₂O` : '—'}</strong>
           </div>
           <div className={`kpi-pill ${kpis && kpis.total_leak_flow_lps > 0 ? 'is-danger' : 'is-ok'}`}>
-            <span>当前漏损量</span>
+            <span>{t('topbar.kpiLeak')}</span>
             <strong>{kpis ? `${kpis.total_leak_flow_lps.toFixed(1)} L/s` : '—'}</strong>
           </div>
           <div className={`kpi-pill ${activeVersion === 'v1.1' ? 'is-storm' : ''}`}>
-            <span>本体版本</span>
+            <span>{t('topbar.kpiVersion')}</span>
             <strong>{activeVersion}</strong>
           </div>
         </div>
@@ -1044,25 +1284,26 @@ export const App: React.FC = () => {
           <button
             type="button"
             className={`btn btn-sm tour-button ${tourState.active ? 'is-active' : ''}`}
+            title={t('topbar.tourBtnTitle')}
             onClick={handleStartTour}
           >
-            ✦ 导览剧本 (4)
+            {t('topbar.tourBtn')}
           </button>
 
-          <div className="segmented segmented-compact" role="group" aria-label="视图切换">
+          <div className="segmented segmented-compact" role="group" aria-label={t('topbar.viewAria')}>
             <button
               type="button"
               className={viewMode === 'physical' ? 'is-active' : ''}
               onClick={() => setViewMode('physical')}
             >
-              3D 管网
+              {t('topbar.viewPhysical')}
             </button>
             <button
               type="button"
               className={viewMode === 'layers' ? 'is-active' : ''}
               onClick={() => setViewMode('layers')}
             >
-              架构分层
+              {t('topbar.viewLayers')}
             </button>
           </div>
 
@@ -1071,34 +1312,52 @@ export const App: React.FC = () => {
             className="btn btn-sm"
             disabled={busy}
             onClick={handleDemoReset}
-            title="复位业务工况至 v1.0 基准，完整保留操作追溯与审计链"
+            title={t('topbar.resetBtnTitle')}
           >
-            ↺ 复位演练
+            {t('topbar.resetBtn')}
           </button>
 
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            title="切换昼夜主题"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            title={t('topbar.themeToggleTitle')}
           >
-            {theme === 'dark' ? '☀ 浅色' : '☾ 深色'}
+            {theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm lang-toggle-btn"
+            data-lang-toggle=""
+            aria-label={toggleMeta.ariaLabel}
+            aria-pressed={toggleMeta.ariaPressed}
+            title={toggleMeta.ariaLabel}
+            onClick={toggleLocale}
+          >
+            {toggleMeta.label}
           </button>
 
           <button
             type="button"
             className={`btn btn-sm ${drawerOpen ? 'is-active-drawer' : ''}`}
+            title={drawerOpen ? t('topbar.drawerCollapseTitle') : t('topbar.drawerExpandTitle')}
             onClick={handleToggleDrawer}
           >
-            {drawerOpen ? '收起工作台 ⟩' : '⟨ 展开工作台'}
+            {drawerOpen ? t('topbar.drawerCollapse') : t('topbar.drawerExpand')}
           </button>
         </div>
       </header>
 
-      {toast && (
+      {toastText && (
         <div className="toast-banner" role="status">
-          <span>{toast}</span>
-          <button type="button" className="icon-close" onClick={() => setToast(null)}>
+          <span>{toastText}</span>
+          <button
+            type="button"
+            className="icon-close"
+            aria-label={t('common.close')}
+            onClick={() => setToast(null)}
+          >
             ✕
           </button>
         </div>
@@ -1114,10 +1373,10 @@ export const App: React.FC = () => {
         >
           <div className="runtime-boot-head">
             <span className="runtime-boot-dot" aria-hidden="true" />
-            <strong>{runtimeProgress.label}</strong>
+            <strong>{bootProgressText.label}</strong>
             <span className="mono-faint">{runtimeProgress.percent}%</span>
           </div>
-          <p className="runtime-boot-detail">{runtimeProgress.detail}</p>
+          <p className="runtime-boot-detail">{bootProgressText.detail}</p>
           <div className="runtime-boot-track" aria-hidden="true">
             <div
               className="runtime-boot-fill"
@@ -1158,11 +1417,11 @@ export const App: React.FC = () => {
           <aside
             className={`workbench-drawer ${drawerOpen ? 'is-open' : 'is-collapsed'}`}
             data-tour-hide={isAutoTouring ? '' : undefined}
-            aria-label="供水应急工作台抽屉"
+            aria-label={t('drawer.ariaLabel')}
           >
             <div className="drawer-header">
               <div className="drawer-tabs" role="tablist">
-                {DRAWER_TABS.map((tab) => (
+                {drawerTabs.map((tab) => (
                   <button
                     key={tab.key}
                     type="button"
@@ -1178,7 +1437,8 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="icon-close"
-                title="收起工作台"
+                aria-label={t('common.close')}
+                title={t('topbar.drawerCollapseTitle')}
                 onClick={handleToggleDrawer}
               >
                 ✕
@@ -1189,11 +1449,11 @@ export const App: React.FC = () => {
               <div
                 className="runtime-status-strip"
                 data-testid="runtime-status-strip"
-                title="预编译改写 + 本地 PostGIS (PGlite WASM) 实时空间查询 · EPANET 2.2 WASM 实时水力仿真 · 本地可校验审计（SHA-256 PROV-O）"
+                title={t('runtime.stripTitle')}
               >
-                <span className="runtime-pill is-wasm">本地 PostGIS (PGlite WASM)</span>
-                <span className="runtime-pill">EPANET 2.2 WASM 实时水力仿真</span>
-                <span className="runtime-pill is-audit">本地可校验审计 (SHA-256 PROV-O)</span>
+                <span className="runtime-pill is-wasm">{t('runtime.pillPostgis')}</span>
+                <span className="runtime-pill">{t('runtime.pillEpanet')}</span>
+                <span className="runtime-pill is-audit">{t('runtime.pillAudit')}</span>
               </div>
             )}
 
@@ -1201,8 +1461,9 @@ export const App: React.FC = () => {
               {activeTab === 'query' && (
                 <QueryPanel
                   presets={presets}
+                  snapshot={snapshot}
                   activeVersion={activeVersion}
-                  queryModeLabel={queryModeLabel}
+                  queryModeLabel={displayQueryModeLabel}
                   isStaticMode={IS_STATIC_MODE}
                   supportsCustomSparql={api.supportsCustomSparql}
                   result={queryResult}
@@ -1232,6 +1493,7 @@ export const App: React.FC = () => {
               {activeTab === 'audit' && (
                 <AuditDrawer
                   audit={audit}
+                  snapshot={snapshot}
                   busy={busy}
                   isStaticMode={IS_STATIC_MODE}
                   onRefresh={() => void refreshAll(undefined, { awaitSideChannels: true })}

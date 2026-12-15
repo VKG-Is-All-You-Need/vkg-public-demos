@@ -1,8 +1,15 @@
 import React, { useState } from 'react';
-import type { PresetQuery, QueryExecutionResult } from '../types';
+import {
+  formatPresetTitle,
+  formatQueryCellValue,
+  formatRuntimeError,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
+import type { PresetQuery, QueryExecutionResult, Snapshot } from '../types';
 
 interface Props {
   presets: PresetQuery[];
+  snapshot?: Snapshot | null;
   activeVersion: string;
   queryModeLabel: string;
   isStaticMode: boolean;
@@ -13,13 +20,6 @@ interface Props {
   onRunPreset: (queryId: string) => void;
   onRunCustom: (sparql: string) => void;
 }
-
-const SCHEMA_LABELS: Record<string, string> = {
-  gis: '空间地理库',
-  hydraulic: '水力遥测库',
-  ops: '抢修调度库',
-  hydro: '暴雨排水库 (v1.1)',
-};
 
 function renderHighlightedSql(sql: string): React.ReactNode {
   const parts = sql.split(/(\bST_[A-Z0-9_]+\b)/gi);
@@ -36,6 +36,7 @@ function renderHighlightedSql(sql: string): React.ReactNode {
 
 export const QueryPanel: React.FC<Props> = ({
   presets,
+  snapshot = null,
   activeVersion,
   queryModeLabel,
   isStaticMode,
@@ -46,17 +47,35 @@ export const QueryPanel: React.FC<Props> = ({
   onRunPreset,
   onRunCustom,
 }) => {
+  const { locale, t } = useLocale();
   const [customSparql, setCustomSparql] = useState(presets[0]?.sparql ?? '');
+
+  const schemaLabel = (schema: string): string => {
+    switch (schema) {
+      case 'gis':
+        return t('query.schema.gis');
+      case 'hydraulic':
+        return t('query.schema.hydraulic');
+      case 'ops':
+        return t('query.schema.ops');
+      case 'hydro':
+        return t('query.schema.hydro');
+      default:
+        return schema;
+    }
+  };
+
+  const fnList = result?.postgis_functions.join(' / ') || 'SQL';
 
   return (
     <div className="panel-grid-query">
       <div className="card">
         <div className="card-head">
           <div>
-            <h3>跨系统空间业务洞察</h3>
-            <p className="muted-sm">数据不搬家 · 一键联动地理、水力与抢修系统</p>
+            <h3>{t('query.headTitle')}</h3>
+            <p className="muted-sm">{t('query.headSubtitle')}</p>
           </div>
-          <span className="tag tag-accent">本体 {activeVersion}</span>
+          <span className="tag tag-accent">{t('query.ontologyTag', { version: activeVersion })}</span>
         </div>
 
         <div className="preset-list">
@@ -73,14 +92,14 @@ export const QueryPanel: React.FC<Props> = ({
               >
                 <span className="preset-idx">Q{idx + 1}</span>
                 <span className="preset-body">
-                  <strong>{q.title}</strong>
+                  <strong>{formatPresetTitle(q.query_id, q.title, locale)}</strong>
                   <span className="preset-tags">
                     {q.schemas_touched.map((s) => (
                       <em key={s} className="schema-pill">
-                        {SCHEMA_LABELS[s] ?? s}
+                        {schemaLabel(s)}
                       </em>
                     ))}
-                    {!q.available && <em className="lock-pill">在「动态扩展」热切 v1.1 解锁</em>}
+                    {!q.available && <em className="lock-pill">{t('query.v11LockHint')}</em>}
                   </span>
                 </span>
               </button>
@@ -92,20 +111,24 @@ export const QueryPanel: React.FC<Props> = ({
       <div className="card">
         <div className="card-head">
           <div>
-            <h3>{result ? result.title : '实时跨库研判结果'}</h3>
+            <h3>
+              {result
+                ? formatPresetTitle(result.query_id, result.title, locale)
+                : t('query.resultPlaceholderTitle')}
+            </h3>
             <p className="muted-sm">
               {result
-                ? `命中 ${result.row_count} 条记录 · 实时跨库耗时 ${result.latency_ms} ms`
-                : '选择上方业务问题，立即原地跨系统计算'}
+                ? t('query.resultMeta', { count: result.row_count, ms: result.latency_ms })
+                : t('query.resultEmptyHint')}
             </p>
           </div>
           {result && (
-            <span className="tag tag-ok">零搬迁 · {result.row_count} 命中</span>
+            <span className="tag tag-ok">{t('query.zeroCopyTag', { count: result.row_count })}</span>
           )}
         </div>
 
-        {error && <div className="alert-box alert-danger">{error}</div>}
-        {loading && <div className="muted-sm">正在原地跨系统实时计算空间关系…</div>}
+        {error && <div className="alert-box alert-danger">{formatRuntimeError(error, locale)}</div>}
+        {loading && <div className="muted-sm">{t('query.loading')}</div>}
 
         {result && (
           <>
@@ -122,7 +145,7 @@ export const QueryPanel: React.FC<Props> = ({
                   {result.rows.length === 0 ? (
                     <tr>
                       <td colSpan={result.columns.length} className="muted-sm">
-                        当前工况下无匹配行（如处于基准无爆管工况，可先触发爆管演练）
+                        {t('query.noRows')}
                       </td>
                     </tr>
                   ) : (
@@ -130,7 +153,7 @@ export const QueryPanel: React.FC<Props> = ({
                       <tr key={rIdx}>
                         {result.columns.map((col) => (
                           <td key={col}>
-                            {row[col] === null || row[col] === undefined ? '—' : String(row[col])}
+                            {formatQueryCellValue(col, row[col], locale, snapshot)}
                           </td>
                         ))}
                       </tr>
@@ -143,17 +166,13 @@ export const QueryPanel: React.FC<Props> = ({
             {/* Dual-layer technical evidence: collapsed by default for executives, one click for CTOs */}
             <details className="tech-evidence">
               <summary>
-                查看底层技术证据（
                 {isStaticMode
-                  ? `预编译改写 + 本地 PostGIS ${result.postgis_functions.join(' / ') || 'SQL'}`
-                  : `GeoSPARQL → PostGIS ${result.postgis_functions.join(' / ') || 'SQL'} / 自定义查询`}
-                ）
+                  ? t('query.evidenceSummaryBrowser', { fns: fnList })
+                  : t('query.evidenceSummaryHttp', { fns: fnList })}
               </summary>
               <div className="tech-evidence-body">
                 <p className="muted-sm">
-                  {isStaticMode
-                    ? '预编译改写 + 本地 PostGIS (PGlite WASM) 实时空间查询'
-                    : queryModeLabel}
+                  {isStaticMode ? t('query.modeBrowser') : queryModeLabel || t('query.modeHttp')}
                 </p>
                 {result.postgis_functions.length > 0 && (
                   <div className="fn-badges">
@@ -171,7 +190,7 @@ export const QueryPanel: React.FC<Props> = ({
                 <div className="code-split">
                   <div className="code-pane">
                     <div className="code-pane-head">
-                      <span>GeoSPARQL 原文</span>
+                      <span>{t('query.sparqlTitle')}</span>
                       <span className="mono-faint">SAREF4WATR + GeoSPARQL</span>
                     </div>
                     <pre className="code-block">{result.sparql}</pre>
@@ -179,12 +198,10 @@ export const QueryPanel: React.FC<Props> = ({
                   <div className="code-pane">
                     <div className="code-pane-head">
                       <span>
-                        {isStaticMode
-                          ? '预编译 Ontop SQL → 本地 PostGIS (PGlite WASM)'
-                          : 'Ontop /ontop/reformulate → PostGIS SQL'}
+                        {isStaticMode ? t('query.sqlTitleBrowser') : t('query.sqlTitleHttp')}
                       </span>
                       <span className="mono-faint">
-                        {isStaticMode ? '浏览器 PostGIS 3.7 WASM 实时执行' : '只读账号 ontop_ro'}
+                        {isStaticMode ? t('query.sqlSubBrowser') : t('query.sqlSubHttp')}
                       </span>
                     </div>
                     <pre className="code-block">{renderHighlightedSql(result.rewritten_sql)}</pre>
@@ -194,21 +211,17 @@ export const QueryPanel: React.FC<Props> = ({
                 <div className="custom-editor">
                   <div className="custom-editor-head">
                     <small className="mono-faint">
-                      {supportsCustomSparql
-                        ? '自定义 GeoSPARQL 实测（直连 Ontop 5.2.1）'
-                        : '自由 SPARQL 编辑区（仅限 HTTP 后端模式）'}
+                      {supportsCustomSparql ? t('query.customHeadHttp') : t('query.customHeadBrowser')}
                     </small>
                     {!supportsCustomSparql && (
-                      <span className="tag tag-warn">静态版只读 · 仅限 HTTP 后端模式</span>
+                      <span className="tag tag-warn">{t('query.customReadonlyTag')}</span>
                     )}
                   </div>
                   {!supportsCustomSparql && (
-                    <p className="muted-sm">
-                      当前为纯前端静态版（预编译改写 + 本地 PostGIS WASM 实时执行），自由即席 SPARQL
-                      改写需切换至 HTTP 后端模式（<code>VITE_RUNTIME_MODE=http</code> 连接 Ontop 服务端）。
-                    </p>
+                    <p className="muted-sm">{t('query.customReadonlyDesc')}</p>
                   )}
                   <textarea
+                    aria-label={t('query.customAria')}
                     rows={6}
                     value={customSparql || result.sparql}
                     readOnly={!supportsCustomSparql}
@@ -221,9 +234,7 @@ export const QueryPanel: React.FC<Props> = ({
                     disabled={loading || !supportsCustomSparql}
                     onClick={() => onRunCustom(customSparql || result.sparql)}
                   >
-                    {supportsCustomSparql
-                      ? '▶ 执行并透视 PostGIS SQL 改写'
-                      : '自由 SPARQL 仅限 HTTP 后端模式'}
+                    {supportsCustomSparql ? t('query.customRunBtn') : t('query.customDisabledBtn')}
                   </button>
                 </div>
               </div>

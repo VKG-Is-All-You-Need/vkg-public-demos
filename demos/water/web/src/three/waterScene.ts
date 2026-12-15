@@ -5,12 +5,21 @@
  * mounted with the verbatim vkg-3d-layers engine (originating from VKG-Is-All-You-Need @ 9b4614b).
  */
 import * as THREE from 'three';
+import type { Locale } from 'vkg-i18n';
 import type {
   PlanView,
   QueryExecutionResult,
   SelectedEntity,
   Snapshot,
 } from '../types';
+import {
+  formatCrewName,
+  formatDrainName,
+  formatFacilityName,
+  formatPumpName,
+  formatStatusLabel,
+  formatValveRole,
+} from '../i18n/domain';
 import { createStage } from 'vkg-3d-layers/stage';
 import { createBeamTexture, escapeHtml } from 'vkg-3d-layers/util';
 import {
@@ -39,6 +48,7 @@ import {
   WORLD_SCALE_Z,
   buildWaterLayerConfig,
   buildWaterQueryOverlay,
+  buildWaterQueryOverlayLabelMaps,
   buildWaterSelectionChain,
   cityToWorld,
   worldToCity,
@@ -60,6 +70,7 @@ export interface WaterSceneController {
   setSelected(entity: SelectedEntity | null): void;
   replayQuery(): void;
   setTheme(theme: ThemeMode): void;
+  setLocale(locale: Locale, tourMarker?: string | null): void;
   setView(view: ViewMode, options?: VkgSetViewOptions): void;
   setInsets(insets: Partial<VkgInsets>): void;
   tour(step: VkgTourCameraStep | null): void;
@@ -176,6 +187,7 @@ export function createWaterScene(
     view: ViewMode;
     reducedMotion: boolean;
     insets?: Partial<VkgInsets>;
+    locale?: Locale;
   },
 ): WaterSceneController {
   const stage = createStage(container, pinLayer, { reducedMotion: options.reducedMotion });
@@ -183,6 +195,7 @@ export function createWaterScene(
 
   let theme: ThemeMode = options.theme;
   let view: ViewMode = options.view;
+  let currentLocale: Locale = options.locale ?? 'zh';
   let currentSnapshot: Snapshot | null = null;
   let currentQuery: QueryExecutionResult | null = null;
   let currentSelected: SelectedEntity | null = null;
@@ -313,7 +326,7 @@ export function createWaterScene(
   const engine: VkgLayerEngine = createVkgLayerEngine(
     stage,
     {
-      ...buildWaterLayerConfig(null, toVkgMode(theme), view),
+      ...buildWaterLayerConfig(null, toVkgMode(theme), view, currentLocale),
       insets: { ...currentInsets },
     },
     {
@@ -331,6 +344,158 @@ export function createWaterScene(
     },
   );
 
+  // ── Physical Label Pins Builder (supports instant in-place locale refresh) ──
+  const rebuildPhysicalPins = (snap: Snapshot) => {
+    stage.removePins('pin-dynamic');
+    const isEn = currentLocale === 'en';
+
+    for (const fac of snap.facilities) {
+      const isAlert = fac.is_critical && fac.pressure_m < snap.world.critical_min_pressure_m;
+      const isWarn =
+        !isAlert &&
+        fac.is_critical &&
+        (fac.alert_level === 'LOW_PRESSURE' || fac.pressure_drop_m >= 10);
+      const facName = formatFacilityName(fac, currentLocale);
+
+      if (fac.facility_type === 'fire_hydrant') {
+        stage.addPin(
+          buildWaterPinHtml(
+            facName,
+            isWarn
+              ? `${fac.pressure_m.toFixed(1)}m (-${fac.pressure_drop_m.toFixed(0)}m)`
+              : `${fac.pressure_m.toFixed(1)}m`,
+            isEn ? 'FH' : '消',
+          ),
+          cityToWorld(fac.city_x, fac.city_y, 16),
+          isAlert
+            ? 'pin-dynamic pin-alert'
+            : isWarn
+              ? 'pin-dynamic pin-warn'
+              : 'pin-dynamic pin-hydrant',
+          'physical',
+          true,
+        );
+      } else if (fac.is_critical || fac.facility_type === 'school') {
+        const h = Math.max(18, Math.min(75, fac.height_m * BUILDING_HEIGHT_SCALE));
+        const badge =
+          fac.facility_type === 'hospital'
+            ? isEn
+              ? 'H'
+              : '医'
+            : fac.facility_type === 'water_plant'
+              ? isEn
+                ? 'WP'
+                : '厂'
+              : isEn
+                ? 'SCH'
+                : '校';
+        const metricLabel = isWarn
+          ? `${fac.pressure_m.toFixed(1)} mH₂O (-${fac.pressure_drop_m.toFixed(0)}m)`
+          : `${fac.pressure_m.toFixed(1)} mH₂O`;
+        stage.addPin(
+          buildWaterPinHtml(facName, metricLabel, badge),
+          cityToWorld(fac.city_x, fac.city_y, h + 12),
+          isAlert
+            ? 'pin-dynamic pin-alert'
+            : isWarn
+              ? 'pin-dynamic pin-warn'
+              : fac.facility_type === 'hospital'
+                ? 'pin-dynamic pin-hospital'
+                : 'pin-dynamic pin-facility',
+          'physical',
+          true,
+        );
+      }
+    }
+
+    for (const valve of snap.valves) {
+      const isClosed = valve.status === 'CLOSED';
+      if (
+        valve.valve_id.startsWith('V-ISO-21') ||
+        valve.valve_id.startsWith('V-TRUNK-11') ||
+        isClosed
+      ) {
+        stage.addPin(
+          buildWaterPinHtml(
+            valve.valve_id,
+            isClosed
+              ? formatStatusLabel('CLOSED', currentLocale)
+              : formatValveRole(valve.valve_role, currentLocale),
+            isEn ? 'VLV' : '阀',
+          ),
+          cityToWorld(valve.city_x, valve.city_y, 10),
+          isClosed ? 'pin-dynamic pin-alert' : 'pin-dynamic pin-valve',
+          'physical',
+          true,
+        );
+      }
+    }
+
+    for (const pump of snap.pumps) {
+      stage.addPin(
+        buildWaterPinHtml(
+          formatPumpName(pump, currentLocale),
+          `${pump.speed_multiplier.toFixed(2)}x`,
+          isEn ? 'PMP' : '泵',
+        ),
+        cityToWorld(pump.city_x, pump.city_y, 18),
+        'pin-dynamic pin-pump',
+        'physical',
+        true,
+      );
+    }
+
+    for (const leak of snap.leaks) {
+      const isLive = leak.status === 'ACTIVE';
+      stage.addPin(
+        buildWaterPinHtml(
+          isEn
+            ? isLive
+              ? `Burst · ${leak.pipe_id}`
+              : `Isolated · ${leak.pipe_id}`
+            : isLive
+              ? `爆管告警 · ${leak.pipe_id}`
+              : `爆管已隔离 · ${leak.pipe_id}`,
+          isLive ? `${leak.leak_flow_lps.toFixed(1)} L/s` : '0.0 L/s',
+          isLive ? '!' : '✓',
+        ),
+        cityToWorld(leak.city_x, leak.city_y, 58),
+        isLive ? 'pin-dynamic pin-burst' : 'pin-dynamic pin-ok',
+        'physical',
+        true,
+      );
+    }
+
+    for (const crew of snap.crews) {
+      stage.addPin(
+        buildWaterPinHtml(
+          formatCrewName(crew, currentLocale),
+          formatStatusLabel(crew.status, currentLocale),
+          crew.team_code,
+        ),
+        cityToWorld(crew.city_x, crew.city_y, 18),
+        crew.status === 'DISPATCHED' ? 'pin-dynamic pin-dispatched' : 'pin-dynamic pin-crew',
+        'physical',
+        true,
+      );
+    }
+
+    for (const drain of snap.drains) {
+      const isFlood = drain.water_level_cm >= drain.flood_risk_threshold_cm;
+      stage.addPin(
+        buildWaterPinHtml(
+          formatDrainName(drain, currentLocale),
+          `${drain.water_level_cm.toFixed(1)}cm`,
+          isEn ? 'DRN' : '涝',
+        ),
+        cityToWorld(drain.city_x, drain.city_y, 24),
+        isFlood ? 'pin-dynamic pin-storm-alert' : 'pin-dynamic pin-storm',
+        'physical',
+        true,
+      );
+    }
+  };
+
   // ── Physical Scene Builder ──
   const rebuildPhysicalScene = (snap: Snapshot) => {
     facilitiesGroup.traverse((obj) => {
@@ -343,7 +508,6 @@ export function createWaterScene(
     stage.disposeGroup(facilitiesGroup);
     stage.disposeGroup(hydraulicGroup);
     stage.disposeGroup(opsGroup);
-    stage.removePins('pin-dynamic');
     pickables.length = 0;
     facilityMeshes.length = 0;
     leakBeams.length = 0;
@@ -377,24 +541,6 @@ export function createWaterScene(
         facilitiesGroup.add(mesh);
         pickables.push(mesh);
         facilityMeshes.push({ mesh, height: 12, id: fac.facility_id });
-
-        stage.addPin(
-          buildWaterPinHtml(
-            fac.name,
-            isWarn
-              ? `${fac.pressure_m.toFixed(1)}m (-${fac.pressure_drop_m.toFixed(0)}m)`
-              : `${fac.pressure_m.toFixed(1)}m`,
-            '消',
-          ),
-          cityToWorld(fac.city_x, fac.city_y, 16),
-          isAlert
-            ? 'pin-dynamic pin-alert'
-            : isWarn
-              ? 'pin-dynamic pin-warn'
-              : 'pin-dynamic pin-hydrant',
-          'physical',
-          true,
-        );
       } else {
         const h = Math.max(18, Math.min(75, fac.height_m * BUILDING_HEIGHT_SCALE));
         const mat = new THREE.MeshStandardMaterial({
@@ -454,31 +600,6 @@ export function createWaterScene(
           barA.position.y = h / 2 + 1.4;
           barB.position.y = h / 2 + 1.4;
           mesh.add(barA, barB);
-        }
-
-        if (fac.is_critical || fac.facility_type === 'school') {
-          const badge =
-            fac.facility_type === 'hospital'
-              ? '医'
-              : fac.facility_type === 'water_plant'
-                ? '厂'
-                : '校';
-          const metricLabel = isWarn
-            ? `${fac.pressure_m.toFixed(1)} mH₂O (-${fac.pressure_drop_m.toFixed(0)}m)`
-            : `${fac.pressure_m.toFixed(1)} mH₂O`;
-          stage.addPin(
-            buildWaterPinHtml(fac.name, metricLabel, badge),
-            cityToWorld(fac.city_x, fac.city_y, h + 12),
-            isAlert
-              ? 'pin-dynamic pin-alert'
-              : isWarn
-                ? 'pin-dynamic pin-warn'
-                : fac.facility_type === 'hospital'
-                  ? 'pin-dynamic pin-hospital'
-                  : 'pin-dynamic pin-facility',
-            'physical',
-            true,
-          );
         }
       }
     }
@@ -598,24 +719,6 @@ export function createWaterScene(
         ring.position.set(pos.x, pos.y + 0.5, pos.z);
         hydraulicGroup.add(ring);
       }
-
-      if (
-        valve.valve_id.startsWith('V-ISO-21') ||
-        valve.valve_id.startsWith('V-TRUNK-11') ||
-        isClosed
-      ) {
-        stage.addPin(
-          buildWaterPinHtml(
-            valve.valve_id,
-            isClosed ? 'CLOSED' : valve.valve_role === 'trunk_main' ? '主干总阀' : '隔离阀',
-            '阀',
-          ),
-          cityToWorld(valve.city_x, valve.city_y, 10),
-          isClosed ? 'pin-dynamic pin-alert' : 'pin-dynamic pin-valve',
-          'physical',
-          true,
-        );
-      }
     }
 
     // Booster Pump (at world y = -10)
@@ -642,13 +745,6 @@ export function createWaterScene(
       }
       pumpSpinner = blades;
       hydraulicGroup.add(housing, blades);
-      stage.addPin(
-        buildWaterPinHtml(pump.name, `${pump.speed_multiplier.toFixed(2)}x`, '泵'),
-        cityToWorld(pump.city_x, pump.city_y, 18),
-        'pin-dynamic pin-pump',
-        'physical',
-        true,
-      );
     }
 
     // 3. Burst Leaks, Repair Crews & v1.1 Stormwater Drains (surface Layer 0)
@@ -696,18 +792,6 @@ export function createWaterScene(
           pulseRings.push({ mesh: ring, baseRadius: 68, phase: i / 3 });
         }
       }
-
-      stage.addPin(
-        buildWaterPinHtml(
-          isLive ? `爆管告警 · ${leak.pipe_id}` : `爆管已隔离 · ${leak.pipe_id}`,
-          isLive ? `${leak.leak_flow_lps.toFixed(1)} L/s` : '0.0 L/s',
-          isLive ? '!' : '✓',
-        ),
-        cityToWorld(leak.city_x, leak.city_y, 58),
-        isLive ? 'pin-dynamic pin-burst' : 'pin-dynamic pin-ok',
-        'physical',
-        true,
-      );
     }
 
     // Municipal Repair Crews
@@ -754,14 +838,6 @@ export function createWaterScene(
         const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
         opsGroup.add(stage.makeLine(curve.getPoints(28), AMBER, 3.0, 0.95, true));
       }
-
-      stage.addPin(
-        buildWaterPinHtml(crew.name, crew.status, crew.team_code),
-        cityToWorld(crew.city_x, crew.city_y, 18),
-        crew.status === 'DISPATCHED' ? 'pin-dynamic pin-dispatched' : 'pin-dynamic pin-crew',
-        'physical',
-        true,
-      );
     }
 
     // Evolved v1.1 Stormwater Drain Nodes
@@ -800,16 +876,9 @@ export function createWaterScene(
       if (isFlood) {
         pulseRings.push({ mesh: halo, baseRadius: 2.0, phase: 0.35 });
       }
-
-      stage.addPin(
-        buildWaterPinHtml(drain.name, `${drain.water_level_cm.toFixed(1)}cm`, '涝'),
-        cityToWorld(drain.city_x, drain.city_y, 24),
-        isFlood ? 'pin-dynamic pin-storm-alert' : 'pin-dynamic pin-storm',
-        'physical',
-        true,
-      );
     }
 
+    rebuildPhysicalPins(snap);
     applyPhysicalCompression(engine.getMix());
     rebuildSurfaceQueryRing();
   };
@@ -944,7 +1013,7 @@ export function createWaterScene(
     if (entity) {
       currentSelected = entity;
       callbacks.onSelect(entity);
-      engine.select(buildWaterSelectionChain(entity, currentSnapshot));
+      engine.select(buildWaterSelectionChain(entity, currentSnapshot, currentLocale));
       if (view === 'physical') {
         focusEntity(entity);
       }
@@ -1023,35 +1092,68 @@ export function createWaterScene(
       if (snapshot === currentSnapshot) return;
       currentSnapshot = snapshot;
       rebuildPhysicalScene(snapshot);
-      engine.updateConfig(buildWaterLayerConfig(snapshot, toVkgMode(theme), view));
+      engine.updateConfig(buildWaterLayerConfig(snapshot, toVkgMode(theme), view, currentLocale));
       if (currentQuery) {
-        engine.showQuery(buildWaterQueryOverlay(currentQuery, snapshot), { replay: false });
+        engine.showQuery(buildWaterQueryOverlay(currentQuery, snapshot, currentLocale), {
+          replay: false,
+        });
       }
       if (currentSelected) {
         currentSelected = rebindSelectedEntity(currentSelected, snapshot);
-        engine.select(buildWaterSelectionChain(currentSelected, snapshot));
+        engine.select(buildWaterSelectionChain(currentSelected, snapshot, currentLocale));
       }
     },
     highlightQuery(result: QueryExecutionResult | null) {
       currentQuery = result;
       rebuildSurfaceQueryRing();
-      const overlay = buildWaterQueryOverlay(result, currentSnapshot);
+      const overlay = buildWaterQueryOverlay(result, currentSnapshot, currentLocale);
       engine.showQuery(overlay, { replay: true });
       if (!overlay) callbacks.onPhase?.(-1);
     },
     setSelected(entity: SelectedEntity | null) {
       currentSelected = entity;
-      engine.select(buildWaterSelectionChain(entity, currentSnapshot));
+      engine.select(buildWaterSelectionChain(entity, currentSnapshot, currentLocale));
     },
     replayQuery() {
       if (!currentQuery) return;
-      engine.showQuery(buildWaterQueryOverlay(currentQuery, currentSnapshot), { replay: true });
+      engine.showQuery(buildWaterQueryOverlay(currentQuery, currentSnapshot, currentLocale), {
+        replay: true,
+      });
     },
     setTheme(nextTheme: ThemeMode) {
       if (nextTheme === theme) return;
       theme = nextTheme;
       applyTheme();
       if (currentSnapshot) rebuildPhysicalScene(currentSnapshot);
+    },
+    setLocale(nextLocale: Locale, tourMarker?: string | null) {
+      currentLocale = nextLocale;
+      if (currentSnapshot) {
+        rebuildPhysicalPins(currentSnapshot);
+      }
+      const nextConfig = buildWaterLayerConfig(
+        currentSnapshot,
+        toVkgMode(theme),
+        view,
+        currentLocale,
+      );
+      const nextOverlay = currentQuery
+        ? buildWaterQueryOverlay(currentQuery, currentSnapshot, currentLocale)
+        : null;
+      const { entityLabels, relationLabels } = buildWaterQueryOverlayLabelMaps(nextOverlay);
+      const nextChain = currentSelected
+        ? buildWaterSelectionChain(currentSelected, currentSnapshot, currentLocale)
+        : null;
+      engine.refreshLabels({
+        locale: currentLocale,
+        layerLabels: nextConfig.layerLabels,
+        sources: nextConfig.sources,
+        classes: nextConfig.classes,
+        entityLabels,
+        relationLabels,
+        selectionLabel: nextChain?.label,
+        tourMarker,
+      });
     },
     setView(nextView: ViewMode, viewOptions?: VkgSetViewOptions) {
       if (nextView === view) return;
