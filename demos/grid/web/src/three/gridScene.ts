@@ -23,11 +23,28 @@ import {
   toWorldPos,
 } from '../vkgAdapter';
 
-const CYAN = 0x49bbdd;
-const CYAN_BRIGHT = 0x7fd3ec;
-const AMBER = 0xe6c07b;
-const RED = 0xef5350;
-const EMERALD = 0x34d399;
+const SIGNAL_PALETTE = {
+  night: {
+    cyan: 0x49bbdd,
+    cyanBright: 0x7fd3ec,
+    amber: 0xe6c07b,
+    red: 0xef5350,
+    emerald: 0x34d399,
+    muted: 0x55606b,
+    gridMajor: 0x1e2c3a,
+    gridMinor: 0x111922,
+  },
+  day: {
+    cyan: 0x0e7490,
+    cyanBright: 0x0284c7,
+    amber: 0xb4690e,
+    red: 0xc62828,
+    emerald: 0x0f8a5f,
+    muted: 0x64748b,
+    gridMajor: 0x9aa6ab,
+    gridMinor: 0xc2cbce,
+  },
+} as const;
 
 const PHYSICAL_PALETTE = {
   night: {
@@ -105,6 +122,7 @@ export function createGridScene(
   let currentSnapshot: GridSnapshot | null = null;
   let guardrailFlash: { mode: 'pass' | 'reject'; until: number } | null = null;
   let cursorOwned = false;
+  const getSig = () => SIGNAL_PALETTE[themeToVkgMode(currentTheme)];
 
   const pickables: THREE.Object3D[] = [];
   const busVisuals = new Map<number, BusVisual>();
@@ -124,14 +142,29 @@ export function createGridScene(
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const gridHelper = new THREE.GridHelper(2400, 48, 0x1e2c3a, 0x111922);
-  gridHelper.position.y = 0.05;
-  const gridMats = Array.isArray(gridHelper.material) ? gridHelper.material : [gridHelper.material];
-  gridMats.forEach((m) => {
-    m.transparent = true;
-    m.opacity = 0.42;
-  });
-  scene.add(gridHelper);
+  let gridHelper: THREE.GridHelper | null = null;
+  function rebuildGridHelper(mode: 'day' | 'night') {
+    if (gridHelper) {
+      scene.remove(gridHelper);
+      gridHelper.geometry.dispose();
+      const oldMats = Array.isArray(gridHelper.material)
+        ? gridHelper.material
+        : [gridHelper.material];
+      oldMats.forEach((m) => m.dispose());
+    }
+    const sig = SIGNAL_PALETTE[mode];
+    gridHelper = new THREE.GridHelper(2400, 48, sig.gridMajor, sig.gridMinor);
+    gridHelper.position.y = 0.05;
+    const gridMats = Array.isArray(gridHelper.material)
+      ? gridHelper.material
+      : [gridHelper.material];
+    gridMats.forEach((m) => {
+      m.transparent = true;
+      m.opacity = mode === 'night' ? 0.42 : 0.58;
+    });
+    scene.add(gridHelper);
+  }
+  rebuildGridHelper(themeToVkgMode(initialTheme));
 
   const boardMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.08 });
   const board = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 2.0, halfD * 2), boardMat);
@@ -139,7 +172,7 @@ export function createGridScene(
   board.receiveShadow = true;
   scene.add(board);
 
-  const boardOutline = stage.makeLine(rectOutline(halfW, halfD), CYAN, 1.6, 0.45);
+  const boardOutline = stage.makeLine(rectOutline(halfW, halfD), getSig().cyan, 1.6, 0.45);
   boardOutline.position.set(0, 2.2, 0);
   scene.add(boardOutline);
 
@@ -184,6 +217,7 @@ export function createGridScene(
   ): { group: THREE.Group; beacon?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> } | null {
     const mode = themeToVkgMode(currentTheme);
     const pal = PHYSICAL_PALETTE[mode];
+    const sig = SIGNAL_PALETTE[mode];
     const pos = toWorldPos(bus.x_pos, bus.z_pos);
     const g = new THREE.Group();
     g.position.set(pos.x, 2.8, pos.z);
@@ -204,9 +238,9 @@ export function createGridScene(
       tank2.receiveShadow = true;
 
       const crownMat = new THREE.MeshStandardMaterial({
-        color: CYAN,
-        emissive: new THREE.Color(CYAN),
-        emissiveIntensity: 0.85,
+        color: sig.cyan,
+        emissive: new THREE.Color(sig.cyan),
+        emissiveIntensity: mode === 'night' ? 0.85 : 0.35,
         roughness: 0.2,
       });
       const crown = new THREE.Mesh(new THREE.BoxGeometry(10, 3.2, 60), crownMat);
@@ -246,9 +280,9 @@ export function createGridScene(
       sideWing.castShadow = true;
 
       const beaconMat = new THREE.MeshStandardMaterial({
-        color: CYAN_BRIGHT,
-        emissive: new THREE.Color(CYAN),
-        emissiveIntensity: 1.1,
+        color: sig.cyanBright,
+        emissive: new THREE.Color(sig.cyan),
+        emissiveIntensity: mode === 'night' ? 1.1 : 0.4,
         roughness: 0.2,
       });
       const crossH = new THREE.Mesh(new THREE.BoxGeometry(16, 2.8, 4.5), beaconMat);
@@ -280,9 +314,9 @@ export function createGridScene(
       tower.castShadow = true;
 
       const stripMat = new THREE.MeshStandardMaterial({
-        color: CYAN,
-        emissive: new THREE.Color(CYAN),
-        emissiveIntensity: 1.0,
+        color: sig.cyan,
+        emissive: new THREE.Color(sig.cyan),
+        emissiveIntensity: mode === 'night' ? 1.0 : 0.38,
         roughness: 0.2,
       });
       const strip = new THREE.Mesh(
@@ -309,9 +343,9 @@ export function createGridScene(
       hall.position.set(0, 12, -24);
       hall.castShadow = true;
       const stripMat = new THREE.MeshStandardMaterial({
-        color: AMBER,
-        emissive: new THREE.Color(AMBER),
-        emissiveIntensity: 0.9,
+        color: sig.amber,
+        emissive: new THREE.Color(sig.amber),
+        emissiveIntensity: mode === 'night' ? 0.9 : 0.35,
       });
       const strip = new THREE.Mesh(new THREE.BoxGeometry(45.5, 2.6, 25.5), stripMat);
       strip.position.set(0, 25.5, -24);
@@ -333,9 +367,9 @@ export function createGridScene(
       fab1.position.set(-18, 15, 26);
       fab1.castShadow = true;
       const beaconMat = new THREE.MeshStandardMaterial({
-        color: CYAN,
-        emissive: new THREE.Color(CYAN),
-        emissiveIntensity: 0.85,
+        color: sig.cyan,
+        emissive: new THREE.Color(sig.cyan),
+        emissiveIntensity: mode === 'night' ? 0.85 : 0.35,
       });
       const roofBar = new THREE.Mesh(new THREE.BoxGeometry(50, 2.6, 5.5), beaconMat);
       roofBar.position.set(-18, 31.8, 26);
@@ -368,10 +402,11 @@ export function createGridScene(
   }
 
   function colorForBus(bus: BusData): number {
-    if (!bus.is_energized || bus.voltage_status === 'UNDERVOLTAGE') return RED;
-    if (bus.voltage_status === 'LOW_WARNING') return AMBER;
-    if (bus.load_tier === 1) return EMERALD;
-    return CYAN;
+    const sig = getSig();
+    if (!bus.is_energized || bus.voltage_status === 'UNDERVOLTAGE') return sig.red;
+    if (bus.voltage_status === 'LOW_WARNING') return sig.amber;
+    if (bus.load_tier === 1) return sig.emerald;
+    return sig.cyan;
   }
 
   function colorForLine(line: LineData): {
@@ -380,28 +415,29 @@ export function createGridScene(
     opacity: number;
     dashed: boolean;
   } {
+    const sig = getSig();
     if (line.line_status === 'FAULT_TRIP') {
-      return { color: RED, width: 3.6, opacity: 0.95, dashed: true };
+      return { color: sig.red, width: 3.6, opacity: 0.95, dashed: true };
     }
     if (!line.is_closed) {
       return {
-        color: line.is_tie_switch ? AMBER : 0x55606b,
+        color: line.is_tie_switch ? sig.amber : sig.muted,
         width: 2.2,
-        opacity: 0.68,
+        opacity: 0.72,
         dashed: true,
       };
     }
     if (line.loading_percent > 85) {
-      return { color: RED, width: 4.5, opacity: 1.0, dashed: false };
+      return { color: sig.red, width: 4.5, opacity: 1.0, dashed: false };
     }
     if (line.is_tie_switch) {
       // 合环转供中的合规联络开关（负载 ≤ 85%）始终显示醒目绿色实线
-      return { color: EMERALD, width: 4.2, opacity: 1.0, dashed: false };
+      return { color: sig.emerald, width: 4.2, opacity: 1.0, dashed: false };
     }
     if (line.loading_percent >= 70) {
-      return { color: AMBER, width: 3.5, opacity: 0.95, dashed: false };
+      return { color: sig.amber, width: 3.5, opacity: 0.95, dashed: false };
     }
-    return { color: CYAN, width: 2.9, opacity: 0.9, dashed: false };
+    return { color: sig.cyan, width: 2.9, opacity: 0.92, dashed: false };
   }
 
   function buildInitialNetwork(snapshot: GridSnapshot) {
@@ -510,10 +546,11 @@ export function createGridScene(
 
       let faultMarker: THREE.Mesh<THREE.OctahedronGeometry, THREE.MeshStandardMaterial> | undefined;
       if (ln.line_status === 'FAULT_TRIP') {
+        const sig = getSig();
         const fMat = new THREE.MeshStandardMaterial({
-          color: RED,
-          emissive: new THREE.Color(RED),
-          emissiveIntensity: 1.5,
+          color: sig.red,
+          emissive: new THREE.Color(sig.red),
+          emissiveIntensity: currentTheme === 'dark' ? 1.5 : 0.55,
           roughness: 0.2,
         });
         faultMarker = new THREE.Mesh(new THREE.OctahedronGeometry(10.5, 0), fMat);
@@ -561,12 +598,13 @@ export function createGridScene(
 
     if (!snapshot.v2g_hubs.length) return;
     const activeInVkg = snapshot.v2g_visible_in_vkg;
+    const sig = getSig();
 
     for (const hub of snapshot.v2g_hubs) {
       const busPos = toWorldPos(hub.x_pos, hub.z_pos);
       const hubPos = getV2GWorldPos(hub);
       const lowSoc = hub.soc_percent < 20;
-      const mainColor = !activeInVkg ? 0x6b7280 : lowSoc ? AMBER : EMERALD;
+      const mainColor = !activeInVkg ? sig.muted : lowSoc ? sig.amber : sig.emerald;
 
       const hubGroup = new THREE.Group();
       hubGroup.position.set(hubPos.x, 2.6, hubPos.z);
@@ -574,11 +612,19 @@ export function createGridScene(
       const bodyMat = new THREE.MeshStandardMaterial({
         color: mainColor,
         emissive: new THREE.Color(mainColor),
-        emissiveIntensity: activeInVkg ? (hub.current_discharge_mw > 0 ? 1.25 : 0.6) : 0.18,
+        emissiveIntensity: activeInVkg
+          ? hub.current_discharge_mw > 0
+            ? currentTheme === 'dark'
+              ? 1.25
+              : 0.45
+            : currentTheme === 'dark'
+              ? 0.6
+              : 0.22
+          : 0.14,
         roughness: 0.25,
         metalness: 0.35,
         transparent: !activeInVkg,
-        opacity: activeInVkg ? 1.0 : 0.58,
+        opacity: activeInVkg ? 1.0 : 0.65,
       });
       const tower = new THREE.Mesh(new THREE.BoxGeometry(20, 28, 18), bodyMat);
       tower.position.y = 14;
@@ -588,9 +634,9 @@ export function createGridScene(
       pickables.push(tower);
 
       const canopyMat = new THREE.MeshStandardMaterial({
-        color: 0x0f2c3f,
-        emissive: new THREE.Color(activeInVkg ? EMERALD : CYAN),
-        emissiveIntensity: activeInVkg ? 0.35 : 0.1,
+        color: currentTheme === 'dark' ? 0x0f2c3f : 0x1e3a4c,
+        emissive: new THREE.Color(activeInVkg ? sig.emerald : sig.cyan),
+        emissiveIntensity: activeInVkg ? (currentTheme === 'dark' ? 0.35 : 0.15) : 0.08,
         roughness: 0.2,
         metalness: 0.65,
       });
@@ -730,6 +776,8 @@ export function createGridScene(
   }
 
   function updateBusColors(snapshot: GridSnapshot) {
+    const sig = getSig();
+    const isDark = currentTheme === 'dark';
     for (const bus of snapshot.buses) {
       const vis = busVisuals.get(bus.bus_id);
       if (!vis) continue;
@@ -737,12 +785,12 @@ export function createGridScene(
       const isAlert = !bus.is_energized || bus.voltage_status === 'UNDERVOLTAGE';
       vis.ring.material.color.setHex(col);
       vis.ring.material.emissive.setHex(col);
-      vis.ring.material.emissiveIntensity = isAlert ? 1.3 : 0.95;
+      vis.ring.material.emissiveIntensity = isAlert ? (isDark ? 1.3 : 0.55) : isDark ? 0.95 : 0.35;
       if (vis.beacon) {
-        const bCol = isAlert ? RED : col;
+        const bCol = isAlert ? sig.red : col;
         vis.beacon.material.color.setHex(bCol);
         vis.beacon.material.emissive.setHex(bCol);
-        vis.beacon.material.emissiveIntensity = isAlert ? 1.4 : 1.0;
+        vis.beacon.material.emissiveIntensity = isAlert ? (isDark ? 1.4 : 0.55) : isDark ? 1.0 : 0.35;
       }
     }
   }
@@ -766,10 +814,13 @@ export function createGridScene(
     groundMat.color.setHex(vkgPal.ground);
     boardMat.color.setHex(physPal.plinth);
     plinthMat.color.setHex(physPal.plinth);
+    rebuildGridHelper(mode);
 
     if (currentSnapshot) {
       buildInitialNetwork(currentSnapshot);
       updateBusColors(currentSnapshot);
+      rebuildLinesAndPulses(currentSnapshot);
+      rebuildV2GHubs(currentSnapshot);
     }
   }
 
@@ -898,15 +949,16 @@ export function createGridScene(
     }
 
     // SHACL 护栏执行反馈脉冲（沙盘边界高亮）
+    const sig = getSig();
     const borderMat = boardOutline.material as LineMaterial;
     if (guardrailFlash && now < guardrailFlash.until) {
-      borderMat.color.setHex(guardrailFlash.mode === 'reject' ? RED : EMERALD);
+      borderMat.color.setHex(guardrailFlash.mode === 'reject' ? sig.red : sig.emerald);
       borderMat.opacity = 0.65 + pulse * 0.35;
       borderMat.linewidth = 3.0;
     } else {
       guardrailFlash = null;
-      borderMat.color.setHex(CYAN);
-      borderMat.opacity = 0.45;
+      borderMat.color.setHex(sig.cyan);
+      borderMat.opacity = currentTheme === 'dark' ? 0.45 : 0.62;
       borderMat.linewidth = 1.6;
     }
   });

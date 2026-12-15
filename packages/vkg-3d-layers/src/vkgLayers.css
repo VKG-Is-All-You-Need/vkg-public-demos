@@ -167,6 +167,10 @@
   color: #041015;
 }
 
+:root[data-theme='light'] :is(.vkg-xp, .xp) .steps li.is-current span {
+  color: #ffffff;
+}
+
 /* 四层左侧角标 */
 :is(.vkg-xp, .xp) .pins .pin-layer {
   translate: calc(-100% - 10px) -50%;
@@ -306,6 +310,10 @@
   letter-spacing: 0.04em;
 }
 
+:root[data-theme='light'] :is(.vkg-xp, .xp) .pins .pin-badge {
+  color: #ffffff;
+}
+
 /* 跨多源融合圆点 */
 :is(.vkg-xp, .xp) .pins .dots {
   display: inline-flex;
@@ -404,10 +412,11 @@
   position: absolute;
   left: 50%;
   bottom: 96px;
-  z-index: 4;
-  width: min(560px, calc(100% - 32px));
+  z-index: 10;
+  width: min(500px, calc(100% - 32px));
+  max-width: calc(100% - 24px);
   translate: -50% 0;
-  padding: 16px 20px 14px;
+  padding: 12px 16px 12px;
   border-radius: 16px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
   background: color-mix(in srgb, var(--surface) 94%, transparent);
@@ -416,6 +425,37 @@
   box-shadow: var(--shadow);
   overflow: hidden;
   animation: vkg-card-in 0.45s var(--ease);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour {
+  background: rgb(255 255 255 / 0.96);
+  border-color: rgb(12 102 131 / 0.36);
+  box-shadow:
+    0 18px 46px -22px rgb(15 23 42 / 0.28),
+    0 2px 10px -4px rgb(15 23 42 / 0.12);
+}
+
+:is(.vkg-xp, .xp) .tour.is-dragged {
+  position: absolute !important;
+  bottom: auto !important;
+  right: auto !important;
+  translate: none !important;
+  margin: 0 !important;
+  animation: none !important;
+}
+
+:is(.vkg-xp, .xp) .tour.is-dragging {
+  user-select: none;
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.42);
+}
+
+:is(.vkg-xp, .xp) .tour.is-minimized {
+  width: fit-content !important;
+  max-width: min(460px, calc(100% - 24px)) !important;
+  padding: 6px 10px !important;
+  border-radius: 999px !important;
+  min-height: 40px;
+  max-height: 52px;
 }
 
 :is(.vkg-xp, .xp) .tour[hidden] {
@@ -438,20 +478,76 @@
   background: var(--accent);
 }
 
+:is(.vkg-xp, .xp) .tour-progress[data-mode='manual'] span {
+  opacity: 0.42;
+  transition: width 0.25s var(--ease);
+}
+
+:is(.vkg-xp, .xp) .tour.is-minimized .tour-progress {
+  display: none;
+}
+
 :is(.vkg-xp, .xp) .tour-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  margin: -4px -6px 4px;
+  padding: 4px 6px;
+  border-radius: 10px;
+}
+
+:is(.vkg-xp, .xp) .tour.is-dragging .tour-head {
+  cursor: grabbing;
+}
+
+:is(.vkg-xp, .xp) .tour-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+:is(.vkg-xp, .xp) .tour-head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+:is(.vkg-xp, .xp) .tour-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font: 700 13px/1 var(--font-mono);
+  letter-spacing: -1px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  user-select: none;
+  flex-shrink: 0;
+  transition:
+    color 0.2s,
+    background-color 0.2s;
+}
+
+:is(.vkg-xp, .xp) .tour-head:hover .tour-drag-grip,
+:is(.vkg-xp, .xp) .tour-mini-bar:hover .tour-drag-grip {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent);
 }
 
 :is(.vkg-xp, .xp) .tour-step {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
   font: 12px var(--font-mono);
   color: var(--accent-ink);
+  white-space: nowrap;
 }
 
 :is(.vkg-xp, .xp) .tour-badge {
@@ -463,13 +559,35 @@
   color: var(--accent-ink);
 }
 
-/* 顶部自动模拟 / 手动引导切换胶囊（.tour-mode-toggle） */
-:is(.vkg-xp, .xp) button.tour-mode-toggle {
+:is(.vkg-xp, .xp) .tour-mode-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: 600 10px/1.4 var(--font-sans);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+:is(.vkg-xp, .xp) .tour-mode-pill[data-mode='auto'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+:is(.vkg-xp, .xp) .tour-mode-pill[data-mode='paused'] {
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+  color: var(--warn);
+}
+
+/* 顶部自动模拟 / 手动引导切换胶囊（.tour-mode-toggle）与缩小按钮（.tour-minimize-btn） */
+:is(.vkg-xp, .xp) button.tour-mode-toggle,
+:is(.vkg-xp, .xp) button.tour-minimize-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: color-mix(in srgb, var(--surface-2) 85%, transparent);
@@ -484,7 +602,8 @@
     box-shadow 0.2s;
 }
 
-:is(.vkg-xp, .xp) button.tour-mode-toggle:hover {
+:is(.vkg-xp, .xp) button.tour-mode-toggle:hover,
+:is(.vkg-xp, .xp) button.tour-minimize-btn:hover {
   border-color: var(--accent);
   color: var(--ink);
 }
@@ -496,10 +615,17 @@
   box-shadow: 0 0 12px rgb(73 187 221 / 0.3);
 }
 
-:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mode-toggle {
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mode-toggle,
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-minimize-btn {
   border-color: rgb(18 20 23 / 0.22);
   background: #f0efea;
-  color: #22262b;
+  color: #121417;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-minimize-btn:hover {
+  border-color: #0c6683;
+  background: #e6f2f6;
+  color: #0c6683;
 }
 
 :root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mode-toggle[aria-pressed='true'] {
@@ -509,18 +635,126 @@
   box-shadow: 0 2px 10px rgb(12 102 131 / 0.24);
 }
 
+/* 可点击步骤进度点 */
+:is(.vkg-xp, .xp) .tour-step-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+
+:is(.vkg-xp, .xp) button.tour-step-dot {
+  flex: 1 1 0;
+  max-width: 32px;
+  height: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--line-strong);
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    transform 0.2s;
+}
+
+:is(.vkg-xp, .xp) button.tour-step-dot:hover {
+  background: color-mix(in srgb, var(--accent) 65%, transparent);
+  transform: scaleY(1.25);
+}
+
+:is(.vkg-xp, .xp) button.tour-step-dot.is-done {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+:is(.vkg-xp, .xp) button.tour-step-dot.is-current {
+  background: var(--accent);
+}
+
+/* 缩小态单行胶囊条 */
+:is(.vkg-xp, .xp) .tour-mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+:is(.vkg-xp, .xp) .tour.is-dragging .tour-mini-bar {
+  cursor: grabbing;
+}
+
+:is(.vkg-xp, .xp) .tour-mini-step {
+  font: 700 12px/1 var(--font-mono);
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+:is(.vkg-xp, .xp) .tour-mini-title {
+  font: 600 12px/1.2 var(--font-sans);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 165px;
+}
+
+:is(.vkg-xp, .xp) button.tour-mini-nav {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 14px/1 var(--font-sans);
+  cursor: pointer;
+  flex: none;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s,
+    color 0.2s;
+}
+
+:is(.vkg-xp, .xp) button.tour-mini-nav:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+:is(.vkg-xp, .xp) button.tour-mini-nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mini-nav {
+  border-color: rgb(18 20 23 / 0.22);
+  background: #f0efea;
+  color: #121417;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) button.tour-mini-nav:hover:not(:disabled) {
+  border-color: #0c6683;
+  background: #e6f2f6;
+  color: #0c6683;
+}
+
 :is(.vkg-xp, .xp) .tour-title {
-  margin: 2px 0 0;
-  font-size: 18px;
+  margin: 4px 0 0;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--ink);
 }
 
 :is(.vkg-xp, .xp) .tour-text {
-  margin: 6px 0 0;
-  font-size: 14px;
-  line-height: 1.7;
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.58;
   color: var(--ink-2);
 }
 
@@ -886,6 +1120,21 @@
   background: var(--accent-ink);
 }
 
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-banner[data-status='triggered']::before {
+  background: #a16207;
+  box-shadow: 0 0 6px rgb(161 98 7 / 0.45);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-banner[data-status='blocked']::before {
+  background: #c62828;
+  box-shadow: 0 0 8px rgb(198 40 40 / 0.45);
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .tour-banner[data-status='executed']::before {
+  background: #127a4b;
+  box-shadow: 0 0 8px rgb(18 122 75 / 0.45);
+}
+
 /* 业务量化指标胶囊行（.tour-metrics） */
 :is(.vkg-xp, .xp) .tour-metrics {
   display: flex;
@@ -1009,6 +1258,11 @@
   transition:
     opacity 0.35s var(--ease),
     border-color 0.25s;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .vkg-flywheel {
+  background: rgb(255 255 255 / 0.94);
+  border-color: rgb(18 20 23 / 0.14);
 }
 
 :is(.vkg-xp, .xp) .vkg-flywheel-head {
@@ -1142,6 +1396,16 @@
 :is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked .vkg-fw-label {
   fill: #f06a6a;
   font-weight: 600;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked circle {
+  fill: rgb(198 40 40 / 0.16);
+  stroke: #c62828;
+}
+
+:root[data-theme='light'] :is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked .vkg-fw-idx,
+:root[data-theme='light'] :is(.vkg-xp, .xp) .vkg-flywheel-node.is-blocked .vkg-fw-label {
+  fill: #b83232;
 }
 
 :is(.vkg-xp, .xp) .vkg-flywheel-caption {
@@ -1561,6 +1825,10 @@
     width: auto;
     margin-inline: 12px;
     translate: none;
+  }
+
+  :is(.vkg-xp, .xp) .tour.is-dragged:not(.is-minimized) {
+    width: min(500px, calc(100% - 24px));
   }
 
   :is(.vkg-xp, .xp) .vkg-flywheel {

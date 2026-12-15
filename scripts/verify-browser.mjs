@@ -736,24 +736,197 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
     await page.waitForTimeout(300);
     await page.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
 
-    // 1. Default Simplified Chinese verification
+    // 1. Default Simplified Chinese verification & Daytime Light Theme Default
     const initZh = await page.evaluate(() => ({
       lang: document.documentElement.lang,
+      theme: document.documentElement.dataset.theme || '',
+      themeStorageV2: localStorage.getItem('vkg-demo-theme-v2'),
       heading: document.querySelector('h1')?.textContent || '',
       toggleText: document.querySelector('[data-lang-toggle]')?.textContent?.trim() || '',
       backHref: document.querySelector('a.portal-back-link, a[data-portal-back]')?.getAttribute('href') || '',
       backText: document.querySelector('a.portal-back-link, a[data-portal-back]')?.textContent?.trim() || '',
       tourStep: document.querySelector('.tour-step')?.textContent?.trim() || '',
       tourTitle: document.querySelector('.tour-title')?.textContent?.trim() || '',
+      tourMode: document.querySelector('section.tour')?.getAttribute('data-mode') || '',
     }));
     if (
       initZh.lang !== 'zh-CN' ||
+      initZh.theme !== 'light' ||
+      initZh.themeStorageV2 !== null ||
+      initZh.tourMode !== 'manual' ||
       !initZh.heading.includes(spec.zhHeading) ||
       initZh.toggleText !== '中文 · EN' ||
       initZh.backHref !== '../?lang=zh' ||
       !initZh.backText.includes('全部演示')
     ) {
-      throw new Error(`${spec.slug}: default zh verification failed: ${JSON.stringify(initZh)}`);
+      throw new Error(`${spec.slug}: default zh/light/manual verification failed: ${JSON.stringify(initZh)}`);
+    }
+
+    // Legacy localStorage 'theme'='dark' must NOT override the new daytime default on refresh
+    await page.evaluate(() => {
+      localStorage.removeItem('vkg-demo-theme-v2');
+      localStorage.setItem('theme', 'dark');
+    });
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await mon.raceBoot(page.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 }));
+    await page.waitForTimeout(250);
+    await page.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
+    const legacyIgnored = await page.evaluate(() => {
+      const state = {
+        theme: document.documentElement.dataset.theme || '',
+        themeStorageV2: localStorage.getItem('vkg-demo-theme-v2'),
+        tourMode: document.querySelector('section.tour')?.getAttribute('data-mode') || '',
+      };
+      localStorage.removeItem('theme');
+      return state;
+    });
+    if (
+      legacyIgnored.theme !== 'light' ||
+      legacyIgnored.themeStorageV2 !== null ||
+      legacyIgnored.tourMode !== 'manual'
+    ) {
+      throw new Error(`${spec.slug}: legacy dark storage override check failed: ${JSON.stringify(legacyIgnored)}`);
+    }
+
+    if (spec.slug === 'grid') {
+      await saveScreenshot(page, screenshotsDir, 'grid-day.png', 700);
+    } else if (spec.slug === 'factory') {
+      await saveScreenshot(page, screenshotsDir, 'factory-day.png', 700);
+    }
+
+    // 1b. Manual tour default: wait 2.6s -> must NOT auto-advance; Next/Prev + Auto Play toggle work
+    await page.waitForTimeout(2600);
+    const stepAfterWait = await page.locator('.tour-step').first().innerText();
+    if (!stepAfterWait.trim().startsWith('1 /')) {
+      throw new Error(`${spec.slug}: tour auto-advanced in default Manual mode: ${JSON.stringify(stepAfterWait)}`);
+    }
+    await page.locator('.tour-next').first().click();
+    await page.waitForFunction(
+      () => (document.querySelector('.tour-step')?.textContent?.trim() || '').startsWith('2 /'),
+      null,
+      { timeout: 5_000 },
+    );
+    await page.locator('.tour-prev').first().click();
+    await page.waitForFunction(
+      () => (document.querySelector('.tour-step')?.textContent?.trim() || '').startsWith('1 /'),
+      null,
+      { timeout: 5_000 },
+    );
+    await page.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
+    await page.locator('[data-tour-autoplay-toggle]').click();
+    const autoModeAttr = await page.locator('section.tour').getAttribute('data-mode');
+    if (autoModeAttr !== 'auto') {
+      throw new Error(`${spec.slug}: autoplay toggle did not switch to auto (got ${autoModeAttr})`);
+    }
+    await page.locator('[data-tour-autoplay-toggle]').click();
+    const backManualAttr = await page.locator('section.tour').getAttribute('data-mode');
+    if (backManualAttr !== 'manual') {
+      throw new Error(`${spec.slug}: autoplay toggle did not switch back to manual (got ${backManualAttr})`);
+    }
+
+    // 1c. Draggable header + strict stage bounds clamping
+    const dragResult = await (async () => {
+      const tourBoxBefore = await page.locator('section.tour').boundingBox();
+      const stageBox = await page.locator('.stage').boundingBox();
+      const gripBox = await page.locator('[data-tour-drag-handle]').boundingBox();
+      if (!tourBoxBefore || !stageBox || !gripBox) {
+        throw new Error(`${spec.slug}: missing bounding boxes for drag test`);
+      }
+      const startX = gripBox.x + gripBox.width * 0.45;
+      const startY = gripBox.y + gripBox.height * 0.5;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX - 110, startY - 240, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+      const tourBoxDragged = await page.locator('section.tour').boundingBox();
+      if (!tourBoxDragged) {
+        throw new Error(`${spec.slug}: .tour lost bounding box after drag`);
+      }
+      const movedDist = Math.hypot(
+        tourBoxDragged.x - tourBoxBefore.x,
+        tourBoxDragged.y - tourBoxBefore.y,
+      );
+      if (movedDist < 20) {
+        throw new Error(`${spec.slug}: .tour did not move significantly when dragged (dist=${movedDist})`);
+      }
+      const withinStage =
+        tourBoxDragged.x >= stageBox.x - 1 &&
+        tourBoxDragged.y >= stageBox.y - 1 &&
+        tourBoxDragged.x + tourBoxDragged.width <= stageBox.x + stageBox.width + 1 &&
+        tourBoxDragged.y + tourBoxDragged.height <= stageBox.y + stageBox.height + 1;
+      if (!withinStage) {
+        throw new Error(
+          `${spec.slug}: dragged .tour escaped .stage bounds: tour=${JSON.stringify(tourBoxDragged)}, stage=${JSON.stringify(stageBox)}`,
+        );
+      }
+
+      if (spec.slug === 'netops') {
+        await saveScreenshot(page, screenshotsDir, 'netops-day-dragged.png', 500);
+      }
+
+      // Extreme out-of-bounds drag attempt must still clamp cleanly inside .stage
+      const grip2 = await page.locator('[data-tour-drag-handle]').boundingBox();
+      if (grip2) {
+        const s2x = grip2.x + grip2.width * 0.45;
+        const s2y = grip2.y + grip2.height * 0.5;
+        await page.mouse.move(s2x, s2y);
+        await page.mouse.down();
+        await page.mouse.move(s2x - 900, s2y - 900, { steps: 8 });
+        await page.mouse.up();
+        await page.waitForTimeout(100);
+        const clampedBox = await page.locator('section.tour').boundingBox();
+        if (
+          !clampedBox ||
+          clampedBox.x < stageBox.x - 1 ||
+          clampedBox.y < stageBox.y - 1 ||
+          clampedBox.x + clampedBox.width > stageBox.x + stageBox.width + 1 ||
+          clampedBox.y + clampedBox.height > stageBox.y + stageBox.height + 1
+        ) {
+          throw new Error(
+            `${spec.slug}: extreme drag escaped bounds: clamped=${JSON.stringify(clampedBox)}, stage=${JSON.stringify(stageBox)}`,
+          );
+        }
+      }
+      return { movedDist };
+    })();
+    void dragResult;
+
+    // 1d. Minimize -> compact pill (height <= 64px) -> Expand
+    await page.locator('[data-tour-minimize-toggle]').click();
+    await page.locator('.tour-mini-bar').waitFor({ state: 'visible', timeout: 5_000 });
+    const miniBox = await page.locator('section.tour').boundingBox();
+    const miniAttr = await page.locator('section.tour').getAttribute('data-minimized');
+    if (miniAttr !== 'true' || !miniBox || miniBox.height > 64) {
+      throw new Error(`${spec.slug}: minimized tour pill check failed: attr=${miniAttr}, box=${JSON.stringify(miniBox)}`);
+    }
+    if (spec.slug === 'water') {
+      await saveScreenshot(page, screenshotsDir, 'water-day-minimized.png', 500);
+    }
+    await page.locator('[data-tour-minimize-toggle]').click();
+    await page.locator('.tour-title').waitFor({ state: 'visible', timeout: 5_000 });
+    const expandedBox = await page.locator('section.tour').boundingBox();
+    const expandedAttr = await page.locator('section.tour').getAttribute('data-minimized');
+    if (expandedAttr !== 'false' || !expandedBox || expandedBox.height <= 100) {
+      throw new Error(`${spec.slug}: expanded tour restore failed: attr=${expandedAttr}, box=${JSON.stringify(expandedBox)}`);
+    }
+
+    // 1e. Day/Night toggle & explicit-only v2 persistence, restoring light cleanly
+    await page.locator('[data-theme-toggle]').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 5_000 });
+    const darkPersisted = await page.evaluate(() => localStorage.getItem('vkg-demo-theme-v2'));
+    if (darkPersisted !== 'dark') {
+      throw new Error(`${spec.slug}: theme toggle did not persist dark in v2 storage (got ${darkPersisted})`);
+    }
+    await page.locator('[data-theme-toggle]').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light', null, { timeout: 5_000 });
+    const lightPersisted = await page.evaluate(() => {
+      const val = localStorage.getItem('vkg-demo-theme-v2');
+      localStorage.removeItem('vkg-demo-theme-v2');
+      return val;
+    });
+    if (lightPersisted !== 'light') {
+      throw new Error(`${spec.slug}: theme toggle back to light did not persist in v2 storage (got ${lightPersisted})`);
     }
 
     // 2. Live in-place switch WHILE guided tour is active (zh -> en -> zh, ZERO page reload)

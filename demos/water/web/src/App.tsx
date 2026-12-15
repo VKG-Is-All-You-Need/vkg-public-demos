@@ -34,6 +34,10 @@ import type {
   VkgTourStepRuntimePatch,
 } from 'vkg-3d-layers/vkgTypes';
 import {
+  persistExplicitDemoTheme,
+  resolveInitialDemoTheme,
+} from 'vkg-3d-layers/themePreference';
+import {
   WATER_TOUR_STORAGE_KEY,
   buildWaterTourScenarios,
   getWaterTourCameraMarker,
@@ -155,7 +159,15 @@ export const App: React.FC = () => {
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>(() => resolveInitialDemoTheme());
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      persistExplicitDemoTheme(next);
+      return next;
+    });
+  };
   const [viewMode, setViewMode] = useState<ViewMode>('physical');
   const [activeTab, setActiveTab] = useState<TabKey>('query');
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
@@ -1320,10 +1332,13 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            data-theme-toggle=""
+            onClick={handleToggleTheme}
             title={t('topbar.themeToggleTitle')}
+            aria-label={t('topbar.themeToggleTitle')}
+            aria-pressed={theme === 'dark'}
           >
-            {theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
+            {theme === 'light' ? t('topbar.themeDark') : t('topbar.themeLight')}
           </button>
 
           <button

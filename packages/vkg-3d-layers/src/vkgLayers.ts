@@ -42,6 +42,8 @@ import type {
 
 export const ACCENT = new THREE.Color('#49bbdd');
 export const AMBER = new THREE.Color('#e6c07b');
+const DAY_ACCENT = new THREE.Color('#0e7490');
+const DAY_AMBER = new THREE.Color('#b4690e');
 
 /** 源自 src/scripts/three/world.ts @ 9b4614b 的昼夜配色表，供分层引擎与各 Demo 物理场景共用。 */
 export const PALETTE = {
@@ -326,6 +328,8 @@ export function createVkgLayerEngine(
   let mode: VkgMode = config.mode ?? 'night';
   let view: VkgView = config.initialView ?? 'physical';
   const manageFog = () => config.manageFog !== false;
+  const activeAccent = () => (mode === 'day' ? DAY_ACCENT : ACCENT);
+  const activeAmber = () => (mode === 'day' ? DAY_AMBER : AMBER);
 
   stage.mix = view === 'layers' ? 1 : 0;
   stage.container.dataset.mode = mode;
@@ -442,9 +446,9 @@ export function createVkgLayerEngine(
       planeGroup.add(plane, outline);
     };
 
-    makePlane(bounds.heights.mapping, bounds.halfW, bounds.halfD, ACCENT);
+    makePlane(bounds.heights.mapping, bounds.halfW, bounds.halfD, activeAccent());
     makePlane(bounds.heights.graph, bounds.halfW, bounds.halfD, graphTint);
-    makePlane(bounds.heights.ontology, bounds.ontologyHalfW, bounds.ontologyHalfD, AMBER);
+    makePlane(bounds.heights.ontology, bounds.ontologyHalfW, bounds.ontologyHalfD, activeAmber());
 
     const specs: [VkgLayerKey, THREE.Vector3, string][] = [
       [
@@ -653,6 +657,7 @@ export function createVkgLayerEngine(
   // ── 本体类节点（两行布局：子类 z=+80、父类 z=-90，移植自 city/scene.ts L1289–1336 + geo/scene.ts L217–248）──
   const classNodes = new Map<string, ClassNodeEntry>();
   let classMeshes: THREE.Object3D[] = [];
+  let subclassLines: Line2[] = [];
   let classSignature = '';
 
   const classPinHtml = (spec: VkgClassSpec) => {
@@ -686,6 +691,7 @@ export function createVkgLayerEngine(
     stage.removePins('pin-vkg-class');
     classNodes.clear();
     classMeshes = [];
+    subclassLines = [];
 
     const parentIds = new Set<string>(config.subclasses.map(([, parent]) => parent));
     for (const c of config.classes) {
@@ -706,11 +712,12 @@ export function createVkgLayerEngine(
           bounds.heights.ontology,
           z,
         );
+        const clsTone = activeAmber();
         const mesh = new THREE.Mesh(
           classGeometry,
           new THREE.MeshStandardMaterial({
-            color: AMBER,
-            emissive: AMBER,
+            color: clsTone,
+            emissive: clsTone,
             emissiveIntensity: spec.isNew ? (mode === 'night' ? 1.2 : 0.7) : 0.3,
             roughness: 0.5,
           }),
@@ -737,7 +744,9 @@ export function createVkgLayerEngine(
       const a = classNodes.get(child);
       const b = classNodes.get(parent);
       if (a && b) {
-        classGroup.add(stage.makeLine([a.position, b.position], AMBER, 1.2, 0.35, true));
+        const subLine = stage.makeLine([a.position, b.position], activeAmber(), 1.2, 0.35, true);
+        subclassLines.push(subLine);
+        classGroup.add(subLine);
       }
     }
     return true;
@@ -839,6 +848,8 @@ export function createVkgLayerEngine(
   ) => {
     clearQueryVisuals();
     const palette = PALETTE[mode];
+    const accentTone = activeAccent();
+    const amberTone = activeAmber();
     const now = performance.now();
     const effectiveReplay = preserveTimeline ? false : replay;
 
@@ -855,14 +866,14 @@ export function createVkgLayerEngine(
       if (!parentNode || !childNode) continue;
       const from = parentNode.position;
       const to = childNode.position;
-      const line = stage.makeLine([from, from], AMBER, 3, 0.95);
+      const line = stage.makeLine([from, from], amberTone, 3, 0.95);
       chainGroup.add(line);
       tweens.push({
         t0: 0.15,
         t1: 0.85,
         update: (k) => stage.setSegment(line, from, scratch.copy(from).lerp(to, easeOut(k))),
       });
-      if (effectiveReplay) spawnPhaseParticle(from, to, AMBER, 150, 700);
+      if (effectiveReplay) spawnPhaseParticle(from, to, amberTone, 150, 700);
     }
 
     // 10-pass 排斥防重叠布局
@@ -896,7 +907,7 @@ export function createVkgLayerEngine(
           const clsNode = classNodes.get(clsId);
           if (!clsNode) continue;
           const from = clsNode.position;
-          const typeLine = stage.makeLine([from, from], AMBER, 1.6, 0.75);
+          const typeLine = stage.makeLine([from, from], amberTone, 1.6, 0.75);
           chainGroup.add(typeLine);
           tweens.push({
             t0: 0.9 + jitter,
@@ -958,7 +969,7 @@ export function createVkgLayerEngine(
       // 垂直 drop（graphPos → gatePos）
       const dropLine = stage.makeLine(
         [graphPos, graphPos],
-        entity.sources.length > 0 ? palette.ink : ACCENT,
+        entity.sources.length > 0 ? palette.ink : accentTone,
         entity.hit ? 1.8 : 1.2,
         entity.hit ? 0.85 : 0.4,
       );
@@ -974,7 +985,7 @@ export function createVkgLayerEngine(
       const gate = new THREE.Mesh(
         gateGeometry,
         new THREE.MeshBasicMaterial({
-          color: ACCENT,
+          color: accentTone,
           transparent: true,
           opacity: 0,
           side: THREE.DoubleSide,
@@ -1062,7 +1073,7 @@ export function createVkgLayerEngine(
       if (!connectedAnyPillar) {
         const dataBeam = stage.makeLine(
           [gatePos, gatePos],
-          ACCENT,
+          accentTone,
           entity.hit ? 2.2 : 1.2,
           entity.hit ? 0.95 : 0.4,
         );
@@ -1074,7 +1085,7 @@ export function createVkgLayerEngine(
             stage.setSegment(dataBeam, gatePos, scratch.copy(gatePos).lerp(dataPos, easeOut(k))),
         });
         if (effectiveReplay)
-          spawnPhaseParticle(gatePos, dataPos, ACCENT, (1.8 + jitter) * 1000, 600);
+          spawnPhaseParticle(gatePos, dataPos, accentTone, (1.8 + jitter) * 1000, 600);
         if (entity.hit) {
           flowLinks.push({
             entityId: entity.id,
@@ -1082,7 +1093,7 @@ export function createVkgLayerEngine(
             from: dataPos.clone(),
             gate: gatePos.clone(),
             to: graphPos.clone(),
-            color: ACCENT.clone(),
+            color: accentTone.clone(),
             nextEmit: now + (effectiveReplay ? VKG_PHASES[3] * 1000 : 0) + (i % 7) * 160,
           });
         }
@@ -1094,8 +1105,8 @@ export function createVkgLayerEngine(
           t0: 2.6,
           t1: 3.0,
           update: (k) => {
-            sphereMat.color.set(palette.neutral).lerp(ACCENT, k);
-            sphereMat.emissive.set(palette.neutral).lerp(ACCENT, k);
+            sphereMat.color.set(palette.neutral).lerp(accentTone, k);
+            sphereMat.emissive.set(palette.neutral).lerp(accentTone, k);
             sphereMat.emissiveIntensity = 0.3 + k * (mode === 'night' ? 1.4 : 0.5);
           },
         });
@@ -1132,7 +1143,7 @@ export function createVkgLayerEngine(
       const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
       const isHit = relation.hit;
       const relColor =
-        isHit === true ? ACCENT : isHit === false ? palette.neutral : palette.ink;
+        isHit === true ? accentTone : isHit === false ? palette.neutral : palette.ink;
       const relWidth = isHit === true ? 2.2 : isHit === false ? 1 : 1.5;
       const relOpacity = isHit === true ? 0.95 : isHit === false ? 0.45 : 0.7;
       const relLine = stage.makeLine(
@@ -1205,7 +1216,7 @@ export function createVkgLayerEngine(
     const gate = new THREE.Mesh(
       gateGeometry,
       new THREE.MeshBasicMaterial({
-        color: ACCENT,
+        color: activeAccent(),
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
@@ -1446,16 +1457,26 @@ export function createVkgLayerEngine(
 
   const applyModePalette = () => {
     const palette = PALETTE[mode];
+    const accentTone = activeAccent();
+    const amberTone = activeAmber();
+    const graphTintHex = mode === 'night' ? 0xffffff : 0x24303a;
     if (ambientDotMaterial) ambientDotMaterial.color.set(palette.neutral);
-    if (planeMaterials[1]) planeMaterials[1].color.set(mode === 'night' ? 0xffffff : 0x24303a);
-    if (outlineLines[1]) {
-      outlineLines[1].material.color.set(mode === 'night' ? 0xffffff : 0x24303a);
-    }
+    if (planeMaterials[0]) planeMaterials[0].color.copy(accentTone);
+    if (planeMaterials[1]) planeMaterials[1].color.set(graphTintHex);
+    if (planeMaterials[2]) planeMaterials[2].color.copy(amberTone);
+    if (outlineLines[0]) outlineLines[0].material.color.copy(accentTone);
+    if (outlineLines[1]) outlineLines[1].material.color.set(graphTintHex);
+    if (outlineLines[2]) outlineLines[2].material.color.copy(amberTone);
     for (const line of outlineLines) {
       line.material.opacity = palette.outlineOpacity;
       line.material.linewidth = mode === 'night' ? 1.4 : 1.8;
     }
+    for (const subLine of subclassLines) {
+      subLine.material.color.copy(amberTone);
+    }
     for (const node of classNodes.values()) {
+      node.mesh.material.color.copy(amberTone);
+      node.mesh.material.emissive.copy(amberTone);
       node.mesh.material.emissiveIntensity = node.active
         ? mode === 'night'
           ? 1.6
@@ -1929,6 +1950,7 @@ export function createVkgLayerEngine(
       currentTourMarkerPin = null;
       pillarMeshes = [];
       classMeshes = [];
+      subclassLines = [];
       currentOverlay = null;
       currentSelection = null;
       queryActive = false;

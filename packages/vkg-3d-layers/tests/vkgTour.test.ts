@@ -115,6 +115,7 @@ describe('createTourController', () => {
     const ctrl = createTourController({
       storageKey: 'test-tour-seen',
       steps: makeSteps(enterLog),
+      initialAutoDemo: true,
       onStep: (step, idx) => stepEvents.push([step.id, idx]),
       onExit: (reason) => exitReasons.push(reason),
       onChange: (state) => states.push(state),
@@ -177,6 +178,7 @@ describe('createTourController', () => {
     const ctrl = createTourController({
       storageKey: 'pause-tour',
       steps: makeSteps(enterLog),
+      initialAutoDemo: true,
     });
 
     ctrl.start(0); // 10s step
@@ -358,6 +360,7 @@ describe('createTourController', () => {
     const onStepCalls: string[] = [];
     const ctrl = createTourController({
       storageKey: 'async-tour',
+      initialAutoDemo: true,
       steps: [
         {
           id: 'async-1',
@@ -583,6 +586,7 @@ describe('createTourController', () => {
     let resolveLoad!: (patch: VkgTourStepRuntimePatch) => void;
     const ctrl = createTourController({
       storageKey: 'pause-loading-tour',
+      initialAutoDemo: true,
       steps: [
         {
           id: 'p1',
@@ -635,6 +639,7 @@ describe('createTourController', () => {
 
     const ctrl = createTourController({
       storageKey: 'retry-tour',
+      initialAutoDemo: true,
       steps: [
         {
           id: 'flaky',
@@ -1431,6 +1436,7 @@ describe('createTourController', () => {
     const ctrl = createTourController({
       storageKey: 'locale-mid-tour',
       locale: 'zh',
+      initialAutoDemo: true,
       scenarios: makeScenarios('zh'),
     });
 
@@ -1502,6 +1508,77 @@ describe('createTourController', () => {
     await Promise.resolve();
     expect(ctrl.getState().status).toBe('ready');
     expect(ctrl.getState().runtimeBanner?.text).toBe('Loaded EN');
+
+    ctrl.dispose();
+  });
+
+  it('defaults to Manual mode (autoDemo=false), never auto-advances timed steps by default, and resets to Manual on switchScenario/exit', async () => {
+    const scenarios: VkgTourScenario[] = [
+      {
+        id: 'sc-1',
+        label: 'Scenario 1',
+        summary: 'First',
+        steps: [
+          { id: 'a1', title: 'A1', text: 'Timed 5s', duration: 5 },
+          { id: 'a2', title: 'A2', text: 'Timed 5s', duration: 5 },
+        ],
+      },
+      {
+        id: 'sc-2',
+        label: 'Scenario 2',
+        summary: 'Second',
+        steps: [{ id: 'b1', title: 'B1', text: 'Timed 5s', duration: 5 }],
+      },
+    ];
+
+    const ctrl = createTourController({
+      storageKey: 'manual-default-tour',
+      locale: 'zh',
+      scenarios,
+      listenEscape: false,
+    });
+
+    expect(ctrl.getState().autoDemo).toBe(false);
+    ctrl.start(0);
+    expect(ctrl.getState()).toMatchObject({
+      active: true,
+      autoDemo: false,
+      index: 0,
+      timerDurationMs: 0,
+      progress: 0,
+    });
+
+    // Advancing 30s must NOT auto-advance when autoDemo is false
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(ctrl.getState().index).toBe(0);
+    expect(ctrl.getState().autoDemo).toBe(false);
+
+    // Manual navigation works cleanly
+    ctrl.next();
+    expect(ctrl.getState().index).toBe(1);
+    ctrl.prev();
+    expect(ctrl.getState().index).toBe(0);
+    ctrl.goTo(1);
+    expect(ctrl.getState().index).toBe(1);
+
+    // Opting into Auto Play activates timed countdown
+    ctrl.setAutoDemo(true);
+    expect(ctrl.getState().autoDemo).toBe(true);
+    expect(ctrl.getState().timerDurationMs).toBe(5000);
+
+    // Switching scenarios resets autoDemo back to Manual default
+    ctrl.switchScenario('sc-2', 0);
+    expect(ctrl.getState().autoDemo).toBe(false);
+    expect(ctrl.getState().timerDurationMs).toBe(0);
+
+    // Enabling Auto Play again then exiting/reopening resets back to Manual default
+    ctrl.setAutoDemo(true);
+    expect(ctrl.getState().autoDemo).toBe(true);
+    ctrl.skip();
+    expect(ctrl.getState().active).toBe(false);
+    expect(ctrl.getState().autoDemo).toBe(false);
+    ctrl.start(0);
+    expect(ctrl.getState().autoDemo).toBe(false);
 
     ctrl.dispose();
   });

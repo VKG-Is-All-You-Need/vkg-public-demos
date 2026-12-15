@@ -595,10 +595,25 @@ describe('demos/netops i18n dictionary, domain formatting & live switching', () 
       executeHealAll: executeHealAllSpy,
     });
 
+    const manualCtrl = createTourController({
+      storageKey: 'test-netops-tour-manual-default',
+      locale: 'zh',
+      scenarios: createNetOpsTourScenarios(drivers, 'zh'),
+      listenEscape: false,
+    });
+    manualCtrl.start(0);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manualCtrl.getState().autoDemo).toBe(false);
+    expect(manualCtrl.getState().timerDurationMs).toBe(0);
+    manualCtrl.dispose();
+    vi.clearAllMocks();
+
     const ctrl = createTourController({
       storageKey: 'test-netops-tour-seen',
       locale: 'zh',
       scenarios: createNetOpsTourScenarios(drivers, 'zh'),
+      initialAutoDemo: true,
       listenEscape: false,
     });
     controllersToDispose.push(ctrl);

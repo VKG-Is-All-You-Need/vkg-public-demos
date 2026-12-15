@@ -511,10 +511,24 @@ describe('demos/grid mid-tour live locale switching preservation', () => {
       }
     };
 
+    const manualCtrl = createTourController({
+      storageKey: 'test-grid-tour-manual-default',
+      locale: 'zh',
+      scenarios: buildGridTourScenarios(actions, 'zh'),
+      listenEscape: false,
+    });
+    manualCtrl.switchScenario('flywheel-loop', 0);
+    await flushPromises();
+    expect(manualCtrl.getState().autoDemo).toBe(false);
+    expect(manualCtrl.getState().timerDurationMs).toBe(0);
+    manualCtrl.dispose();
+    vi.clearAllMocks();
+
     const ctrl = createTourController({
       storageKey: 'test-grid-tour-i18n',
       locale: 'zh',
       scenarios: buildGridTourScenarios(actions, 'zh'),
+      initialAutoDemo: true,
       listenEscape: false,
     });
 

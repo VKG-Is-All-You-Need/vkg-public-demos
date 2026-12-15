@@ -34,3 +34,19 @@ export {
   getVkgFlywheelNodes,
 } from './vkgTour';
 export { createTourGuideOverlay } from './vkgGuide';
+export {
+  VKG_DEMO_THEME_STORAGE_KEY,
+  persistExplicitDemoTheme,
+  resolveInitialDemoTheme,
+  type VkgDemoTheme,
+} from './themePreference';
+export {
+  DEFAULT_TOUR_CARD_MARGIN,
+  clampTourCardPosition,
+  isInteractiveDragTarget,
+  toggleTourCardMinimized,
+  updateTourCardPositionForResize,
+  type TourCardPosition,
+  type TourCardRectSize,
+  type TourCardViewState,
+} from './tourCardLayout';

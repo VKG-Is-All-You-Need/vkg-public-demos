@@ -36,6 +36,7 @@ export type ThemeMode = 'dark' | 'light';
 
 export interface FactorySceneCallbacks {
   initialLocale?: Locale;
+  initialTheme?: ThemeMode;
   onSelectAsset: (assetId: string) => void;
   onSelectWarehouse?: () => void;
   onPhase?: (phase: number) => void;
@@ -109,21 +110,51 @@ const FLOOR_SCHEMES = {
   },
 } as const;
 
-const COL_HEALTHY = new THREE.Color('#49bbdd');
-const COL_WARNING = new THREE.Color('#e3bd73');
-const COL_CRITICAL = new THREE.Color('#f05d5e');
-const COL_MITIGATED = new THREE.Color('#2dd4bf');
-const COL_CARBON = new THREE.Color('#34d399');
+const SIGNAL_COLORS: Record<
+  VkgMode,
+  {
+    healthy: THREE.Color;
+    healthyHex: number;
+    warning: THREE.Color;
+    warningHex: number;
+    critical: THREE.Color;
+    mitigated: THREE.Color;
+    mitigatedHex: number;
+    carbon: THREE.Color;
+  }
+> = {
+  night: {
+    healthy: new THREE.Color('#49bbdd'),
+    healthyHex: 0x49bbdd,
+    warning: new THREE.Color('#e3bd73'),
+    warningHex: 0xe3bd73,
+    critical: new THREE.Color('#f05d5e'),
+    mitigated: new THREE.Color('#2dd4bf'),
+    mitigatedHex: 0x2dd4bf,
+    carbon: new THREE.Color('#34d399'),
+  },
+  day: {
+    healthy: new THREE.Color('#0e7490'),
+    healthyHex: 0x0e7490,
+    warning: new THREE.Color('#b45309'),
+    warningHex: 0xb45309,
+    critical: new THREE.Color('#c82333'),
+    mitigated: new THREE.Color('#0f766e'),
+    mitigatedHex: 0x0f766e,
+    carbon: new THREE.Color('#15803d'),
+  },
+};
 
 function toVkgMode(theme: ThemeMode): VkgMode {
   return theme === 'light' ? 'day' : 'night';
 }
 
-function riskColor(risk: string, status: string): THREE.Color {
-  if (status === 'MAINTENANCE_SCHEDULED' || risk === 'MITIGATED') return COL_MITIGATED;
-  if (risk === 'CRITICAL') return COL_CRITICAL;
-  if (risk === 'WARNING') return COL_WARNING;
-  return COL_HEALTHY;
+function riskColor(risk: string, status: string, mode: VkgMode): THREE.Color {
+  const sig = SIGNAL_COLORS[mode];
+  if (status === 'MAINTENANCE_SCHEDULED' || risk === 'MITIGATED') return sig.mitigated;
+  if (risk === 'CRITICAL') return sig.critical;
+  if (risk === 'WARNING') return sig.warning;
+  return sig.healthy;
 }
 
 interface MachineRig {
@@ -165,7 +196,7 @@ export function createFactoryScene(
   });
 
   const { scene, camera, controls } = stage;
-  let currentMode: VkgMode = 'night';
+  let currentMode: VkgMode = toVkgMode(callbacks.initialTheme ?? 'light');
   let currentLocale: Locale = callbacks.initialLocale ?? 'zh';
   let currentView: VkgView = 'physical';
   let currentInsets: VkgInsets = { left: 24, right: 24, top: 64, bottom: 24 };
@@ -188,7 +219,7 @@ export function createFactoryScene(
 
   const makeMetalMat = (roughness = 0.42, metalness = 0.65) => {
     const m = new THREE.MeshStandardMaterial({
-      color: FLOOR_SCHEMES.night.metal,
+      color: FLOOR_SCHEMES[currentMode].metal,
       roughness,
       metalness,
     });
@@ -197,7 +228,7 @@ export function createFactoryScene(
   };
   const makeMetalLightMat = () => {
     const m = new THREE.MeshStandardMaterial({
-      color: FLOOR_SCHEMES.night.metalLight,
+      color: FLOOR_SCHEMES[currentMode].metalLight,
       roughness: 0.32,
       metalness: 0.78,
     });
@@ -206,9 +237,9 @@ export function createFactoryScene(
   };
   const makeCasingMat = () => {
     const m = new THREE.MeshPhysicalMaterial({
-      color: FLOOR_SCHEMES.night.casing,
+      color: FLOOR_SCHEMES[currentMode].casing,
       transparent: true,
-      opacity: FLOOR_SCHEMES.night.casingOpacity,
+      opacity: FLOOR_SCHEMES[currentMode].casingOpacity,
       roughness: 0.15,
       metalness: 0.1,
       depthWrite: false,
@@ -220,7 +251,7 @@ export function createFactoryScene(
 
   // ── 1. Ground, Grid & Dual Flexible Production Line Pads (halfW=510, halfD=370) ──
   const groundMat = new THREE.MeshStandardMaterial({
-    color: FLOOR_SCHEMES.night.ground,
+    color: FLOOR_SCHEMES[currentMode].ground,
     roughness: 0.94,
     metalness: 0.08,
   });
@@ -230,23 +261,36 @@ export function createFactoryScene(
   ground.receiveShadow = true;
   scene.add(ground);
 
-  const grid = new THREE.GridHelper(
-    2000,
-    40,
-    FLOOR_SCHEMES.night.gridMajor,
-    FLOOR_SCHEMES.night.gridMinor,
-  );
-  const gridMaterials = Array.isArray(grid.material) ? grid.material : [grid.material];
-  for (const gm of gridMaterials) {
-    gm.transparent = true;
-    gm.opacity = 0.4;
+  let floorGrid: THREE.GridHelper | null = null;
+  function rebuildFloorGrid(mode: VkgMode) {
+    if (floorGrid) {
+      scene.remove(floorGrid);
+      floorGrid.geometry.dispose();
+      const mat = floorGrid.material;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => m.dispose());
+      } else {
+        mat.dispose();
+      }
+      floorGrid = null;
+    }
+    const f = FLOOR_SCHEMES[mode];
+    const nextGrid = new THREE.GridHelper(2000, 40, f.gridMajor, f.gridMinor);
+    const gridMaterials = Array.isArray(nextGrid.material)
+      ? nextGrid.material
+      : [nextGrid.material];
+    for (const gm of gridMaterials) {
+      gm.transparent = true;
+      gm.opacity = mode === 'day' ? 0.5 : 0.4;
+    }
+    nextGrid.position.y = -0.4;
+    scene.add(nextGrid);
+    floorGrid = nextGrid;
   }
-  grid.position.y = -0.4;
-  scene.add(grid);
 
-  const padConfigs = [
-    { id: 'L1', z: -185, color: 0x49bbdd },
-    { id: 'L2', z: 185, color: 0xe3bd73 },
+  const padConfigs: Array<{ id: string; z: number; tone: 'healthy' | 'warning' }> = [
+    { id: 'L1', z: -185, tone: 'healthy' },
+    { id: 'L2', z: 185, tone: 'warning' },
   ];
 
   const linePinHtml = (id: string) =>
@@ -264,9 +308,22 @@ export function createFactoryScene(
 
   const linePins: Array<{ id: string; pin: Pin }> = [];
   const lineCarbonRings: THREE.Mesh[] = [];
+  const padOutlines: Array<{
+    tone: 'healthy' | 'warning';
+    line: ReturnType<Stage['makeLine']>;
+  }> = [];
+  const beltGlows: Array<{
+    tone: 'healthy' | 'warning';
+    line: ReturnType<Stage['makeLine']>;
+  }> = [];
+
   for (const cfg of padConfigs) {
+    const sigColor =
+      cfg.tone === 'healthy'
+        ? SIGNAL_COLORS[currentMode].healthyHex
+        : SIGNAL_COLORS[currentMode].warningHex;
     const pMat = new THREE.MeshStandardMaterial({
-      color: FLOOR_SCHEMES.night.pad,
+      color: FLOOR_SCHEMES[currentMode].pad,
       roughness: 0.86,
       metalness: 0.14,
     });
@@ -278,15 +335,16 @@ export function createFactoryScene(
 
     const outline = stage.makeLine(
       rectOutline(346, 85).map((p) => new THREE.Vector3(p.x - 100, 2.5, p.z + cfg.z)),
-      cfg.color,
+      sigColor,
       2.0,
-      0.7,
+      currentMode === 'day' ? 0.78 : 0.7,
     );
     scene.add(outline);
+    padOutlines.push({ tone: cfg.tone, line: outline });
 
     // Conveyor belt connecting the 3 stations on each line
     const convMat = new THREE.MeshStandardMaterial({
-      color: FLOOR_SCHEMES.night.conveyor,
+      color: FLOOR_SCHEMES[currentMode].conveyor,
       roughness: 0.72,
       metalness: 0.35,
     });
@@ -298,18 +356,19 @@ export function createFactoryScene(
 
     const beltGlow = stage.makeLine(
       [new THREE.Vector3(-375, 5.2, beltZ), new THREE.Vector3(175, 5.2, beltZ)],
-      cfg.color,
+      sigColor,
       2.0,
-      0.62,
+      currentMode === 'day' ? 0.72 : 0.62,
       true,
     );
     scene.add(beltGlow);
+    beltGlows.push({ tone: cfg.tone, line: beltGlow });
 
     // Line-level ESG Carbon Monitoring Perimeter (visible in v1.1)
     const lRing = new THREE.Mesh(
       new THREE.RingGeometry(352, 360, 72),
       new THREE.MeshBasicMaterial({
-        color: COL_CARBON,
+        color: SIGNAL_COLORS[currentMode].carbon,
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
@@ -344,7 +403,13 @@ export function createFactoryScene(
     new THREE.Vector3(140, 2.4, 185),
   ];
   const agvCurve = new THREE.CatmullRomCurve3(agvWaypoints, true, 'catmullrom', 0.14);
-  const agvTrackLine = stage.makeLine(agvCurve.getPoints(112), 0x49bbdd, 2.0, 0.55, true);
+  const agvTrackLine = stage.makeLine(
+    agvCurve.getPoints(112),
+    SIGNAL_COLORS[currentMode].healthyHex,
+    2.0,
+    currentMode === 'day' ? 0.68 : 0.55,
+    true,
+  );
   scene.add(agvTrackLine);
 
   // ── 2. ERP Automated Spare Parts AS/RS Storage Rack (Pickable!) ────────────
@@ -429,7 +494,7 @@ export function createFactoryScene(
   scene.add(techBayGroup);
 
   const techPadMat = new THREE.MeshStandardMaterial({
-    color: FLOOR_SCHEMES.night.pad,
+    color: FLOOR_SCHEMES[currentMode].pad,
     roughness: 0.85,
     metalness: 0.15,
   });
@@ -506,8 +571,9 @@ export function createFactoryScene(
     body.add(plinth);
 
     // Health breathing halo ring on floor around machine
+    const sig = SIGNAL_COLORS[currentMode];
     const haloMat = new THREE.MeshBasicMaterial({
-      color: COL_HEALTHY,
+      color: sig.healthy,
       transparent: true,
       opacity: 0.68,
       side: THREE.DoubleSide,
@@ -522,7 +588,7 @@ export function createFactoryScene(
     const mitigatedRing = new THREE.Mesh(
       new THREE.TorusGeometry(35.5, 1.0, 10, 48),
       new THREE.MeshBasicMaterial({
-        color: COL_MITIGATED,
+        color: sig.mitigated,
         transparent: true,
         opacity: 0,
       }),
@@ -535,7 +601,7 @@ export function createFactoryScene(
     const carbonRing = new THREE.Mesh(
       new THREE.RingGeometry(37, 40, 48),
       new THREE.MeshBasicMaterial({
-        color: COL_CARBON,
+        color: sig.carbon,
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
@@ -549,7 +615,7 @@ export function createFactoryScene(
     const carbonBeam = new THREE.Mesh(
       new THREE.CylinderGeometry(28, 37, 54, 32, 1, true),
       new THREE.MeshBasicMaterial({
-        color: COL_CARBON,
+        color: sig.carbon,
         alphaMap: beamTex,
         transparent: true,
         opacity: 0,
@@ -562,9 +628,9 @@ export function createFactoryScene(
 
     // Status beacon tower
     const beaconMat = new THREE.MeshStandardMaterial({
-      color: COL_HEALTHY,
-      emissive: COL_HEALTHY,
-      emissiveIntensity: 1.3,
+      color: sig.healthy,
+      emissive: sig.healthy,
+      emissiveIntensity: currentMode === 'day' ? 0.5 : 1.3,
       roughness: 0.2,
     });
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 12, 10), metalLight);
@@ -874,6 +940,7 @@ export function createFactoryScene(
     currentMode = toVkgMode(theme);
     const p = PALETTE[currentMode];
     const f = FLOOR_SCHEMES[currentMode];
+    const sig = SIGNAL_COLORS[currentMode];
 
     scene.background = new THREE.Color(p.background);
     stage.fog.color.setHex(p.background);
@@ -887,6 +954,7 @@ export function createFactoryScene(
     stage.bloom.threshold = f.bloomThreshold;
 
     groundMat.color.setHex(f.ground);
+    rebuildFloorGrid(currentMode);
     metalMats.forEach((m) => m.color.setHex(f.metal));
     metalLightMats.forEach((m) => m.color.setHex(f.metalLight));
     casingMats.forEach((m) => {
@@ -896,6 +964,40 @@ export function createFactoryScene(
     padMats.forEach((m) => m.color.setHex(f.pad));
     conveyorMats.forEach((m) => m.color.setHex(f.conveyor));
 
+    padOutlines.forEach(({ tone, line }) => {
+      line.material.color.setHex(tone === 'healthy' ? sig.healthyHex : sig.warningHex);
+      line.material.opacity = currentMode === 'day' ? 0.78 : 0.7;
+    });
+    beltGlows.forEach(({ tone, line }) => {
+      line.material.color.setHex(tone === 'healthy' ? sig.healthyHex : sig.warningHex);
+      line.material.opacity = currentMode === 'day' ? 0.72 : 0.62;
+    });
+    agvTrackLine.material.color.setHex(sig.healthyHex);
+    agvTrackLine.material.opacity = currentMode === 'day' ? 0.68 : 0.55;
+    lineCarbonRings.forEach((r) => {
+      (r.material as THREE.MeshBasicMaterial).color.copy(sig.carbon);
+    });
+    rigs.forEach((rig) => {
+      const col = riskColor(rig.risk, rig.status, currentMode);
+      rig.haloMat.color.copy(col);
+      rig.beaconMat.color.copy(col);
+      rig.beaconMat.emissive.copy(col);
+      rig.beaconMat.emissiveIntensity = currentMode === 'day' ? 0.5 : 1.3;
+      (rig.mitigatedRing.material as THREE.MeshBasicMaterial).color.copy(sig.mitigated);
+      (rig.carbonRing.material as THREE.MeshBasicMaterial).color.copy(sig.carbon);
+      (rig.carbonBeam.material as THREE.MeshBasicMaterial).color.copy(sig.carbon);
+    });
+    for (const part of latestParts) {
+      const mat = partBinMeshes.get(part.part_sku);
+      if (!mat) continue;
+      const avail = part.stock_qty - part.reserved_qty;
+      const col = avail <= 0 ? sig.critical : part.reserved_qty > 0 ? sig.warning : sig.healthy;
+      mat.color.copy(col);
+      mat.emissive.copy(col);
+      mat.emissiveIntensity = currentMode === 'day' ? 0.25 : 0.6;
+    }
+
+    rebuildRerouteArc();
     engine.setMode(currentMode);
   }
 
@@ -913,7 +1015,13 @@ export function createFactoryScene(
         const mid = fromPos.clone().add(toPos).multiplyScalar(0.5);
         mid.y = 128;
         const curve = new THREE.QuadraticBezierCurve3(fromPos, mid, toPos);
-        const arcLine = stage.makeLine(curve.getPoints(32), 0x2dd4bf, 3.0, 0.92, true);
+        const arcLine = stage.makeLine(
+          curve.getPoints(32),
+          SIGNAL_COLORS[currentMode].mitigatedHex,
+          3.0,
+          0.92,
+          true,
+        );
         rerouteArcGroup.add(arcLine);
       }
     }
@@ -1008,7 +1116,7 @@ export function createFactoryScene(
       rig.hit = latestHitAssets.has(asset.asset_id);
 
       const isMit = asset.status === 'MAINTENANCE_SCHEDULED' || asset.risk_level === 'MITIGATED';
-      const col = riskColor(asset.risk_level, asset.status);
+      const col = riskColor(asset.risk_level, asset.status, currentMode);
       rig.haloMat.color.copy(col);
       rig.beaconMat.color.copy(col);
       rig.beaconMat.emissive.copy(col);
@@ -1016,11 +1124,12 @@ export function createFactoryScene(
       updatePinContent(rig, asset);
     }
 
+    const sig = SIGNAL_COLORS[currentMode];
     for (const part of parts) {
       const mat = partBinMeshes.get(part.part_sku);
       if (!mat) continue;
       const avail = part.stock_qty - part.reserved_qty;
-      const col = avail <= 0 ? COL_CRITICAL : part.reserved_qty > 0 ? COL_WARNING : COL_HEALTHY;
+      const col = avail <= 0 ? sig.critical : part.reserved_qty > 0 ? sig.warning : sig.healthy;
       mat.color.copy(col);
       mat.emissive.copy(col);
     }
@@ -1183,7 +1292,7 @@ export function createFactoryScene(
   });
 
   // Initial pose & theme
-  applyTheme('dark');
+  applyTheme(callbacks.initialTheme ?? 'light');
   const initPose = getPhysicalHomePose();
   camera.position.copy(initPose.position);
   controls.target.copy(initPose.target);

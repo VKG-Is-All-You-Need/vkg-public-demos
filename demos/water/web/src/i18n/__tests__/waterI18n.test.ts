@@ -554,10 +554,24 @@ describe('demos/water mid-tour live locale switching preservation', () => {
       }
     };
 
+    const manualCtrl = createTourController({
+      storageKey: 'test-water-tour-manual-default',
+      locale: 'zh',
+      scenarios: buildWaterTourScenarios(hooks, 'zh'),
+      listenEscape: false,
+    });
+    manualCtrl.switchScenario('water-flywheel-loop', 0);
+    await flushPromises();
+    expect(manualCtrl.getState().autoDemo).toBe(false);
+    expect(manualCtrl.getState().timerDurationMs).toBe(0);
+    manualCtrl.dispose();
+    vi.clearAllMocks();
+
     const ctrl = createTourController({
       storageKey: 'test-water-tour-i18n',
       locale: 'zh',
       scenarios: buildWaterTourScenarios(hooks, 'zh'),
+      initialAutoDemo: true,
       listenEscape: false,
     });
 

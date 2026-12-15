@@ -357,6 +357,10 @@ button {
   box-shadow: 0 16px 40px -18px rgb(0 0 0 / 0.65);
 }
 
+:root[data-theme='light'] .hud-glass {
+  box-shadow: 0 14px 36px -18px rgb(15 23 42 / 0.24);
+}
+
 /* ── Lightweight Closable Floating Info / Telemetry Popover (Top-Left) ── */
 .stage-info-card {
   position: absolute;
@@ -425,6 +429,10 @@ button {
   border: 1px solid var(--line);
   background: var(--code-bg);
   display: block;
+}
+
+:root[data-theme='light'] .waveform-canvas {
+  background: #f4f7fa;
 }
 
 /* ── Compact Bottom Camera Controls + Legend (sits beside bottom-left 248px .vkg-flywheel) ── */
@@ -806,6 +814,7 @@ button {
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--code-bg);
+  color: var(--code-ink);
   font: 400 11px/1.48 var(--font-mono);
   max-height: 210px;
   overflow: auto;

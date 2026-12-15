@@ -47,6 +47,10 @@ import type {
   VkgView,
 } from 'vkg-3d-layers/vkgTypes';
 import {
+  persistExplicitDemoTheme,
+  resolveInitialDemoTheme,
+} from 'vkg-3d-layers/themePreference';
+import {
   FACTORY_TOUR_STORAGE_KEY,
   buildFactoryTourScenarios,
   buildQueryOverlay,
@@ -140,7 +144,15 @@ export function App() {
     [],
   );
 
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>(() => resolveInitialDemoTheme());
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      persistExplicitDemoTheme(next);
+      return next;
+    });
+  };
   const [view, setView] = useState<VkgView>('physical');
   const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1340 : true,
@@ -1815,10 +1827,13 @@ export function App() {
           <button
             type="button"
             className="topbar-btn"
+            data-theme-toggle=""
             title={t('topbar.themeToggleTitle')}
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            aria-label={t('topbar.themeToggleTitle')}
+            aria-pressed={theme === 'dark'}
+            onClick={handleToggleTheme}
           >
-            {theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
+            {theme === 'light' ? t('topbar.themeDark') : t('topbar.themeLight')}
           </button>
 
           <button

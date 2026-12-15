@@ -43,16 +43,42 @@ const PHYSICAL_ACCENT = {
   },
 } as const;
 
-const COLORS = {
-  cyan: 0x49bbdd,
-  cyanBright: 0x7fd3ec,
-  amber: 0xe3bd73,
-  danger: 0xf05a5b,
-  ok: 0x3ec88f,
-  muted: 0x5a6573,
-  rdma: 0xa78bfa,
-  rdmaGlow: 0x7dd3fc,
-} as const;
+const SIGNAL_COLORS: Record<
+  VkgMode,
+  {
+    cyan: number;
+    cyanBright: number;
+    amber: number;
+    danger: number;
+    ok: number;
+    muted: number;
+    rdma: number;
+    rdmaGlow: number;
+  }
+> = {
+  night: {
+    cyan: 0x49bbdd,
+    cyanBright: 0x7fd3ec,
+    amber: 0xe3bd73,
+    danger: 0xf05a5b,
+    ok: 0x3ec88f,
+    muted: 0x5a6573,
+    rdma: 0xa78bfa,
+    rdmaGlow: 0x7dd3fc,
+  },
+  day: {
+    cyan: 0x0e7490,
+    cyanBright: 0x0284c7,
+    amber: 0xb45309,
+    danger: 0xc82333,
+    ok: 0x15803d,
+    muted: 0x64748b,
+    rdma: 0x6d28d9,
+    rdmaGlow: 0x7c3aed,
+  },
+};
+
+type ZoneColorKey = 'cyan' | 'amber' | 'ok' | 'rdma';
 
 interface PulseItem {
   mesh: THREE.Mesh;
@@ -68,6 +94,7 @@ interface RippleItem {
 
 export interface NetOpsSceneOptions {
   initialLocale?: Locale;
+  initialMode?: VkgMode;
 }
 
 export interface NetOpsPhysicalScene {
@@ -110,7 +137,7 @@ export function createNetOpsPhysicalScene(
   onSelect: (entity: SelectedEntity | null) => void,
   options?: NetOpsSceneOptions,
 ): NetOpsPhysicalScene {
-  let mode: VkgMode = 'night';
+  let mode: VkgMode = options?.initialMode ?? 'night';
   let currentLocale: Locale = options?.initialLocale ?? 'zh';
   let currentOverview: OverviewData | null = null;
   let selectedId: string | null = null;
@@ -137,7 +164,7 @@ export function createNetOpsPhysicalScene(
   staticFloorGroup.add(groundPlane);
 
   const floorSlabMat = new THREE.MeshStandardMaterial({
-    color: PHYSICAL_ACCENT.night.floorSlab,
+    color: PHYSICAL_ACCENT[mode].floorSlab,
     roughness: 0.86,
     metalness: 0.14,
   });
@@ -151,7 +178,7 @@ export function createNetOpsPhysicalScene(
 
   const slabBorder = stage.makeLine(
     rectOutline(NETOPS_VKG_BOUNDS.halfW, NETOPS_VKG_BOUNDS.halfD),
-    PHYSICAL_ACCENT.night.floorEdge,
+    PHYSICAL_ACCENT[mode].floorEdge,
     1.5,
     0.55,
     false,
@@ -159,12 +186,28 @@ export function createNetOpsPhysicalScene(
   slabBorder.position.y = 0.25;
   staticFloorGroup.add(slabBorder);
 
-  const grid = new THREE.GridHelper(1100, 22);
-  const gridMat = grid.material as THREE.LineBasicMaterial;
-  gridMat.transparent = true;
-  gridMat.opacity = 0.35;
-  grid.position.set(0, 0.15, 0);
-  staticFloorGroup.add(grid);
+  let floorGrid: THREE.GridHelper | null = null;
+  function rebuildFloorGrid(nextMode: VkgMode) {
+    if (floorGrid) {
+      staticFloorGroup.remove(floorGrid);
+      floorGrid.geometry.dispose();
+      const mat = floorGrid.material;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => m.dispose());
+      } else {
+        mat.dispose();
+      }
+      floorGrid = null;
+    }
+    const gridColor = PALETTE[nextMode].grid;
+    const grid = new THREE.GridHelper(1100, 22, gridColor, gridColor);
+    const gridMat = grid.material as THREE.LineBasicMaterial;
+    gridMat.transparent = true;
+    gridMat.opacity = nextMode === 'day' ? 0.52 : 0.35;
+    grid.position.set(0, 0.15, 0);
+    staticFloorGroup.add(grid);
+    floorGrid = grid;
+  }
 
   // Architectural DC Floor Zone Outlines aligned with transformed device coordinates
   const coreCenter = toWorldXZ(0, -92);
@@ -176,7 +219,7 @@ export function createNetOpsPhysicalScene(
     z: number;
     hw: number;
     hd: number;
-    color: number;
+    colorKey: ZoneColorKey;
     label: { zh: string; en: string };
   }> = [
     {
@@ -184,7 +227,7 @@ export function createNetOpsPhysicalScene(
       z: coreCenter.z,
       hw: 300,
       hd: 138,
-      color: COLORS.cyan,
+      colorKey: 'cyan',
       label: {
         zh: '核心汇聚区 · 边界与 400G Spine',
         en: 'Core-Fabric · Border & 400G Spine',
@@ -195,7 +238,7 @@ export function createNetOpsPhysicalScene(
       z: zoneACenter.z,
       hw: 185,
       hd: 150,
-      color: COLORS.amber,
+      colorKey: 'amber',
       label: {
         zh: 'Zone-A · 核心支付与推理区',
         en: 'Zone-A · Tier-1 Pay & LLM',
@@ -206,7 +249,7 @@ export function createNetOpsPhysicalScene(
       z: zoneBCenter.z,
       hw: 185,
       hd: 150,
-      color: COLORS.ok,
+      colorKey: 'ok',
       label: {
         zh: 'Zone-B · 5G UPF 与遥测区',
         en: 'Zone-B · 5G UPF & Telemetry',
@@ -217,7 +260,7 @@ export function createNetOpsPhysicalScene(
       z: rdmaCenter.z,
       hw: 66,
       hd: 218,
-      color: COLORS.rdma,
+      colorKey: 'rdma',
       label: {
         zh: '智算专区 · RDMA RoCEv2 集群',
         en: 'AI-Fabric · RDMA RoCEv2 Bay',
@@ -225,10 +268,17 @@ export function createNetOpsPhysicalScene(
     },
   ];
 
-  zoneFrames.forEach((zf) => {
-    const border = stage.makeLine(rectOutline(zf.hw, zf.hd), zf.color, 1.3, 0.36, true);
+  const zoneBorders = zoneFrames.map((zf) => {
+    const border = stage.makeLine(
+      rectOutline(zf.hw, zf.hd),
+      SIGNAL_COLORS[mode][zf.colorKey],
+      1.4,
+      mode === 'day' ? 0.52 : 0.36,
+      true,
+    );
     border.position.set(zf.x, 0.4, zf.z);
     staticFloorGroup.add(border);
+    return { key: zf.colorKey, line: border };
   });
 
   function rebuildZonePins() {
@@ -256,19 +306,24 @@ export function createNetOpsPhysicalScene(
     mode = nextMode;
     const p = PALETTE[nextMode];
     const phys = PHYSICAL_ACCENT[nextMode];
+    const sig = SIGNAL_COLORS[nextMode];
     stage.scene.background = new THREE.Color(p.background);
     stage.fog.color.set(p.background);
     groundMat.color.set(p.ground);
     floorSlabMat.color.set(phys.floorSlab);
     slabBorder.material.color.set(phys.floorEdge);
-    gridMat.color.set(p.grid);
+    rebuildFloorGrid(nextMode);
+    zoneBorders.forEach(({ key, line }) => {
+      line.material.color.setHex(sig[key]);
+      line.material.opacity = nextMode === 'day' ? 0.52 : 0.36;
+    });
     stage.hemi.color.set(p.hemiSky);
     stage.hemi.groundColor.set(p.hemiGround);
     stage.hemi.intensity = p.hemi;
     stage.sun.color.set(p.sun);
     stage.sun.intensity = p.sunIntensity;
     stage.renderer.toneMappingExposure = p.exposure;
-    stage.bloom.strength = p.bloom * 0.72;
+    stage.bloom.strength = p.bloom * (nextMode === 'day' ? 0.45 : 0.72);
     if (currentOverview) {
       rebuildPhysicalAssets(currentOverview);
     }
@@ -322,6 +377,7 @@ export function createNetOpsPhysicalScene(
   ): { group: THREE.Group; hitMesh: THREE.Mesh; height: number } {
     const group = new THREE.Group();
     const phys = PHYSICAL_ACCENT[mode];
+    const sig = SIGNAL_COLORS[mode];
     const dims =
       role === 'SpineSwitch'
         ? { w: 58, h: getDeviceRackHeight(role), d: 46 }
@@ -333,21 +389,32 @@ export function createNetOpsPhysicalScene(
 
     const accentHex =
       status === 'DEGRADED' || status === 'DOWN'
-        ? COLORS.danger
+        ? sig.danger
         : status === 'ISOLATED'
-          ? COLORS.muted
+          ? sig.muted
           : role === 'SpineSwitch'
-            ? COLORS.cyan
+            ? sig.cyan
             : role === 'BorderGateway'
-              ? COLORS.amber
-              : COLORS.ok;
+              ? sig.amber
+              : sig.ok;
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: phys.chassis,
-      roughness: 0.44,
-      metalness: 0.56,
+      roughness: mode === 'day' ? 0.48 : 0.44,
+      metalness: mode === 'day' ? 0.36 : 0.56,
       emissive: new THREE.Color(accentHex),
-      emissiveIntensity: status === 'DEGRADED' ? 0.36 : isSelected ? 0.3 : 0.08,
+      emissiveIntensity:
+        status === 'DEGRADED'
+          ? mode === 'day'
+            ? 0.24
+            : 0.36
+          : isSelected
+            ? mode === 'day'
+              ? 0.2
+              : 0.3
+            : mode === 'day'
+              ? 0.04
+              : 0.08,
     });
     const body = new THREE.Mesh(new THREE.BoxGeometry(dims.w, dims.h, dims.d), bodyMat);
     body.position.y = dims.h / 2;
@@ -369,7 +436,7 @@ export function createNetOpsPhysicalScene(
       const strip = new THREE.Mesh(
         new THREE.BoxGeometry(dims.w * 0.72, 2.2, 1.4),
         new THREE.MeshBasicMaterial({
-          color: status === 'DEGRADED' ? COLORS.danger : COLORS.cyanBright,
+          color: status === 'DEGRADED' ? sig.danger : sig.cyanBright,
         }),
       );
       strip.position.set(0, 12 + i * ((dims.h - 22) / stripCount), dims.d / 2 + 0.4);
@@ -379,7 +446,7 @@ export function createNetOpsPhysicalScene(
     // Crimson fault ripple halo if degraded
     if (status === 'DEGRADED' || status === 'DOWN') {
       const ringMat = new THREE.MeshBasicMaterial({
-        color: COLORS.danger,
+        color: sig.danger,
         transparent: true,
         opacity: 0.85,
         side: THREE.DoubleSide,
@@ -491,6 +558,7 @@ export function createNetOpsPhysicalScene(
 
     const devPosMap = new Map<string, THREE.Vector3>();
     const phys = PHYSICAL_ACCENT[mode];
+    const sig = SIGNAL_COLORS[mode];
 
     // 1. Clos Network Devices (Border Gateways, 400G Spines, Leafs, Compute Nodes)
     overview.devices.forEach((dev) => {
@@ -552,17 +620,17 @@ export function createNetOpsPhysicalScene(
         lnk.is_active_forwarding;
 
       const color = isFault
-        ? COLORS.danger
+        ? sig.danger
         : isIsolated
-          ? COLORS.muted
+          ? sig.muted
           : isPromotedBackup
-            ? COLORS.ok
+            ? sig.ok
             : isHighlight
-              ? COLORS.amber
+              ? sig.amber
               : isHighLoad
-                ? COLORS.amber
+                ? sig.amber
                 : lnk.is_active_forwarding
-                  ? COLORS.cyan
+                  ? sig.cyan
                   : phys.idleLink;
 
       const width = isFault
@@ -637,7 +705,7 @@ export function createNetOpsPhysicalScene(
           const pMesh = new THREE.Mesh(
             new THREE.SphereGeometry(isFault ? 6 : isPromotedBackup ? 4.8 : 4.2, 10, 10),
             new THREE.MeshBasicMaterial({
-              color: isFault ? COLORS.danger : isPromotedBackup ? COLORS.ok : COLORS.cyanBright,
+              color: isFault ? sig.danger : isPromotedBackup ? sig.ok : sig.cyanBright,
             }),
           );
           dynamicStructural.add(pMesh);
@@ -654,7 +722,7 @@ export function createNetOpsPhysicalScene(
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(20, 26, 36),
           new THREE.MeshBasicMaterial({
-            color: COLORS.danger,
+            color: sig.danger,
             transparent: true,
             opacity: 0.9,
             side: THREE.DoubleSide,
@@ -678,9 +746,9 @@ export function createNetOpsPhysicalScene(
           new THREE.MeshStandardMaterial({
             color: phys.rdmaChassis,
             roughness: 0.34,
-            metalness: 0.68,
-            emissive: new THREE.Color(COLORS.rdma),
-            emissiveIntensity: mode === 'night' ? 0.38 : 0.2,
+            metalness: mode === 'day' ? 0.42 : 0.68,
+            emissive: new THREE.Color(sig.rdma),
+            emissiveIntensity: mode === 'night' ? 0.38 : 0.14,
           }),
         );
         body.position.y = RDMA_RACK_HEIGHT / 2;
@@ -692,7 +760,7 @@ export function createNetOpsPhysicalScene(
         for (const sx of [-32.6, 32.6]) {
           const rail = new THREE.Mesh(
             new THREE.BoxGeometry(2.0, RDMA_RACK_HEIGHT - 4, 3.0),
-            new THREE.MeshBasicMaterial({ color: COLORS.rdmaGlow }),
+            new THREE.MeshBasicMaterial({ color: sig.rdmaGlow }),
           );
           rail.position.set(sx, RDMA_RACK_HEIGHT / 2, 25.2);
           rackGrp.add(rail);
@@ -701,7 +769,7 @@ export function createNetOpsPhysicalScene(
         // Top violet crown
         const cap = new THREE.Mesh(
           new THREE.BoxGeometry(66, 4.0, 52),
-          new THREE.MeshBasicMaterial({ color: COLORS.rdma }),
+          new THREE.MeshBasicMaterial({ color: sig.rdma }),
         );
         cap.position.y = RDMA_RACK_HEIGHT;
         rackGrp.add(cap);
@@ -714,12 +782,12 @@ export function createNetOpsPhysicalScene(
         if (leafPos) {
           const dst = new THREE.Vector3(world.x - 30, 38, world.z);
           const pts = makeCurvedFiberPoints(leafPos, dst, 48);
-          const rLine = stage.makeLine(pts, COLORS.rdma, 3.2, 0.92, false);
+          const rLine = stage.makeLine(pts, sig.rdma, 3.2, 0.92, false);
           rdmaGroup.add(rLine);
 
           const pulse = new THREE.Mesh(
             new THREE.SphereGeometry(5.0, 10, 10),
-            new THREE.MeshBasicMaterial({ color: COLORS.rdmaGlow }),
+            new THREE.MeshBasicMaterial({ color: sig.rdmaGlow }),
           );
           rdmaGroup.add(pulse);
           flowPulses.push({ mesh: pulse, path: pts, speed: 0.5, phase: idx * 0.31 });
@@ -827,7 +895,7 @@ export function createNetOpsPhysicalScene(
     }
   });
 
-  applyMode('night');
+  applyMode(mode);
 
   return {
     setMode: applyMode,

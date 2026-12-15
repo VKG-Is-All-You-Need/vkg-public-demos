@@ -269,6 +269,12 @@ pre {
 .vkg-xp .pins .pin-mitigated .pin-dot {
   background: #2dd4bf;
 }
+:root[data-theme='light'] .vkg-xp .pins .pin-mitigated {
+  border-color: #0f766e;
+}
+:root[data-theme='light'] .vkg-xp .pins .pin-mitigated .pin-dot {
+  background: #0f766e;
+}
 .vkg-xp .pins .pin-machine .pin-id {
   font: 700 11.5px var(--font-mono);
 }
@@ -380,6 +386,9 @@ pre {
 }
 .risk-mitigated .pill-dot {
   background: #2dd4bf;
+}
+:root[data-theme='light'] .risk-mitigated .pill-dot {
+  background: #0f766e;
 }
 .pill-rul {
   color: var(--muted);
@@ -508,6 +517,11 @@ pre {
 .risk-badge.risk-mitigated {
   color: #2dd4bf;
   border-color: #2dd4bf;
+}
+:root[data-theme='light'] .risk-badge.risk-mitigated {
+  color: #0f766e;
+  border-color: #0f766e;
+  background: rgb(15 118 110 / 0.1);
 }
 
 .inspector-metrics {

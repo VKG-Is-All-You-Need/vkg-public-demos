@@ -81,10 +81,37 @@ export interface WaterSceneController {
   dispose(): void;
 }
 
-const DANGER = new THREE.Color('#f05252');
-const OK_GREEN = new THREE.Color('#38c985');
-const STORM = new THREE.Color('#8b7cf6');
-const STEEL = new THREE.Color('#64748b');
+const SIGNAL_COLORS: Record<
+  ThemeMode,
+  {
+    accent: THREE.Color;
+    amber: THREE.Color;
+    danger: THREE.Color;
+    ok: THREE.Color;
+    storm: THREE.Color;
+    flood: THREE.Color;
+    steel: THREE.Color;
+  }
+> = {
+  dark: {
+    accent: ACCENT,
+    amber: AMBER,
+    danger: new THREE.Color('#f05252'),
+    ok: new THREE.Color('#38c985'),
+    storm: new THREE.Color('#8b7cf6'),
+    flood: new THREE.Color('#a855f7'),
+    steel: new THREE.Color('#64748b'),
+  },
+  light: {
+    accent: new THREE.Color('#0e7490'),
+    amber: new THREE.Color('#b45309'),
+    danger: new THREE.Color('#c82333'),
+    ok: new THREE.Color('#15803d'),
+    storm: new THREE.Color('#6d28d9'),
+    flood: new THREE.Color('#7e22ce'),
+    steel: new THREE.Color('#64748b'),
+  },
+};
 
 const FACILITY_COLORS: Record<string, { dark: string; light: string }> = {
   hospital: { dark: '#38bdf8', light: '#0284c7' },
@@ -228,13 +255,28 @@ export function createWaterScene(
   groundPlane.renderOrder = 0;
   scene.add(groundPlane);
 
-  const grid = new THREE.GridHelper(WORLD_HALF_W * 2, 20);
-  grid.scale.set(1, 1, WORLD_HALF_D / WORLD_HALF_W);
-  const gridMat = grid.material as THREE.LineBasicMaterial;
-  gridMat.transparent = true;
-  gridMat.opacity = 0.42;
-  grid.position.y = 0.05;
-  scene.add(grid);
+  let grid: THREE.GridHelper | null = null;
+  const rebuildGrid = (gridColor: number, isLight: boolean) => {
+    if (grid) {
+      scene.remove(grid);
+      grid.geometry.dispose();
+      const mat = grid.material;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => m.dispose());
+      } else {
+        mat.dispose();
+      }
+      grid = null;
+    }
+    const nextGrid = new THREE.GridHelper(WORLD_HALF_W * 2, 20, gridColor, gridColor);
+    nextGrid.scale.set(1, 1, WORLD_HALF_D / WORLD_HALF_W);
+    const nextMat = nextGrid.material as THREE.LineBasicMaterial;
+    nextMat.transparent = true;
+    nextMat.opacity = isLight ? 0.52 : 0.42;
+    nextGrid.position.y = 0.05;
+    scene.add(nextGrid);
+    grid = nextGrid;
+  };
 
   // Subtle decorative context city blocks (heights 18-36, smoothly compressed with mix)
   const contextGroup = new THREE.Group();
@@ -518,6 +560,8 @@ export function createWaterScene(
 
     const pal = PALETTE[toVkgMode(theme)];
 
+    const sig = SIGNAL_COLORS[theme];
+
     // 1. Sensitive Surface Facilities (Layer 0)
     for (const fac of snap.facilities) {
       const paletteColor = FACILITY_COLORS[fac.facility_type] ?? FACILITY_COLORS.residential;
@@ -530,8 +574,8 @@ export function createWaterScene(
 
       if (fac.facility_type === 'fire_hydrant') {
         const mat = new THREE.MeshStandardMaterial({
-          color: isAlert ? DANGER : isWarn ? AMBER : baseColor,
-          emissive: isAlert ? DANGER : isWarn ? AMBER : baseColor,
+          color: isAlert ? sig.danger : isWarn ? sig.amber : baseColor,
+          emissive: isAlert ? sig.danger : isWarn ? sig.amber : baseColor,
           emissiveIntensity: theme === 'dark' ? 0.85 : 0.32,
           roughness: 0.35,
         });
@@ -544,13 +588,13 @@ export function createWaterScene(
       } else {
         const h = Math.max(18, Math.min(75, fac.height_m * BUILDING_HEIGHT_SCALE));
         const mat = new THREE.MeshStandardMaterial({
-          color: isAlert ? DANGER : baseColor,
+          color: isAlert ? sig.danger : baseColor,
           emissive:
             fac.facility_type === 'hospital' || fac.facility_type === 'water_plant'
               ? isAlert
-                ? DANGER
+                ? sig.danger
                 : isWarn
-                  ? AMBER
+                  ? sig.amber
                   : baseColor
               : 0xffffff,
           emissiveMap:
@@ -585,7 +629,7 @@ export function createWaterScene(
           const edgeLines = new THREE.LineSegments(
             new THREE.EdgesGeometry(mesh.geometry),
             new THREE.LineBasicMaterial({
-              color: isAlert ? DANGER : isWarn ? AMBER : baseColor,
+              color: isAlert ? sig.danger : isWarn ? sig.amber : baseColor,
               transparent: true,
               opacity: theme === 'dark' ? 0.72 : 0.45,
             }),
@@ -594,7 +638,9 @@ export function createWaterScene(
         }
 
         if (fac.facility_type === 'hospital') {
-          const crossMat = new THREE.MeshBasicMaterial({ color: isAlert ? DANGER : 0xf43f5e });
+          const crossMat = new THREE.MeshBasicMaterial({
+            color: isAlert ? sig.danger : 0xf43f5e,
+          });
           const barA = new THREE.Mesh(new THREE.BoxGeometry(14, 2.2, 4.5), crossMat);
           const barB = new THREE.Mesh(new THREE.BoxGeometry(4.5, 2.2, 14), crossMat);
           barA.position.y = h / 2 + 1.4;
@@ -610,12 +656,12 @@ export function createWaterScene(
       const isTankOrRes = node.node_type !== 'junction';
       const nodeColor =
         node.alert_level === 'CRITICAL'
-          ? DANGER
+          ? sig.danger
           : node.alert_level === 'LOW_PRESSURE'
-            ? AMBER
+            ? sig.amber
             : isTankOrRes
-              ? AMBER
-              : ACCENT;
+              ? sig.amber
+              : sig.accent;
       const mesh = new THREE.Mesh(
         isTankOrRes ? tankGeo : junctionGeo,
         new THREE.MeshStandardMaterial({
@@ -637,12 +683,12 @@ export function createWaterScene(
       const b = cityToWorld(pipe.to_x, pipe.to_y, 0);
       const color =
         pipe.status === 'BURST'
-          ? DANGER
+          ? sig.danger
           : pipe.status === 'CLOSED'
-            ? STEEL
+            ? sig.steel
             : pipe.is_low_pressure_risk
-              ? AMBER
-              : ACCENT;
+              ? sig.amber
+              : sig.accent;
       const width = pipe.pipe_class === 'trunk' ? 4.8 : 3.2;
       const line = stage.makeLine(
         [a, b],
@@ -689,7 +735,11 @@ export function createWaterScene(
     for (const valve of snap.valves) {
       const pos = cityToWorld(valve.city_x, valve.city_y, 3);
       const isClosed = valve.status === 'CLOSED';
-      const vColor = isClosed ? DANGER : valve.valve_role === 'trunk_main' ? AMBER : OK_GREEN;
+      const vColor = isClosed
+        ? sig.danger
+        : valve.valve_role === 'trunk_main'
+          ? sig.amber
+          : sig.ok;
       const mesh = new THREE.Mesh(
         valveGeo,
         new THREE.MeshStandardMaterial({
@@ -724,7 +774,7 @@ export function createWaterScene(
     // Booster Pump (at world y = -10)
     for (const pump of snap.pumps) {
       const pos = cityToWorld(pump.city_x, pump.city_y, 4);
-      const pColor = pump.status === 'BOOSTED' ? OK_GREEN : AMBER;
+      const pColor = pump.status === 'BOOSTED' ? sig.ok : sig.amber;
       const housing = new THREE.Mesh(
         new THREE.CylinderGeometry(11, 13, 11, 16),
         new THREE.MeshStandardMaterial({
@@ -752,7 +802,7 @@ export function createWaterScene(
     for (const leak of snap.leaks) {
       const pos = cityToWorld(leak.city_x, leak.city_y, 1.5);
       const isLive = leak.status === 'ACTIVE';
-      const lColor = isLive ? DANGER : OK_GREEN;
+      const lColor = isLive ? sig.danger : sig.ok;
       const beamHeight = 140;
       const baseOpacity = isLive ? (theme === 'dark' ? 0.82 : 0.58) : 0.22;
 
@@ -779,7 +829,7 @@ export function createWaterScene(
           const ring = new THREE.Mesh(
             new THREE.RingGeometry(0.84, 1.0, 64),
             new THREE.MeshBasicMaterial({
-              color: DANGER,
+              color: sig.danger,
               transparent: true,
               opacity: 0.9,
               depthWrite: false,
@@ -798,7 +848,7 @@ export function createWaterScene(
     for (const crew of snap.crews) {
       const pos = cityToWorld(crew.city_x, crew.city_y, 0);
       const cColor =
-        crew.status === 'DISPATCHED' ? AMBER : crew.status === 'IDLE' ? OK_GREEN : STEEL;
+        crew.status === 'DISPATCHED' ? sig.amber : crew.status === 'IDLE' ? sig.ok : sig.steel;
       const truck = new THREE.Group();
       truck.position.copy(pos);
 
@@ -836,7 +886,7 @@ export function createWaterScene(
         const b = cityToWorld(targetLeak.city_x, targetLeak.city_y, 5);
         const mid = a.clone().add(b).multiplyScalar(0.5).setY(44);
         const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
-        opsGroup.add(stage.makeLine(curve.getPoints(28), AMBER, 3.0, 0.95, true));
+        opsGroup.add(stage.makeLine(curve.getPoints(28), sig.amber, 3.0, 0.95, true));
       }
     }
 
@@ -844,7 +894,7 @@ export function createWaterScene(
     for (const drain of snap.drains) {
       const pos = cityToWorld(drain.city_x, drain.city_y, 8);
       const isFlood = drain.water_level_cm >= drain.flood_risk_threshold_cm;
-      const dColor = isFlood ? new THREE.Color('#a855f7') : STORM;
+      const dColor = isFlood ? sig.flood : sig.storm;
 
       const pillar = new THREE.Mesh(
         drainGeo,
@@ -863,7 +913,7 @@ export function createWaterScene(
       const halo = new THREE.Mesh(
         new THREE.RingGeometry(10, 13.5, 32),
         new THREE.MeshBasicMaterial({
-          color: isFlood ? DANGER : STORM,
+          color: isFlood ? sig.danger : sig.storm,
           transparent: true,
           opacity: 0.85,
           side: THREE.DoubleSide,
@@ -895,7 +945,8 @@ export function createWaterScene(
 
     const center = cityToWorld(leak.city_x, leak.city_y, 1.2);
     const r = focus.radius_m;
-    const ringColor = focus.type === 'stormwater_overlay' ? STORM : ACCENT;
+    const sig = SIGNAL_COLORS[theme];
+    const ringColor = focus.type === 'stormwater_overlay' ? sig.storm : sig.accent;
 
     const fill = new THREE.Mesh(
       new THREE.CircleGeometry(r, 96),
@@ -935,7 +986,7 @@ export function createWaterScene(
     stage.fog.color.set(pal.background);
     groundMat.color.set(pal.ground);
     groundMat.opacity = theme === 'dark' ? 0.48 : 0.44;
-    gridMat.color.set(pal.grid);
+    rebuildGrid(pal.grid, theme === 'light');
     contextMat.color.set(pal.block);
     stage.hemi.color.set(pal.hemiSky);
     stage.hemi.groundColor.set(pal.hemiGround);
@@ -943,7 +994,7 @@ export function createWaterScene(
     stage.sun.color.set(pal.sun);
     stage.sun.intensity = pal.sunIntensity;
     stage.renderer.toneMappingExposure = pal.exposure;
-    stage.bloom.strength = pal.bloom;
+    stage.bloom.strength = theme === 'light' ? pal.bloom * 0.65 : pal.bloom;
     engine.setMode(mode);
   };
 
@@ -1124,6 +1175,7 @@ export function createWaterScene(
       if (nextTheme === theme) return;
       theme = nextTheme;
       applyTheme();
+      if (currentQuery) rebuildSurfaceQueryRing();
       if (currentSnapshot) rebuildPhysicalScene(currentSnapshot);
     },
     setLocale(nextLocale: Locale, tourMarker?: string | null) {

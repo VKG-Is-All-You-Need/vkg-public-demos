@@ -324,8 +324,8 @@ export function createTourController(options: VkgTourOptions): VkgTourController
   const hasActiveCountdown = (): boolean =>
     active &&
     status === 'ready' &&
-    stepDurationMs > 0 &&
-    (!reducedMotion || autoDemo);
+    autoDemo &&
+    stepDurationMs > 0;
 
   const computeProgress = (): number => {
     if (!active || index < 0 || !steps[index]) return 0;
@@ -390,7 +390,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
 
   const scheduleTimer = (delayMs: number) => {
     clearTimer();
-    if (delayMs <= 0 || (reducedMotion && !autoDemo)) return;
+    if (delayMs <= 0 || !autoDemo) return;
     segmentStartMs = Date.now();
     advanceTimer = setTimeout(() => {
       advanceTimer = null;
@@ -633,6 +633,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     active = false;
     index = -1;
     paused = false;
+    autoDemo = Boolean(options.initialAutoDemo);
     status = 'idle';
     errorMessage = null;
     loadingText = null;
@@ -673,7 +674,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
       // 交互引导步在手动模式下绝不自动跳步；自动演播且无 autoAction 但有 duration 时可按 duration 推进
       stepDurationMs = !rawStep.autoAction && autoDemo && rawStep.duration > 0 ? rawStep.duration * 1000 : 0;
     } else {
-      stepDurationMs = rawStep.duration > 0 ? rawStep.duration * 1000 : 0;
+      stepDurationMs = autoDemo && rawStep.duration > 0 ? rawStep.duration * 1000 : 0;
     }
     remainingMs = stepDurationMs;
     segmentStartMs = Date.now();
@@ -693,7 +694,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     if (disposed || !active || epoch !== stepEpoch) return;
 
     // 从零启动本步自动倒计时；若在 loading 期间用户点了 pause()，保持暂停不启计时
-    if (!paused && stepDurationMs > 0 && (!reducedMotion || autoDemo)) {
+    if (!paused && autoDemo && stepDurationMs > 0) {
       scheduleTimer(remainingMs);
     }
 
@@ -735,7 +736,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     runtimePatches = [];
     actionState = 'idle';
     actionError = null;
-    stepDurationMs = !isGuidedStep(step) && step.duration > 0 ? step.duration * 1000 : 0;
+    stepDurationMs = autoDemo && !isGuidedStep(step) && step.duration > 0 ? step.duration * 1000 : 0;
     remainingMs = stepDurationMs;
     segmentStartMs = Date.now();
 
@@ -825,7 +826,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
 
   const pause = () => {
     if (disposed || !active || paused) return;
-    if (status === 'ready' && stepDurationMs > 0 && (!reducedMotion || autoDemo)) {
+    if (status === 'ready' && autoDemo && stepDurationMs > 0) {
       const elapsed = Math.max(0, Date.now() - segmentStartMs);
       remainingMs = Math.max(0, remainingMs - elapsed);
       clearTimer();
@@ -845,7 +846,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     paused = false;
     const currentStep = index >= 0 ? (steps[index] ?? null) : null;
     if (status === 'ready' && currentStep) {
-      if (stepDurationMs > 0 && (!reducedMotion || autoDemo)) {
+      if (autoDemo && stepDurationMs > 0) {
         if (remainingMs <= 0) {
           next();
           return;
@@ -877,25 +878,20 @@ export function createTourController(options: VkgTourOptions): VkgTourController
 
     if (!autoDemo) {
       // 切回手动引导：立刻中止所有待触发的自动演播计时器
-      clearActionPhaseTimer();
+      clearAllTimers();
+      stepDurationMs = 0;
+      remainingMs = 0;
+      paused = false;
       if (actionState === 'clicking') {
         actionState = 'guiding';
-      }
-      if (active && status === 'ready' && currentStep) {
-        if (isGuidedStep(currentStep)) {
-          clearTimer();
-          stepDurationMs = 0;
-          remainingMs = 0;
-        } else if (reducedMotion) {
-          clearTimer();
-        }
       }
       emitChange();
       return;
     }
 
     // 从手动切到自动演播
-    if (active && status === 'ready' && currentStep && !paused) {
+    if (active && status === 'ready' && currentStep) {
+      paused = false;
       if (currentStep.autoAction && actionState === 'guiding') {
         emitChange();
         startAutoActionSequence(currentStep, epoch);
@@ -972,6 +968,7 @@ export function createTourController(options: VkgTourOptions): VkgTourController
     activeScenarioId = target.id;
     steps = [...target.steps];
     loopCountedForCurrentRun = false;
+    autoDemo = Boolean(options.initialAutoDemo);
 
     if (steps.length === 0) {
       clearAllTimers();

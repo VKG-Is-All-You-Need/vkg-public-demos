@@ -12,6 +12,8 @@
     "./vkgLayers": "./src/vkgLayers.ts",
     "./vkgTour": "./src/vkgTour.ts",
     "./vkgGuide": "./src/vkgGuide.ts",
+    "./themePreference": "./src/themePreference.ts",
+    "./tourCardLayout": "./src/tourCardLayout.ts",
     "./tokens.css": {
       "types": "./src/style.d.ts",
       "style": "./src/tokens.css",

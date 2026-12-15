@@ -831,7 +831,10 @@ kbd {
 :root[data-theme='light'] .btn-ok,
 :root[data-theme='light'] .evol-step.is-done .step-num,
 :root[data-theme='light'] .water-stage-xp .pins .pin-water-badge,
-:root[data-theme='light'] .water-stage-xp .pins .pin-ok .pin-water-badge {
+:root[data-theme='light'] .water-stage-xp .pins .pin-ok .pin-water-badge,
+:root[data-theme='light'] .water-stage-xp .pins .pin-warn .pin-water-badge,
+:root[data-theme='light'] .water-stage-xp .pins .pin-pump .pin-water-badge,
+:root[data-theme='light'] .water-stage-xp .pins .pin-dispatched .pin-water-badge {
   color: #ffffff;
 }
 

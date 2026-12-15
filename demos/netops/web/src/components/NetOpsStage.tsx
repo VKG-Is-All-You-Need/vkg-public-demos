@@ -369,7 +369,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
           buildSelectionChainForEntity(entity, overviewRef.current, localeRef.current),
         );
       },
-      { initialLocale },
+      { initialLocale, initialMode },
     );
     scene.setMode(initialMode);
 
@@ -816,6 +816,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
                   title={t('stage.telemetryTitle', {
                     id: selected.metricEntityId ?? selected.id,
                   })}
+                  theme={theme}
                 />
                 <div className="inspector-kv">
                   {Object.entries(selected.properties).map(([k, v]) => (

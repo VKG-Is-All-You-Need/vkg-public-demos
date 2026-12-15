@@ -587,11 +587,27 @@ describe('demos/factory in-place tour locale switching (no reload / no timer res
       executeValidateAndApplyV11: evoSpy,
     });
 
+    const manualCtrl = createTourController({
+      storageKey: 'factory-test-tour-manual-default',
+      scenarios: buildFactoryTourScenarios(hooks, 'zh'),
+      initialScenarioId: 'zero-etl-architecture',
+      locale: 'zh',
+      listenEscape: false,
+    });
+    manualCtrl.switchScenario('zero-etl-architecture', 1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(manualCtrl.getState().autoDemo).toBe(false);
+    expect(manualCtrl.getState().timerDurationMs).toBe(0);
+    expect(manualCtrl.getState().progress).toBe(0);
+    manualCtrl.dispose();
+    vi.clearAllMocks();
+
     const ctrl = createTourController({
       storageKey: 'factory-test-tour-seen',
       scenarios: buildFactoryTourScenarios(hooks, 'zh'),
       initialScenarioId: 'zero-etl-architecture',
       locale: 'zh',
+      initialAutoDemo: true,
       listenEscape: false,
     });
 

@@ -40,6 +40,10 @@ import type {
   VkgTourStepRuntimePatch,
   VkgView,
 } from 'vkg-3d-layers/vkgTypes';
+import {
+  persistExplicitDemoTheme,
+  resolveInitialDemoTheme,
+} from 'vkg-3d-layers/themePreference';
 
 const TABS: readonly { key: NetOpsWorkbenchTab; labelKey: NetOpsMessageKey }[] = [
   { key: 'vkg', labelKey: 'drawer.tabVkg' },
@@ -55,7 +59,7 @@ export function App() {
 
   const stageRef = useRef<NetOpsStageHandle | null>(null);
 
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>(() => resolveInitialDemoTheme());
   const [runtimeBootstrap, setRuntimeBootstrap] = useState<RuntimeBootstrapStatus>(() =>
     getRuntimeBootstrapStatus(),
   );
@@ -140,6 +144,14 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((cur) => {
+      const next: ThemeMode = cur === 'dark' ? 'light' : 'dark';
+      persistExplicitDemoTheme(next);
+      return next;
+    });
+  };
 
   useEffect(() => subscribeRuntimeBootstrap(setRuntimeBootstrap), []);
 
@@ -1504,8 +1516,11 @@ export function App() {
           <button
             type="button"
             className="btn btn-sm"
+            data-theme-toggle=""
             title={t('topbar.themeToggleTitle')}
-            onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
+            aria-label={t('topbar.themeToggleTitle')}
+            aria-pressed={theme === 'dark'}
+            onClick={handleToggleTheme}
           >
             {theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
           </button>

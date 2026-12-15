@@ -37,6 +37,10 @@ import type {
   GridV11ApplyExecutionResult,
 } from './vkgAdapter';
 import type { VkgFlywheelStage, VkgView } from 'vkg-3d-layers/vkgTypes';
+import {
+  persistExplicitDemoTheme,
+  resolveInitialDemoTheme,
+} from 'vkg-3d-layers/themePreference';
 import type {
   ActionResult,
   AuditResponse,
@@ -108,7 +112,7 @@ function formatRuntimeProgressLabel(
 
 export function App() {
   const { locale, toggleLocale, t, toggleMeta, portalHref } = useLocale();
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>(() => resolveInitialDemoTheme());
   const [view, setView] = useState<VkgView>('physical');
   const [drawerOpen, setDrawerOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1180 : true,
@@ -203,6 +207,14 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      persistExplicitDemoTheme(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     return () => {
@@ -1318,10 +1330,16 @@ export function App() {
           <button
             type="button"
             className="btn-ghost btn-sm"
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            data-theme-toggle=""
+            onClick={handleToggleTheme}
+            aria-label={t('topbar.themeToggleTitle')}
+            aria-pressed={theme === 'dark'}
             title={t('topbar.themeToggleTitle')}
           >
             {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            <span className="hide-sm">
+              {theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
+            </span>
           </button>
 
           {/* 工作台展开 / 收起 */}

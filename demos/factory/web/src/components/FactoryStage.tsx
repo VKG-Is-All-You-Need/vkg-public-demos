@@ -94,6 +94,8 @@ export function FactoryStage({
   const { locale, t } = useLocale();
   const localeRef = useRef(locale);
   localeRef.current = locale;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const prevLocaleRef = useRef(locale);
 
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -128,6 +130,7 @@ export function FactoryStage({
 
     const ctrl = createFactoryScene(viewport, pinLayer, {
       initialLocale: localeRef.current,
+      initialTheme: themeRef.current,
       onSelectAsset: (id) => {
         setWarehouseSelected(false);
         onInfoRef.current(null);
