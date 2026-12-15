@@ -478,7 +478,11 @@
 }
 
 .detail-card.is-collapsed .card-head {
-  cursor: pointer;
+  cursor: grab;
+}
+
+.detail-card.is-dragging.is-collapsed .card-head {
+  cursor: grabbing;
 }
 
 .detail-card.is-collapsed .card-title {
@@ -769,7 +773,7 @@
   left: 16px;
   right: 16px;
   bottom: 16px;
-  z-index: 3;
+  z-index: 4;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1450,8 +1454,10 @@ html[lang='en'] .markers .marker i {
   position: absolute;
   left: 50%;
   bottom: 96px;
-  z-index: 4;
+  z-index: 5;
   width: min(560px, calc(100% - 32px));
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 116px);
   translate: -50% 0;
   padding: 16px 20px 14px;
   border-radius: 16px;
@@ -1462,6 +1468,38 @@ html[lang='en'] .markers .marker i {
   box-shadow: var(--shadow);
   overflow: hidden;
   animation: card-in 0.45s var(--ease);
+}
+
+:root[data-theme='light'] .tour {
+  background: rgb(255 255 255 / 0.96);
+  border-color: rgb(12 102 131 / 0.36);
+  box-shadow:
+    0 18px 46px -22px rgb(15 23 42 / 0.28),
+    0 2px 10px -4px rgb(15 23 42 / 0.12);
+}
+
+.tour.is-dragged {
+  animation: none;
+  margin: 0;
+}
+
+.tour.is-dragging {
+  user-select: none;
+  cursor: grabbing;
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.42);
+}
+
+.tour.is-minimized {
+  width: fit-content;
+  max-width: min(460px, calc(100% - 24px));
+  padding: 6px 10px;
+  border-radius: 999px;
+  min-height: 40px;
+  max-height: 52px;
+}
+
+.tour.is-minimized .tour-progress {
+  display: none;
 }
 
 .tour-progress {
@@ -1480,9 +1518,184 @@ html[lang='en'] .markers .marker i {
   background: var(--accent);
 }
 
+.tour-progress[data-mode='manual'] span {
+  opacity: 0.45;
+  transition: width 0.25s var(--ease);
+}
+
+.tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  margin: -4px -6px 4px;
+  padding: 4px 6px;
+  border-radius: 10px;
+}
+
+.tour.is-dragging .tour-head,
+.tour.is-dragging .tour-mini-bar {
+  cursor: grabbing;
+}
+
+.tour-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tour-head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .tour-step {
   font: 12px var(--font-mono);
   color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+.tour-mode-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: 600 10px/1.4 var(--font-sans);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tour-mode-pill[data-mode='auto'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+button.tour-mode-toggle,
+button.tour-minimize-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent);
+  color: var(--ink-2);
+  font: 600 11.5px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s,
+    color 0.2s,
+    box-shadow 0.2s;
+}
+
+button.tour-mode-toggle:hover,
+button.tour-minimize-btn:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+button.tour-mode-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+:root[data-theme='light'] button.tour-mode-toggle,
+:root[data-theme='light'] button.tour-minimize-btn {
+  border-color: rgb(18 20 23 / 0.22);
+  background: #f0efea;
+  color: #121417;
+}
+
+:root[data-theme='light'] button.tour-minimize-btn:hover {
+  border-color: #0c6683;
+  background: #e6f2f6;
+  color: #0c6683;
+}
+
+:root[data-theme='light'] button.tour-mode-toggle[aria-pressed='true'] {
+  border-color: #0c6683;
+  background: #0c6683;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgb(12 102 131 / 0.24);
+}
+
+.tour-mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.tour-mini-step {
+  font: 700 12px/1 var(--font-mono);
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+
+.tour-mini-title {
+  font: 600 12px/1.2 var(--font-sans);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 175px;
+}
+
+button.tour-mini-nav {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 14px/1 var(--font-sans);
+  cursor: pointer;
+  flex: none;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s,
+    color 0.2s;
+}
+
+button.tour-mini-nav:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+button.tour-mini-nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+:root[data-theme='light'] button.tour-mini-nav {
+  border-color: rgb(18 20 23 / 0.22);
+  background: #f0efea;
+  color: #121417;
+}
+
+:root[data-theme='light'] button.tour-mini-nav:hover:not(:disabled) {
+  border-color: #0c6683;
+  background: #e6f2f6;
+  color: #0c6683;
 }
 
 .tour-title {
@@ -1962,11 +2175,74 @@ html[lang='en'] .markers .marker i {
 }
 
 .detail-card {
-  bottom: 84px;
+  bottom: 92px;
+  z-index: 3;
   width: min(410px, calc(100% - 636px));
-  max-height: calc(100% - 222px);
+  max-height: calc(100% - 228px);
   overflow-y: auto;
   scrollbar-width: thin;
+}
+
+.detail-card.is-dragged {
+  animation: none;
+  margin: 0;
+}
+
+.detail-card.is-dragging {
+  user-select: none;
+  cursor: grabbing;
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.42);
+}
+
+.detail-card [data-card-drag-handle] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.detail-card.is-dragging [data-card-drag-handle] {
+  cursor: grabbing;
+}
+
+.detail-card [data-card-drag-handle] button {
+  cursor: pointer;
+}
+
+.detail-card [data-card-drag-handle] button:disabled {
+  cursor: not-allowed;
+}
+
+.card-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font: 700 13px/1 var(--font-mono);
+  letter-spacing: -1px;
+  padding: 3px 4px;
+  border-radius: 5px;
+  user-select: none;
+  flex-shrink: 0;
+  transition:
+    color 0.2s,
+    background-color 0.2s;
+}
+
+[data-card-drag-handle]:hover .card-drag-grip,
+[data-tour-drag-handle]:hover .card-drag-grip {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface-2) 85%, transparent);
+}
+
+.detail-card .card-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.detail-card .card-head-main .card-drag-grip {
+  margin-top: 2px;
 }
 
 .detail-card.is-collapsed .wiki-body {
@@ -2146,7 +2422,16 @@ html[lang='en'] .markers .marker i {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin: -4px -6px 6px;
+  padding: 4px 6px;
+  border-radius: 10px;
+}
+
+.wiki-nav-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .wiki-nav-history {
@@ -2988,5 +3273,16 @@ html[lang='en'] .markers .marker i {
     width: auto;
     max-height: none;
     bottom: auto;
+  }
+
+  .detail-card [data-card-drag-handle],
+  .tour-head,
+  .tour-mini-bar {
+    cursor: default;
+    touch-action: auto;
+  }
+
+  .card-drag-grip {
+    display: none;
   }
 }

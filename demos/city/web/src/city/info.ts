@@ -2,7 +2,8 @@
  * Ported from VKG-Is-All-You-Need (35eae67b) src/scripts/city/info.ts
  * Descriptions for data sources, VKG layers, and ontology classes shown in the detail card.
  */
-import { tr } from '../i18n/runtime';
+import { tCity } from '../i18n/dict';
+import { currentLang, tr } from '../i18n/runtime';
 import { CITY_SEMANTIC_BUNDLES, type SemanticVersionId } from '../engine/semanticBundles';
 import { CITY_MAPPING, CITY_ONTOLOGY, type CityResult } from '../lib/city/queries';
 import { SOURCES, sourceById, type SourceId } from '../lib/city/sources';
@@ -249,16 +250,23 @@ function mappingsOf(id: SourceId): string[] {
   return CITY_MAPPING.split('\n\n').filter((block) => block.includes(` ${catalog}.`));
 }
 
-const head = (kind: string, title: string, swatch?: string) => `
-  <div class="card-head">
-    <div>
-      <p class="card-kind">${swatch ? `<i class="card-swatch" style="--source:${swatch}"></i>` : ''}${escape(kind)}</p>
-      <h3 class="card-title">${escape(title)}</h3>
+const head = (kind: string, title: string, swatch?: string) => {
+  const dragHint = tCity(currentLang(), 'ui.cardDragHint');
+  const closeLabel = tr('关闭', 'Close');
+  return `
+  <div class="card-head card-head-draggable" data-card-drag-handle="" title="${escape(dragHint)}">
+    <div class="card-head-main">
+      <span class="card-drag-grip" aria-hidden="true">⋮⋮</span>
+      <div>
+        <p class="card-kind">${swatch ? `<i class="card-swatch" style="--source:${swatch}"></i>` : ''}${escape(kind)}</p>
+        <h3 class="card-title">${escape(title)}</h3>
+      </div>
     </div>
     <div class="card-actions">
-      <button type="button" class="card-close" data-card-close aria-label="${escape(tr('关闭', 'Close'))}">×</button>
+      <button type="button" class="card-close" data-card-close aria-label="${escape(closeLabel)}" title="${escape(closeLabel)}">×</button>
     </div>
   </div>`;
+};
 
 const label = (text: string) => `<p class="card-label">${escape(text)}</p>`;
 const sourceChip = (id: SourceId, on: boolean) => {

@@ -8,7 +8,8 @@ import { escapeHtml } from 'vkg-3d-layers';
 import type { EntityTimeSeriesResult } from '../engine/cityQueriesPg';
 import type { EntityWikiDossier, WikiLinkItem, WikiNoteEntry } from '../engine/cityWiki';
 import { getToolDescriptor } from '../engine/toolRegistry';
-import { tr } from '../i18n/runtime';
+import { tCity } from '../i18n/dict';
+import { currentLang, tr } from '../i18n/runtime';
 import { sourceById } from '../lib/city/sources';
 import { DAY, DAY_END, DAY_START, dayOf, formatTime } from '../lib/city/time';
 
@@ -198,20 +199,29 @@ export function renderWikiDossierHtml(
       ? `<ul class="wiki-notes" role="list">${wiki.notes.map((n) => renderNoteItem(n, options.openNoteIds)).join('')}</ul>`
       : `<p class="wiki-empty">${escapeHtml(tr('暂无操作审计记录；运行智能体剧本或动作后将自动追加到此处。', 'No operational notes yet; Agent runs and Actions append automatically.'))}</p>`;
 
+  const dragHint = tCity(currentLang(), 'ui.cardDragHint');
+  const collapseLabel = options.collapsed
+    ? tr('展开档案', 'Expand Wiki')
+    : tr('收起档案', 'Collapse Wiki');
+  const closeLabel = tr('关闭档案', 'Close Wiki');
+
   return `
-    <div class="wiki-nav-row">
-      <div class="wiki-nav-history">
-        <button type="button" class="wiki-nav-btn" data-wiki-back ${options.canBack ? '' : 'disabled'} title="${escapeHtml(tr('后退', 'Back'))}">← ${escapeHtml(tr('后退', 'Back'))}</button>
-        <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Fwd'))} →</button>
+    <div class="wiki-nav-row" data-card-drag-handle="" title="${escapeHtml(dragHint)}">
+      <div class="wiki-nav-left">
+        <span class="card-drag-grip" aria-hidden="true">⋮⋮</span>
+        <div class="wiki-nav-history">
+          <button type="button" class="wiki-nav-btn" data-wiki-back ${options.canBack ? '' : 'disabled'} title="${escapeHtml(tr('后退', 'Back'))}">← ${escapeHtml(tr('后退', 'Back'))}</button>
+          <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Fwd'))} →</button>
+        </div>
       </div>
       <div class="card-actions">
-        <button type="button" class="card-close" data-wiki-fly title="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}">◎</button>
-        <button type="button" class="card-close" data-card-collapse aria-expanded="${!options.collapsed}" aria-label="${escapeHtml(options.collapsed ? tr('展开档案', 'Expand Wiki') : tr('收起档案', 'Collapse Wiki'))}">${options.collapsed ? CHEVRON_UP : CHEVRON_DOWN}</button>
-        <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(tr('关闭档案', 'Close Wiki'))}">${CLOSE_ICON}</button>
+        <button type="button" class="card-close" data-wiki-fly title="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}" aria-label="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}">◎</button>
+        <button type="button" class="card-close" data-card-collapse aria-expanded="${!options.collapsed}" aria-label="${escapeHtml(collapseLabel)}" title="${escapeHtml(collapseLabel)}">${options.collapsed ? CHEVRON_UP : CHEVRON_DOWN}</button>
+        <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(closeLabel)}" title="${escapeHtml(closeLabel)}">${CLOSE_ICON}</button>
       </div>
     </div>
 
-    <div class="card-head">
+    <div class="card-head" data-card-drag-handle="" title="${escapeHtml(dragHint)}">
       <div>
         <p class="card-kind">${escapeHtml(kind)} · <span class="wiki-ver-pill">${escapeHtml(wiki.semanticVersion)}</span></p>
         <h3 class="card-title">${escapeHtml(title)}</h3>

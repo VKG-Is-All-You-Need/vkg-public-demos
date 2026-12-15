@@ -61,6 +61,11 @@ import { observationAt } from '../lib/city/weather';
 import { city } from '../lib/geo/city';
 import { term } from '../lib/geo/names';
 import { highlight } from '../lib/highlight';
+import {
+  DEFAULT_TOUR_CARD_MARGIN,
+  attachFloatingCardDrag,
+  toggleTourCardMinimized,
+} from './floatingCardDrag';
 import { infoCard, type ClassUsage } from './info';
 import { prefersReducedMotion } from './lifecycle';
 import type {
@@ -253,6 +258,16 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const queriesPanel = root.querySelector<HTMLElement>('.panel-queries')!;
   const sourcesPanel = root.querySelector<HTMLElement>('.panel-sources')!;
   const timeline = root.querySelector<HTMLElement>('.timeline')!;
+
+  const cardDrag = attachFloatingCardDrag({
+    card,
+    getContainer: () => viewport,
+    getBottomObstacle: () => timeline,
+    handleSelector: '[data-card-drag-handle]',
+    allowBodyMouseDrag: true,
+    margin: DEFAULT_TOUR_CARD_MARGIN,
+    signal,
+  });
 
   // Agent, Evolution, Wiki Search, and Technical Evidence elements
   const wikiSearchInput = root.querySelector<HTMLInputElement>('[data-wiki-search]')!;
@@ -551,6 +566,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     card.classList.remove('is-info');
     card.classList.toggle('is-collapsed', cardCollapsed);
     card.hidden = false;
+    cardDrag.reclamp();
 
     const info: SelectionInfo = {
       selection: wiki.selection as Selection,
@@ -585,6 +601,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       card.classList.remove('is-collapsed');
       card.classList.add('is-info');
       card.hidden = false;
+      cardDrag.reclamp();
       if (lastSelectionKey) {
         lastSelectionKey = '';
         scene?.select(null);
@@ -596,6 +613,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       lastWikiDossier = null;
       delete card.dataset.activeEntityKey;
       card.hidden = true;
+      cardDrag.reset();
       lastCardHtml = '';
       if (lastSelectionKey) {
         lastSelectionKey = '';
@@ -606,16 +624,21 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
     // Minimal placeholder while PGlite finishes cold boot
     const entityKey = selectionToEntityKey(selection as WikiSelection);
+    const dragHint = tCity(currentLang(), 'ui.cardDragHint');
+    const closeLabel = tr('关闭', 'Close');
     lastWikiDossier = null;
     delete card.dataset.activeEntityKey;
     const html = `
-      <div class="card-head">
-        <div>
-          <p class="card-kind">${escapeHtml(tr('实体档案加载中', 'Loading Entity Wiki'))}</p>
-          <h3 class="card-title">${escapeHtml(entityKey)}</h3>
+      <div class="card-head card-head-draggable" data-card-drag-handle="" title="${escapeHtml(dragHint)}">
+        <div class="card-head-main">
+          <span class="card-drag-grip" aria-hidden="true">⋮⋮</span>
+          <div>
+            <p class="card-kind">${escapeHtml(tr('实体档案加载中', 'Loading Entity Wiki'))}</p>
+            <h3 class="card-title">${escapeHtml(entityKey)}</h3>
+          </div>
         </div>
         <div class="card-actions">
-          <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(tr('关闭', 'Close'))}">×</button>
+          <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(closeLabel)}" title="${escapeHtml(closeLabel)}">×</button>
         </div>
       </div>
       <p class="card-desc">${escapeHtml(tr('正在等待浏览器内 PGlite WASM 初始化完成以生成实时 Wiki…', 'Waiting for in-browser PGlite WASM to generate live Wiki…'))}</p>`;
@@ -624,6 +647,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       card.innerHTML = html;
     }
     card.hidden = false;
+    cardDrag.reclamp();
   };
 
   const syncVersionUi = async () => {
@@ -1050,6 +1074,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       delete card.dataset.activeEntityKey;
       scene?.select(null);
       card.hidden = true;
+      cardDrag.reset();
       return;
     }
     if (via === 'link' || via === 'back' || via === 'forward') {
@@ -1258,6 +1283,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         if (lastWikiDossier) {
           renderWikiCard(lastWikiDossier);
         }
+        cardDrag.reclamp();
       }
     },
     { signal },
@@ -1817,11 +1843,34 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   ];
 
   const tourBox = root.querySelector<HTMLElement>('[data-tour]')!;
+  const tourProgress = root.querySelector<HTMLElement>('[data-tour-progress]')!;
   const tourBar = root.querySelector<HTMLElement>('[data-tour-bar]')!;
+  const tourExpandedEl = root.querySelector<HTMLElement>('[data-tour-expanded]')!;
+  const tourMiniBarEl = root.querySelector<HTMLElement>('[data-tour-mini-bar]')!;
+  const tourModePill = root.querySelector<HTMLElement>('[data-tour-mode-pill]')!;
+  const tourAutoplayToggle = root.querySelector<HTMLButtonElement>('[data-tour-autoplay-toggle]')!;
+  const tourMinimizeToggles = [...root.querySelectorAll<HTMLButtonElement>('[data-tour-minimize-toggle]')];
   const tourNext = root.querySelector<HTMLButtonElement>('[data-tour-next]')!;
   const tourPrev = root.querySelector<HTMLButtonElement>('[data-tour-prev]')!;
+  const tourMiniStep = root.querySelector<HTMLElement>('[data-tour-mini-step]')!;
+  const tourMiniTitle = root.querySelector<HTMLElement>('[data-tour-mini-title]')!;
+  const tourMiniPrev = root.querySelector<HTMLButtonElement>('[data-tour-mini-prev]')!;
+  const tourMiniNext = root.querySelector<HTMLButtonElement>('[data-tour-mini-next]')!;
+
+  const tourDrag = attachFloatingCardDrag({
+    card: tourBox,
+    getContainer: () => stage,
+    getBottomObstacle: () => timeline,
+    handleSelector: '[data-tour-drag-handle]',
+    allowBodyMouseDrag: true,
+    margin: DEFAULT_TOUR_CARD_MARGIN,
+    signal,
+  });
+
   let touring = -1;
   let tourTimer = 0;
+  let tourAutoPlay = false;
+  let tourMinimized = false;
   const TOUR_KEY = 'city-tour-seen';
   const tourSeen = () => {
     try {
@@ -1831,17 +1880,87 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
   };
 
-  const syncTourLocale = () => {
+  const syncTourChrome = () => {
+    const lang = currentLang();
+    const mode = tourAutoPlay ? 'auto' : 'manual';
+    tourBox.dataset.mode = mode;
+    tourProgress.dataset.mode = mode;
+    tourBox.dataset.minimized = String(tourMinimized);
+    tourBox.classList.toggle('is-minimized', tourMinimized);
+    tourExpandedEl.hidden = tourMinimized;
+    tourMiniBarEl.hidden = !tourMinimized;
+
+    tourModePill.dataset.mode = mode;
+    tourModePill.textContent = tCity(lang, tourAutoPlay ? 'ui.tourStatusAuto' : 'ui.tourStatusManual');
+    tourAutoplayToggle.setAttribute('aria-pressed', String(tourAutoPlay));
+    tourAutoplayToggle.textContent = tCity(lang, tourAutoPlay ? 'ui.tourModeAuto' : 'ui.tourModeManual');
+    tourAutoplayToggle.title = tCity(
+      lang,
+      tourAutoPlay ? 'ui.tourModeAutoTitle' : 'ui.tourModeManualTitle',
+    );
+
+    const dragHint = tCity(lang, 'ui.cardDragHint');
+    for (const handle of tourBox.querySelectorAll<HTMLElement>('[data-tour-drag-handle]')) {
+      handle.title = dragHint;
+    }
+
+    for (const btn of tourMinimizeToggles) {
+      const inMini = Boolean(btn.closest('[data-tour-mini-bar]'));
+      btn.setAttribute('aria-expanded', String(!inMini));
+      const text = tCity(lang, inMini ? 'ui.tourExpand' : 'ui.tourMinimize');
+      const aria = tCity(lang, inMini ? 'ui.tourExpandAria' : 'ui.tourMinimizeAria');
+      btn.textContent = text;
+      btn.setAttribute('aria-label', aria);
+      btn.title = aria;
+    }
+
+    const last = touring === TOUR.length - 1;
+    const prevLabel = tCity(lang, 'ui.tourPrev');
+    const nextLabel = tCity(lang, last ? 'ui.tourDone' : 'ui.tourNext');
+    tourMiniPrev.setAttribute('aria-label', prevLabel);
+    tourMiniPrev.title = prevLabel;
+    tourMiniNext.setAttribute('aria-label', nextLabel);
+    tourMiniNext.title = nextLabel;
+    tourPrev.disabled = touring <= 0;
+    tourMiniPrev.disabled = touring <= 0;
+  };
+
+  const syncTourProgress = () => {
+    window.clearTimeout(tourTimer);
     if (touring < 0) return;
     const step = TOUR[touring];
     if (!step) return;
     const last = touring === TOUR.length - 1;
-    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = tr(step.titleZh, step.titleEn);
+    tourBar.style.transition = 'none';
+    if (!tourAutoPlay) {
+      tourBar.style.width = `${((touring + 1) / Math.max(1, TOUR.length)) * 100}%`;
+      return;
+    }
+    tourBar.style.width = last ? '100%' : '0';
+    if (!last && step.duration) {
+      void tourBar.offsetWidth;
+      tourBar.style.transition = `width ${step.duration}s linear`;
+      tourBar.style.width = '100%';
+      tourTimer = window.setTimeout(() => showTourStep(touring + 1), step.duration * 1000);
+    }
+  };
+
+  const syncTourLocale = () => {
+    syncTourChrome();
+    if (touring < 0) return;
+    const step = TOUR[touring];
+    if (!step) return;
+    const last = touring === TOUR.length - 1;
+    const title = tr(step.titleZh, step.titleEn);
+    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = title;
     root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
+    tourMiniTitle.textContent = title;
+    tourMiniTitle.title = title;
     tourNext.textContent = last ? tr('开始探索', 'Start exploring') : tr('下一步', 'Next');
     if (step.markerZh && step.markerEn) {
       scene?.updateTourMarker(tr(step.markerZh, step.markerEn));
     }
+    tourDrag.reclamp();
   };
 
   const showTourStep = (index: number) => {
@@ -1854,21 +1973,20 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     infoTarget = null;
     select(null);
     scene?.setInsets(insets());
-    root.querySelector<HTMLElement>('[data-tour-step]')!.textContent = `${index + 1} / ${TOUR.length}`;
-    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = tr(step.titleZh, step.titleEn);
+    const stepLabel = `${index + 1} / ${TOUR.length}`;
+    const title = tr(step.titleZh, step.titleEn);
+    root.querySelector<HTMLElement>('[data-tour-step]')!.textContent = stepLabel;
+    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = title;
     root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
-    tourPrev.disabled = index === 0;
+    tourMiniStep.textContent = stepLabel;
+    tourMiniTitle.textContent = title;
+    tourMiniTitle.title = title;
     const last = index === TOUR.length - 1;
     tourNext.textContent = last ? tr('开始探索', 'Start exploring') : tr('下一步', 'Next');
+    syncTourChrome();
     step.enter();
-    tourBar.style.transition = 'none';
-    tourBar.style.width = last ? '100%' : '0';
-    if (!last && step.duration) {
-      void tourBar.offsetWidth;
-      tourBar.style.transition = `width ${step.duration}s linear`;
-      tourBar.style.width = '100%';
-      tourTimer = window.setTimeout(() => showTourStep(index + 1), step.duration * 1000);
-    }
+    syncTourProgress();
+    tourDrag.reclamp();
   };
 
   const endTour = () => {
@@ -1883,6 +2001,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     hint.hidden = true;
     if (touring < 0) return;
     touring = -1;
+    tourAutoPlay = false;
+    tourMinimized = false;
+    syncTourChrome();
     stage.classList.remove('is-touring');
     tourBox.hidden = true;
     scene?.tour(null);
@@ -1892,16 +2013,50 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     scene?.resetView();
   };
 
-  tourNext.addEventListener(
+  const advanceTourNext = () => (touring >= TOUR.length - 1 ? endTour() : showTourStep(touring + 1));
+  const advanceTourPrev = () => {
+    if (touring > 0) showTourStep(touring - 1);
+  };
+
+  tourNext.addEventListener('click', advanceTourNext, { signal });
+  tourPrev.addEventListener('click', advanceTourPrev, { signal });
+  tourMiniNext.addEventListener('click', advanceTourNext, { signal });
+  tourMiniPrev.addEventListener('click', advanceTourPrev, { signal });
+  tourAutoplayToggle.addEventListener(
     'click',
-    () => (touring >= TOUR.length - 1 ? endTour() : showTourStep(touring + 1)),
+    () => {
+      tourAutoPlay = !tourAutoPlay;
+      syncTourChrome();
+      syncTourProgress();
+    },
     { signal },
   );
-  tourPrev.addEventListener('click', () => touring > 0 && showTourStep(touring - 1), { signal });
+  for (const btn of tourMinimizeToggles) {
+    btn.addEventListener(
+      'click',
+      () => {
+        const nextView = toggleTourCardMinimized({
+          minimized: tourMinimized,
+          position: tourDrag.getPosition(),
+        });
+        tourMinimized = nextView.minimized;
+        syncTourChrome();
+        tourDrag.reclamp();
+      },
+      { signal },
+    );
+  }
   root.querySelector('[data-tour-skip]')!.addEventListener('click', endTour, { signal });
-  root
-    .querySelector('[data-city-tour]')!
-    .addEventListener('click', () => showTourStep(0), { signal });
+  root.querySelector('[data-city-tour]')!.addEventListener(
+    'click',
+    () => {
+      tourMinimized = false;
+      tourAutoPlay = false;
+      showTourStep(0);
+    },
+    { signal },
+  );
+  syncTourChrome();
   signal.addEventListener('abort', () => window.clearTimeout(tourTimer));
 
   sourcesPanel.addEventListener(
@@ -1943,7 +2098,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     document.documentElement.classList.toggle('geo-locked', pseudoFullscreen);
     fullscreenButton.setAttribute('aria-pressed', String(full));
     syncFullscreenLabel();
-    requestAnimationFrame(() => requestAnimationFrame(() => scene?.resetView()));
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        scene?.resetView();
+        cardDrag.reclamp();
+        tourDrag.reclamp();
+      }),
+    );
   };
 
   const setPseudoFullscreen = (value: boolean) => {
@@ -1990,7 +2151,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     (event) => {
       if (event.key === 'Escape') {
         if (pseudoFullscreen) setPseudoFullscreen(false);
-        else if (selection && !nativeFullscreen()) select(null);
+        else if (touring >= 0 && !nativeFullscreen()) endTour();
+        else if ((selection || infoTarget) && !nativeFullscreen()) {
+          infoTarget = null;
+          select(null);
+        }
         return;
       }
       if (

@@ -1394,6 +1394,65 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
     const queryReadyMs = Date.now() - navStartMs;
     const queryReadyBytes = await collectTransferBytes();
+
+    // 1b) Guided Tour card: defaults to manual mode, draggable within stage above timeline, minimizable
+    await page.evaluate(() => {
+      document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+    await page.waitForTimeout(150);
+    await page.locator('[data-tour]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    const cityTourInit = await page.evaluate(() => ({
+      mode: document.querySelector('[data-tour]')?.getAttribute('data-mode') || '',
+      minimized: document.querySelector('[data-tour]')?.getAttribute('data-minimized') || '',
+      step: document.querySelector('[data-tour-step]')?.textContent?.trim() || '',
+    }));
+    if (cityTourInit.mode !== 'manual' || cityTourInit.minimized !== 'false' || !cityTourInit.step.startsWith('1 /')) {
+      throw new Error(`city: tour card did not initialize in manual expanded mode: ${JSON.stringify(cityTourInit)}`);
+    }
+    const tourStageBox = await page.locator('[data-city-stage]').boundingBox();
+    const tourTimelineBox = await page.locator('.timeline').boundingBox();
+    const tourBefore = await page.locator('[data-tour]').boundingBox();
+    const tourHandle = await page.locator('[data-tour] .tour-head').boundingBox();
+    if (!tourStageBox || !tourTimelineBox || !tourBefore || !tourHandle) {
+      throw new Error('city: missing bounding boxes for tour card drag check');
+    }
+    const tStartX = tourHandle.x + 36;
+    const tStartY = tourHandle.y + tourHandle.height / 2;
+    await page.mouse.move(tStartX, tStartY);
+    await page.mouse.down();
+    await page.mouse.move(tStartX + 160, tStartY - 120, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const tourAfter = await page.locator('[data-tour]').boundingBox();
+    if (
+      !tourAfter ||
+      Math.hypot(tourAfter.x - tourBefore.x, tourAfter.y - tourBefore.y) < 30 ||
+      tourAfter.x < tourStageBox.x + 7 ||
+      tourAfter.y < tourStageBox.y + 7 ||
+      tourAfter.x + tourAfter.width > tourStageBox.x + tourStageBox.width - 7 ||
+      tourAfter.y + tourAfter.height > tourTimelineBox.y - 7
+    ) {
+      throw new Error(
+        `city: dragged tour card invalid bounds: before=${JSON.stringify(tourBefore)} after=${JSON.stringify(tourAfter)} stage=${JSON.stringify(tourStageBox)} timeline=${JSON.stringify(tourTimelineBox)}`,
+      );
+    }
+    // Minimize -> compact pill -> Expand
+    await page.locator('[data-tour] .tour-expanded [data-tour-minimize-toggle]').click();
+    await page.locator('[data-tour-mini-bar]:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    const tourMiniBox = await page.locator('[data-tour]').boundingBox();
+    if (!tourMiniBox || tourMiniBox.height > 64) {
+      throw new Error(`city: minimized tour pill too tall: ${JSON.stringify(tourMiniBox)}`);
+    }
+    await page.locator('[data-tour] [data-tour-mini-bar] [data-tour-minimize-toggle]').click();
+    await page.locator('[data-tour] .tour-expanded:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    const tourReExpanded = await page.locator('[data-tour]').boundingBox();
+    if (
+      !tourReExpanded ||
+      tourReExpanded.y + tourReExpanded.height > tourTimelineBox.y - 7 ||
+      tourReExpanded.y < tourStageBox.y + 7
+    ) {
+      throw new Error(`city: expanded tour card escaped bounds: ${JSON.stringify(tourReExpanded)}`);
+    }
     await page.evaluate(() => window.__CITY_DEBUG__.endTour());
 
     if (mon.glbUrls.size < 25) {
@@ -1516,6 +1575,73 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       null,
       { timeout: 10_000 },
     );
+
+    // 3b) Floating Entity Wiki Card: drag-to-move, strict stage/timeline clamping, collapse -> drag -> expand re-clamp
+    await page.evaluate(() => {
+      document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+    await page.waitForTimeout(150);
+    const stageRect = await page.locator('[data-city-stage]').boundingBox();
+    const timelineRect = await page.locator('.timeline').boundingBox();
+    const cardBefore = await page.locator('[data-city-card]').boundingBox();
+    const cardGrip = await page.locator('[data-city-card] .card-drag-grip').first().boundingBox();
+    if (!stageRect || !timelineRect || !cardBefore || !cardGrip) {
+      throw new Error('city: missing bounding boxes for floating detail card drag check');
+    }
+    const cStartX = cardGrip.x + cardGrip.width / 2;
+    const cStartY = cardGrip.y + cardGrip.height / 2;
+    await page.mouse.move(cStartX, cStartY);
+    await page.mouse.down();
+    await page.mouse.move(cStartX + 160, cStartY - 120, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const cardAfterDrag = await page.locator('[data-city-card]').boundingBox();
+    if (
+      !cardAfterDrag ||
+      Math.hypot(cardAfterDrag.x - cardBefore.x, cardAfterDrag.y - cardBefore.y) < 30 ||
+      cardAfterDrag.x < stageRect.x + 7 ||
+      cardAfterDrag.y < stageRect.y + 7 ||
+      cardAfterDrag.x + cardAfterDrag.width > stageRect.x + stageRect.width - 7 ||
+      cardAfterDrag.y + cardAfterDrag.height > timelineRect.y - 7
+    ) {
+      throw new Error(
+        `city: dragged detail card invalid bounds: before=${JSON.stringify(cardBefore)} after=${JSON.stringify(cardAfterDrag)} stage=${JSON.stringify(stageRect)} timeline=${JSON.stringify(timelineRect)}`,
+      );
+    }
+
+    // Collapse -> drag down to bottom near timeline -> expand -> assert zero clipping / zero timeline overlap
+    await page.locator('[data-city-card] [data-card-collapse]').click();
+    await page.locator('[data-city-card].is-collapsed').waitFor({ state: 'visible', timeout: 5_000 });
+    const collapsedGrip = await page.locator('[data-city-card] .card-drag-grip').first().boundingBox();
+    if (!collapsedGrip) throw new Error('city: missing grip on collapsed detail card');
+    await page.mouse.move(collapsedGrip.x + collapsedGrip.width / 2, collapsedGrip.y + collapsedGrip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(collapsedGrip.x + 80, Math.min(890, timelineRect.y + 60), { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const collapsedBottom = await page.locator('[data-city-card]').boundingBox();
+    if (!collapsedBottom || collapsedBottom.y + collapsedBottom.height > timelineRect.y - 7) {
+      throw new Error(`city: collapsed card overlapped timeline: ${JSON.stringify(collapsedBottom)} vs timeline=${JSON.stringify(timelineRect)}`);
+    }
+    await page.locator('[data-city-card] [data-card-collapse]').click();
+    await page.waitForFunction(
+      () => !document.querySelector('[data-city-card]')?.classList.contains('is-collapsed'),
+      null,
+      { timeout: 5_000 },
+    );
+    await page.waitForTimeout(120);
+    const expandedReclamped = await page.locator('[data-city-card]').boundingBox();
+    if (
+      !expandedReclamped ||
+      expandedReclamped.x < stageRect.x + 7 ||
+      expandedReclamped.y < stageRect.y + 7 ||
+      expandedReclamped.x + expandedReclamped.width > stageRect.x + stageRect.width - 7 ||
+      expandedReclamped.y + expandedReclamped.height > timelineRect.y - 7
+    ) {
+      throw new Error(
+        `city: expanded card clipped or overlapped timeline after re-clamp: card=${JSON.stringify(expandedReclamped)} stage=${JSON.stringify(stageRect)} timeline=${JSON.stringify(timelineRect)}`,
+      );
+    }
 
     // 4) Built-in Agent Playbooks: #1 safe Approve commit + #4 SHACL Guardrail Block rollback
     await page.locator('[data-workbench-tab="agent"]').click();

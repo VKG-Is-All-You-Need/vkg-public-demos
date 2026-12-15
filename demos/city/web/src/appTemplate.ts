@@ -386,15 +386,55 @@ export function renderCityPage(lang: Locale): string {
               <button type="button" class="ontology-link" data-info-layer="ontology" data-ontology-link>${escapeHtml(tCity(lang, 'ui.ontologyLink'))} →</button>
             </aside>
 
-            <section class="tour" data-tour hidden aria-live="polite">
-              <div class="tour-progress" aria-hidden="true"><span data-tour-bar></span></div>
-              <p class="tour-step" data-tour-step></p>
-              <h3 class="tour-title" data-tour-title></h3>
-              <p class="tour-text" data-tour-text></p>
-              <div class="tour-actions">
-                <button type="button" class="tour-skip" data-tour-skip data-i18n="ui.tourSkip">${escapeHtml(tCity(lang, 'ui.tourSkip'))}</button>
-                <button type="button" class="tour-prev" data-tour-prev data-i18n="ui.tourPrev">${escapeHtml(tCity(lang, 'ui.tourPrev'))}</button>
-                <button type="button" class="tour-next" data-tour-next>${escapeHtml(tCity(lang, 'ui.tourNext'))}</button>
+            <section class="tour" data-tour hidden data-mode="manual" data-minimized="false" aria-live="polite">
+              <div class="tour-progress" data-tour-progress data-mode="manual" aria-hidden="true"><span data-tour-bar></span></div>
+              <div class="tour-expanded" data-tour-expanded>
+                <div class="tour-head" data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}">
+                  <div class="tour-head-left">
+                    <span class="card-drag-grip tour-drag-grip" aria-hidden="true">⋮⋮</span>
+                    <p class="tour-step" data-tour-step></p>
+                    <span class="tour-mode-pill" data-tour-mode-pill data-mode="manual">${escapeHtml(tCity(lang, 'ui.tourStatusManual'))}</span>
+                  </div>
+                  <div class="tour-head-controls">
+                    <button
+                      type="button"
+                      class="tour-mode-toggle"
+                      data-tour-autoplay-toggle=""
+                      aria-pressed="false"
+                      title="${escapeHtml(tCity(lang, 'ui.tourModeManualTitle'))}"
+                    >${escapeHtml(tCity(lang, 'ui.tourModeManual'))}</button>
+                    <button
+                      type="button"
+                      class="tour-minimize-btn"
+                      data-tour-minimize-toggle=""
+                      aria-expanded="true"
+                      aria-label="${escapeHtml(tCity(lang, 'ui.tourMinimizeAria'))}"
+                      title="${escapeHtml(tCity(lang, 'ui.tourMinimizeAria'))}"
+                    >${escapeHtml(tCity(lang, 'ui.tourMinimize'))}</button>
+                  </div>
+                </div>
+                <h3 class="tour-title" data-tour-title></h3>
+                <p class="tour-text" data-tour-text></p>
+                <div class="tour-actions">
+                  <button type="button" class="tour-skip" data-tour-skip data-i18n="ui.tourSkip">${escapeHtml(tCity(lang, 'ui.tourSkip'))}</button>
+                  <button type="button" class="tour-prev" data-tour-prev data-i18n="ui.tourPrev">${escapeHtml(tCity(lang, 'ui.tourPrev'))}</button>
+                  <button type="button" class="tour-next" data-tour-next>${escapeHtml(tCity(lang, 'ui.tourNext'))}</button>
+                </div>
+              </div>
+              <div class="tour-mini-bar" data-tour-mini-bar data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}" hidden>
+                <span class="card-drag-grip tour-drag-grip" aria-hidden="true">⋮⋮</span>
+                <span class="tour-mini-step" data-tour-mini-step></span>
+                <span class="tour-mini-title" data-tour-mini-title></span>
+                <button type="button" class="tour-mini-nav" data-tour-mini-prev aria-label="${escapeHtml(tCity(lang, 'ui.tourPrev'))}" title="${escapeHtml(tCity(lang, 'ui.tourPrev'))}">‹</button>
+                <button type="button" class="tour-mini-nav" data-tour-mini-next aria-label="${escapeHtml(tCity(lang, 'ui.tourNext'))}" title="${escapeHtml(tCity(lang, 'ui.tourNext'))}">›</button>
+                <button
+                  type="button"
+                  class="tour-minimize-btn"
+                  data-tour-minimize-toggle=""
+                  aria-expanded="false"
+                  aria-label="${escapeHtml(tCity(lang, 'ui.tourExpandAria'))}"
+                  title="${escapeHtml(tCity(lang, 'ui.tourExpandAria'))}"
+                >${escapeHtml(tCity(lang, 'ui.tourExpand'))}</button>
               </div>
             </section>
 
@@ -609,6 +649,11 @@ export function applyPageChromeLocale(app: HTMLElement, locale: Locale): void {
   for (const el of app.querySelectorAll<HTMLElement>('[data-i18n-aria]')) {
     const key = el.dataset.i18nAria as CityMessageKey | undefined;
     if (key) el.setAttribute('aria-label', tCity(locale, key));
+  }
+
+  for (const el of app.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
+    const key = el.dataset.i18nTitle as CityMessageKey | undefined;
+    if (key) el.setAttribute('title', tCity(locale, key));
   }
 
   for (const el of app.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) {
