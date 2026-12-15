@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IS_STATIC_BROWSER_MODE,
-  STATIC_QUERY_MODE_LABEL,
+  RUNTIME_MODE,
   api,
   subscribeRuntimeInitProgress,
   type BrowserEngineInitState,
 } from './api';
+import type { Locale } from 'vkg-i18n';
+import {
+  tFactory,
+  type FactoryMessageKey,
+  type LocalizedMessage,
+} from './i18n/dict';
+import {
+  formatDuration,
+  formatQueryModeLabel,
+  formatRuntimeError,
+} from './i18n/domain';
+import { useLocale } from './i18n/useLocale';
 import { ROLLBACKABLE_OP_TYPES } from './engine/browserEngine';
 import { AssetInspector } from './components/AssetInspector';
 import { AuditDrawer } from './components/AuditDrawer';
@@ -77,11 +89,50 @@ const RECKLESS_STOP_PAYLOAD: Record<string, unknown> = {
   action_type: 'RECKLESS_DIRECT_STOP_TEST',
 };
 
+const RUNTIME_STAGE_KEYS: Record<string, FactoryMessageKey> = {
+  idle: 'runtime.idle',
+  'pglite:creating': 'runtime.pgliteCreating',
+  'pglite:ready': 'runtime.pgliteReady',
+  'pglite:executing-ddl': 'runtime.pgliteExecutingDdl',
+  'aas:seeding': 'runtime.aasSeeding',
+  'pglite:initialized': 'runtime.pgliteInitialized',
+  'http:ready': 'runtime.httpReady',
+};
+
+type ToastNotice = LocalizedMessage & {
+  elapsedSeconds?: number;
+  opSummary?: string;
+  opSummaryFallback?: boolean;
+};
+
+function renderToastNotice(notice: ToastNotice, loc: Locale): string {
+  const params = {
+    ...notice.params,
+    ...(notice.rawError
+      ? { error: formatRuntimeError(notice.rawError, loc) ?? notice.rawError }
+      : {}),
+    ...(notice.elapsedSeconds !== undefined
+      ? { elapsed: formatDuration(notice.elapsedSeconds, loc) }
+      : {}),
+    ...(notice.opSummary !== undefined
+      ? { opSummary: notice.opSummary }
+      : notice.opSummaryFallback
+        ? { opSummary: tFactory(loc, 'tour.exec.compliantReadyFallback') }
+        : {}),
+  };
+  return tFactory(loc, notice.key, params);
+}
+
 function makeAbortError(): Error {
   return new DOMException('Aborted', 'AbortError');
 }
 
 export function App() {
+  const { locale, toggleLocale, t, toggleMeta, portalHref } = useLocale();
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
+  const prevLocaleRef = useRef<Locale>(locale);
+
   const reducedMotion = useMemo(
     () =>
       typeof window !== 'undefined' &&
@@ -99,7 +150,7 @@ export function App() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [runtimeInit, setRuntimeInit] = useState<BrowserEngineInitState>({
     stage: IS_STATIC_BROWSER_MODE ? 'idle' : 'http:ready',
-    label: IS_STATIC_BROWSER_MODE ? '正在启动本地 PostgreSQL (PGlite WASM)…' : '就绪',
+    label: '',
     ready: !IS_STATIC_BROWSER_MODE,
     error: null,
   });
@@ -130,13 +181,14 @@ export function App() {
   const [lastSwitchSeconds, setLastSwitchSeconds] = useState<number | null>(null);
   const [evoDiscovery, setEvoDiscovery] = useState<DiscoveryResult | null>(null);
   const [evoValidation, setEvoValidation] = useState<ValidationResult | null>(null);
-  const [evoMessage, setEvoMessage] = useState<string | null>(null);
+  const [evoMessage, setEvoMessage] = useState<LocalizedMessage | null>(null);
 
   // Live manual flywheel tracking (merged cleanly with Tour flywheel state)
   const [manualFlywheelStage, setManualFlywheelStage] = useState<VkgFlywheelStage | null>(null);
   const [flywheelBlocked, setFlywheelBlocked] = useState<boolean>(false);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Scene controller ref & Multi-Scenario Async Tour Controller
   const sceneRef = useRef<FactorySceneController | null>(null);
@@ -175,11 +227,23 @@ export function App() {
   const tourActiveRef = useRef(tourState.active);
   tourActiveRef.current = tourState.active;
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
+  const showToast = useCallback((next: ToastNotice) => {
+    setToast(next);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast((prev) => (prev === next ? null : prev));
     }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -343,7 +407,10 @@ export function App() {
         await refreshAuthoritativeSnapshot();
       } catch (err) {
         if (active) {
-          showToast(`车间快照加载失败: ${err instanceof Error ? err.message : String(err)}`);
+          showToast({
+            key: 'toast.overviewLoadFailed',
+            rawError: err instanceof Error ? err.message : String(err),
+          });
         }
       }
 
@@ -389,28 +456,49 @@ export function App() {
           if (!res.ok) {
             setManualFlywheelStage('guard');
             setFlywheelBlocked(true);
-            showToast(`安全红线强制拦截（${violCount} 项违规），原业务库零变动`);
-            return {
+            showToast({ key: 'toast.shaclBlocked', params: { count: violCount } });
+            const project = (loc: Locale): VkgTourStepRuntimePatch => ({
               agentBanner: {
-                status: 'blocked' as const,
-                text: `安全红线强制拒停：贸然直接停机 CNC-02 被当场拦截（${violCount} 项红线违规，原业务库零变动）`,
+                status: 'blocked',
+                text: tFactory(loc, 'tour.exec.recklessBanner', { count: violCount }),
               },
               metrics: [
-                { label: '红线拦截项', value: `${violCount} 项`, tone: 'danger' as const },
-                { label: '保大客户死线', value: '严禁撞单', tone: 'warn' as const },
-                { label: '生产库变更', value: '0 字节', tone: 'ok' as const },
+                {
+                  label: tFactory(loc, 'tour.exec.recklessMetricRuleLabel'),
+                  value: tFactory(loc, 'tour.exec.recklessMetricRuleValue', { count: violCount }),
+                  tone: 'danger',
+                },
+                {
+                  label: tFactory(loc, 'tour.exec.recklessMetricDeadlineLabel'),
+                  value: tFactory(loc, 'tour.exec.recklessMetricDeadlineValue'),
+                  tone: 'warn',
+                },
+                {
+                  label: tFactory(loc, 'tour.exec.recklessMetricDbLabel'),
+                  value: tFactory(loc, 'tour.exec.recklessMetricDbValue'),
+                  tone: 'ok',
+                },
               ],
+            });
+            return {
+              ...project(localeRef.current),
+              projectForLocale: project,
             };
           }
 
           setManualFlywheelStage('act');
           setFlywheelBlocked(false);
-          showToast(`安全红线通过：${res.op_id}`);
-          return {
+          const opId = res.op_id ?? '';
+          showToast({ key: 'toast.shaclPassed', params: { opId } });
+          const projectAllowed = (loc: Locale): VkgTourStepRuntimePatch => ({
             agentBanner: {
-              status: 'executed' as const,
-              text: `安全红线已放行并写入操作 ${res.op_id ?? ''}`,
+              status: 'executed',
+              text: tFactory(loc, 'tour.exec.allowedBanner', { opId }),
             },
+          });
+          return {
+            ...projectAllowed(localeRef.current),
+            projectForLocale: projectAllowed,
           };
         } finally {
           setKineticBusy(false);
@@ -503,29 +591,54 @@ export function App() {
 
           const cncAfter = freshOv.assets.find((a) => a.asset_id === 'CNC-02');
           const ordAfter = freshOv.orders.find((o) => o.order_id === 'ORD-2026-8801');
-          const opSummary = maintOpId ?? rerouteOpId ?? lastRes?.op_id ?? '已合规就绪';
-          showToast(
-            `合规处置已生效（${opSummary}）：急单转产至 ${ordAfter?.assigned_asset_id ?? 'WELD-01'}，CNC-02 进入受控维保态`,
-          );
+          const targetAsset = ordAfter?.assigned_asset_id ?? 'WELD-01';
+          const resolvedOpId = maintOpId ?? rerouteOpId ?? lastRes?.op_id;
+          const riskCount = freshOv.kpis.orders_at_risk_count;
+          const cncScheduled = cncAfter?.status === 'MAINTENANCE_SCHEDULED';
+          showToast({
+            key: 'toast.compliantDone',
+            params: { targetAsset },
+            ...(resolvedOpId ? { opSummary: resolvedOpId } : { opSummaryFallback: true }),
+          });
 
+          const project = (loc: Locale): VkgTourStepRuntimePatch => {
+            const opSummary = resolvedOpId ?? tFactory(loc, 'tour.exec.compliantReadyFallback');
+            return {
+              agentBanner: {
+                status: 'executed',
+                text: tFactory(loc, 'tour.exec.compliantBanner', {
+                  targetAsset,
+                  opSummary,
+                }),
+              },
+              metrics: [
+                {
+                  label: tFactory(loc, 'tour.exec.compliantMetricHostLabel'),
+                  value: targetAsset,
+                  tone: 'ok',
+                },
+                {
+                  label: tFactory(loc, 'tour.exec.compliantMetricCncLabel'),
+                  value: cncScheduled
+                    ? tFactory(loc, 'tour.exec.compliantMetricCncScheduled')
+                    : (cncAfter?.status ??
+                      tFactory(loc, 'tour.exec.compliantMetricCncControlled')),
+                  tone: 'ok',
+                },
+                {
+                  label: tFactory(loc, 'tour.exec.compliantMetricRiskLabel'),
+                  value:
+                    riskCount === 0
+                      ? tFactory(loc, 'tour.exec.compliantMetricRiskSafe')
+                      : tFactory(loc, 'tour.exec.compliantMetricRiskCount', { count: riskCount }),
+                  tone: riskCount === 0 ? 'ok' : 'warn',
+                },
+              ],
+            };
+          };
           return {
-            agentBanner: {
-              status: 'executed' as const,
-              text: `安全红线全绿放行：急单已转产至 ${ordAfter?.assigned_asset_id ?? 'WELD-01'}，CNC-02 已锁轴承排维保（${opSummary}），3D 车间实时转绿`,
-            },
-            metrics: [
-              { label: '急单承接机台', value: ordAfter?.assigned_asset_id ?? 'WELD-01', tone: 'ok' as const },
-              {
-                label: 'CNC-02 状态',
-                value: cncAfter?.status === 'MAINTENANCE_SCHEDULED' ? '已排维护' : cncAfter?.status ?? '已受控',
-                tone: 'ok' as const,
-              },
-              {
-                label: '受威胁订单',
-                value: freshOv.kpis.orders_at_risk_count === 0 ? '0 单（安全）' : `${freshOv.kpis.orders_at_risk_count} 单`,
-                tone: freshOv.kpis.orders_at_risk_count === 0 ? ('ok' as const) : ('warn' as const),
-              },
-            ],
+            ...project(localeRef.current),
+            projectForLocale: project,
           };
         } finally {
           setKineticBusy(false);
@@ -561,16 +674,28 @@ export function App() {
           if (!targetOp) {
             await refreshAuthoritativeSnapshot();
             const count = auditBefore.chain?.checked_count ?? auditBefore.operations.length;
-            showToast(`当前无可撤回的最新操作，已核验审计链完整有效（${count} 笔）`);
-            return {
+            showToast({ key: 'toast.noRollbackTarget', params: { count } });
+            const projectNone = (loc: Locale): VkgTourStepRuntimePatch => ({
               agentBanner: {
-                status: 'evolved' as const,
-                text: `PROV-O 审计链核验通过（${count} 笔防篡改记录），当前无待撤回变更`,
+                status: 'evolved',
+                text: tFactory(loc, 'tour.exec.rollbackNoneBanner', { count }),
               },
               metrics: [
-                { label: '审计链校验', value: 'SHA-256 完整', tone: 'ok' as const },
-                { label: '记录总数', value: `${count} 笔`, tone: 'neutral' as const },
+                {
+                  label: tFactory(loc, 'tour.exec.rollbackNoneMetricCheckLabel'),
+                  value: tFactory(loc, 'tour.exec.rollbackNoneMetricCheckValue'),
+                  tone: 'ok',
+                },
+                {
+                  label: tFactory(loc, 'tour.exec.rollbackMetricCountLabel'),
+                  value: tFactory(loc, 'tour.exec.rollbackMetricCountValue', { count }),
+                  tone: 'neutral',
+                },
               ],
+            });
+            return {
+              ...projectNone(localeRef.current),
+              projectForLocale: projectNone,
             };
           }
 
@@ -584,15 +709,30 @@ export function App() {
               await refreshAuthoritativeSnapshot();
               const auditAfter = await loadAudit().catch(() => auditBefore);
               const count = auditAfter.chain?.checked_count ?? auditAfter.operations.length;
-              return {
+              const projectConflict = (loc: Locale): VkgTourStepRuntimePatch => ({
                 agentBanner: {
-                  status: 'info' as const,
-                  text: `行版本防冲突保护生效：历史记录 ${targetOp.op_id} 属于复位前快照，审计链 ${count} 笔完整有效`,
+                  status: 'info',
+                  text: tFactory(loc, 'tour.exec.rollbackConflictBanner', {
+                    opId: targetOp.op_id,
+                    count,
+                  }),
                 },
                 metrics: [
-                  { label: '版本防冲突', value: '校验拦截', tone: 'warn' as const },
-                  { label: '审计链记录', value: `${count} 笔`, tone: 'ok' as const },
+                  {
+                    label: tFactory(loc, 'tour.exec.rollbackConflictMetricLabel'),
+                    value: tFactory(loc, 'tour.exec.rollbackConflictMetricValue'),
+                    tone: 'warn',
+                  },
+                  {
+                    label: tFactory(loc, 'tour.exec.rollbackMetricChainLabel'),
+                    value: tFactory(loc, 'tour.exec.rollbackMetricCountValue', { count }),
+                    tone: 'ok',
+                  },
                 ],
+              });
+              return {
+                ...projectConflict(localeRef.current),
+                projectForLocale: projectConflict,
               };
             }
             throw err;
@@ -610,24 +750,42 @@ export function App() {
 
           setManualFlywheelStage('evolve');
           setFlywheelBlocked(false);
-          showToast(`已按行版本校验无损撤回 ${targetOp.op_id}，并追加防篡改追溯记录`);
+          showToast({ key: 'toast.rollbackDone', params: { opId: targetOp.op_id } });
 
           const cncAfter = freshOv.assets.find((a) => a.asset_id === 'CNC-02');
           const chainCount = auditAfter?.chain?.checked_count ?? (auditBefore.chain?.checked_count ?? 0) + 1;
-          return {
+          const cncScheduled = cncAfter?.status === 'MAINTENANCE_SCHEDULED';
+          const projectDone = (loc: Locale): VkgTourStepRuntimePatch => ({
             agentBanner: {
-              status: 'executed' as const,
-              text: `已按行版本校验无损撤回 ${targetOp.op_id}，3D 车间实时恢复原态，防篡改审计链增至 ${chainCount} 笔`,
+              status: 'executed',
+              text: tFactory(loc, 'tour.exec.rollbackDoneBanner', {
+                opId: targetOp.op_id,
+                count: chainCount,
+              }),
             },
             metrics: [
-              { label: '已撤回操作', value: targetOp.op_id, tone: 'ok' as const },
               {
-                label: 'CNC-02 状态',
-                value: cncAfter?.status === 'MAINTENANCE_SCHEDULED' ? '已排维护' : '已还原运行',
-                tone: cncAfter?.risk_level === 'CRITICAL' ? ('warn' as const) : ('ok' as const),
+                label: tFactory(loc, 'tour.exec.rollbackMetricOpLabel'),
+                value: targetOp.op_id,
+                tone: 'ok',
               },
-              { label: '审计链记录', value: `${chainCount} 笔完整`, tone: 'ok' as const },
+              {
+                label: tFactory(loc, 'tour.exec.compliantMetricCncLabel'),
+                value: cncScheduled
+                  ? tFactory(loc, 'tour.exec.compliantMetricCncScheduled')
+                  : tFactory(loc, 'tour.exec.rollbackMetricCncRestored'),
+                tone: cncAfter?.risk_level === 'CRITICAL' ? 'warn' : 'ok',
+              },
+              {
+                label: tFactory(loc, 'tour.exec.rollbackMetricChainLabel'),
+                value: tFactory(loc, 'tour.exec.rollbackMetricChainIntact', { count: chainCount }),
+                tone: 'ok',
+              },
             ],
+          });
+          return {
+            ...projectDone(localeRef.current),
+            projectForLocale: projectDone,
           };
         } finally {
           setKineticBusy(false);
@@ -649,7 +807,7 @@ export function App() {
         setEvoBusy(true);
         setEvoSwitching(true);
         setLastSwitchSeconds(null);
-        setEvoMessage('原业务库继续服务，正在执行双门禁体检并热切查询层至 v1.1…');
+        setEvoMessage({ key: 'evo.msg.switching' });
         const t0 = performance.now();
         try {
           let currentOv = await refreshAuthoritativeSnapshot();
@@ -658,16 +816,28 @@ export function App() {
           if (currentOv.semantic_version === 'v1.1') {
             setManualFlywheelStage('evolve');
             setFlywheelBlocked(false);
-            setEvoMessage('v1.1 碳足迹扩展已在线生效！3D 分层翠绿碳排库柱与车间能耗光环已点亮。');
-            return {
+            setEvoMessage({ key: 'evo.msg.alreadyV11' });
+            const projectAlready = (loc: Locale): VkgTourStepRuntimePatch => ({
               agentBanner: {
-                status: 'evolved' as const,
-                text: '动态本体 v1.1 已在线生效，翠绿碳排库柱与车间能耗光环已就绪',
+                status: 'evolved',
+                text: tFactory(loc, 'tour.exec.evoAlreadyBanner'),
               },
               metrics: [
-                { label: '当前本体版本', value: 'v1.1', tone: 'ok' as const },
-                { label: '原业务库中断', value: '0 秒', tone: 'ok' as const },
+                {
+                  label: tFactory(loc, 'tour.exec.evoAlreadyMetricVerLabel'),
+                  value: 'v1.1',
+                  tone: 'ok',
+                },
+                {
+                  label: tFactory(loc, 'tour.exec.evoAlreadyMetricDowntimeLabel'),
+                  value: tFactory(loc, 'tour.exec.evoAlreadyMetricDowntimeValue'),
+                  tone: 'ok',
+                },
               ],
+            });
+            return {
+              ...projectAlready(localeRef.current),
+              projectForLocale: projectAlready,
             };
           }
 
@@ -692,7 +862,7 @@ export function App() {
             if (!val.ok) {
               setManualFlywheelStage('guard');
               setFlywheelBlocked(true);
-              setEvoMessage('安全体检未通过，已阻止上线，请展开下方技术证据排查。');
+              setEvoMessage({ key: 'evo.msg.validateFailed' });
               throw new Error('v1.1 双门禁安全体检未通过');
             }
             if (signal?.aborted) {
@@ -701,11 +871,9 @@ export function App() {
             }
           }
 
-          setEvoMessage('原业务库继续服务，查询层正在切换…');
+          setEvoMessage({ key: 'evo.msg.switchingLayer' });
           const res = await api.applyEvolution('v1.1');
           const sec = res.elapsed_s ?? (performance.now() - t0) / 1000;
-          const elapsedText =
-            sec < 0.1 ? `${Math.max(1, Math.round(sec * 1000))}ms` : `${sec.toFixed(1)} 秒`;
           const elapsedCompact =
             sec < 0.1 ? `${Math.max(1, Math.round(sec * 1000))}ms` : `${sec.toFixed(1)}s`;
           setLastSwitchSeconds(sec);
@@ -723,26 +891,48 @@ export function App() {
           if (!tourActiveRef.current) {
             tourCtrlRef.current?.markLoopCompleted();
           }
-          setEvoMessage(
-            '热切上线 v1.1 完成！原业务库全程零中断，3D 分层已长出翠绿碳排库柱与车间能耗光环。',
-          );
-          showToast(`动态本体已热切至 v1.1（实测耗时 ${elapsedText}）`);
+          setEvoMessage({ key: 'evo.msg.applied' });
+          showToast({ key: 'toast.evoApplied', elapsedSeconds: sec });
 
-          return {
-            measuredMs: Math.max(1, Math.round(sec * 1000)),
+          const meterCount = freshOv.carbon_meters.length || 6;
+          const measuredMs = Math.max(1, Math.round(sec * 1000));
+          const projectApplied = (loc: Locale): VkgTourStepRuntimePatch => ({
             agentBanner: {
-              status: 'evolved' as const,
-              text: `热切上线 ${freshOv.semantic_version} 完成（实测 ${elapsedText}）！原业务库零中断，3D 已点亮翠绿碳排库柱与产线能耗光环`,
+              status: 'evolved',
+              text: tFactory(loc, 'tour.exec.evoAppliedBanner', {
+                version: freshOv.semantic_version,
+                elapsed: formatDuration(sec, loc),
+              }),
             },
             metrics: [
-              { label: '生效版本', value: freshOv.semantic_version, tone: 'ok' as const },
-              { label: '实测热切耗时', value: elapsedCompact, tone: 'ok' as const },
-              { label: '碳排电表接入', value: `${freshOv.carbon_meters.length || 6} 台`, tone: 'ok' as const },
+              {
+                label: tFactory(loc, 'tour.exec.evoMetricVerLabel'),
+                value: freshOv.semantic_version,
+                tone: 'ok',
+              },
+              {
+                label: tFactory(loc, 'tour.exec.evoMetricElapsedLabel'),
+                value: elapsedCompact,
+                tone: 'ok',
+              },
+              {
+                label: tFactory(loc, 'tour.exec.evoMetricMetersLabel'),
+                value: tFactory(loc, 'tour.exec.evoMetricMetersValue', { count: meterCount }),
+                tone: 'ok',
+              },
             ],
+          });
+          return {
+            measuredMs,
+            ...projectApplied(localeRef.current),
+            projectForLocale: projectApplied,
           };
         } catch (err) {
           if ((err as { name?: string })?.name !== 'AbortError') {
-            setEvoMessage(`热切失败：${err instanceof Error ? err.message : String(err)}`);
+            setEvoMessage({
+              key: 'evo.msg.applyFailed',
+              rawError: err instanceof Error ? err.message : String(err),
+            });
           }
           throw err;
         } finally {
@@ -782,7 +972,10 @@ export function App() {
         await directRunner();
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
-        showToast(`操作失败: ${err instanceof Error ? err.message : String(err)}`);
+        showToast({
+          key: 'toast.opFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       }
     },
     [showToast],
@@ -913,36 +1106,40 @@ export function App() {
     executeValidateAndApplyV11: (signal) => executeValidateAndApplyV11Unified(signal),
   };
 
+  const tourHooksProxyRef = useRef<FactoryTourHooks>({
+    setViewSilent: (v) => tourHooksRef.current.setViewSilent(v),
+    setInsets: (ins) => tourHooksRef.current.setInsets(ins),
+    flyTour: (s) => tourHooksRef.current.flyTour(s),
+    getPhysicalOverviewPose: () => tourHooksRef.current.getPhysicalOverviewPose(),
+    selectAssetSilent: (id) => tourHooksRef.current.selectAssetSilent(id),
+    closeDetailCard: () => tourHooksRef.current.closeDetailCard(),
+    setDrawer: (open, tab) => tourHooksRef.current.setDrawer(open, tab),
+    setFlywheelBlocked: (b) => tourHooksRef.current.setFlywheelBlocked(b),
+    demoReset: (ver, sig) => tourHooksRef.current.demoReset(ver, sig),
+    injectShock: (id, sig) => tourHooksRef.current.injectShock(id, sig),
+    refreshOverview: (sig) => tourHooksRef.current.refreshOverview(sig),
+    refreshAudit: (sig) => tourHooksRef.current.refreshAudit(sig),
+    runPresetQuery: (pid, sig) => tourHooksRef.current.runPresetQuery(pid, sig),
+    injectAndDiscoverEsg: (sig) => tourHooksRef.current.injectAndDiscoverEsg(sig),
+    ensureV11Generated: (sig) => tourHooksRef.current.ensureV11Generated(sig),
+    executeRecklessStop: (sig) => tourHooksRef.current.executeRecklessStop(sig),
+    executeCompliantClosedLoop: (sig) => tourHooksRef.current.executeCompliantClosedLoop(sig),
+    executeRollbackLatest: (sig) => tourHooksRef.current.executeRollbackLatest(sig),
+    executeValidateAndApplyV11: (sig) => tourHooksRef.current.executeValidateAndApplyV11(sig),
+  });
+
   // Mount native multi-scenario async `createTourController` (autoDemo defaults to false)
   useEffect(() => {
     let cancelled = false;
-    const scenarios = buildFactoryTourScenarios({
-      setViewSilent: (v) => tourHooksRef.current.setViewSilent(v),
-      setInsets: (ins) => tourHooksRef.current.setInsets(ins),
-      flyTour: (s) => tourHooksRef.current.flyTour(s),
-      getPhysicalOverviewPose: () => tourHooksRef.current.getPhysicalOverviewPose(),
-      selectAssetSilent: (id) => tourHooksRef.current.selectAssetSilent(id),
-      closeDetailCard: () => tourHooksRef.current.closeDetailCard(),
-      setDrawer: (open, tab) => tourHooksRef.current.setDrawer(open, tab),
-      setFlywheelBlocked: (b) => tourHooksRef.current.setFlywheelBlocked(b),
-      demoReset: (ver, sig) => tourHooksRef.current.demoReset(ver, sig),
-      injectShock: (id, sig) => tourHooksRef.current.injectShock(id, sig),
-      refreshOverview: (sig) => tourHooksRef.current.refreshOverview(sig),
-      refreshAudit: (sig) => tourHooksRef.current.refreshAudit(sig),
-      runPresetQuery: (pid, sig) => tourHooksRef.current.runPresetQuery(pid, sig),
-      injectAndDiscoverEsg: (sig) => tourHooksRef.current.injectAndDiscoverEsg(sig),
-      ensureV11Generated: (sig) => tourHooksRef.current.ensureV11Generated(sig),
-      executeRecklessStop: (sig) => tourHooksRef.current.executeRecklessStop(sig),
-      executeCompliantClosedLoop: (sig) => tourHooksRef.current.executeCompliantClosedLoop(sig),
-      executeRollbackLatest: (sig) => tourHooksRef.current.executeRollbackLatest(sig),
-      executeValidateAndApplyV11: (sig) => tourHooksRef.current.executeValidateAndApplyV11(sig),
-    });
+    const activeLocale = localeRef.current;
+    const scenarios = buildFactoryTourScenarios(tourHooksProxyRef.current, activeLocale);
 
     const ctrl = createTourController({
       storageKey: FACTORY_TOUR_STORAGE_KEY,
       scenarios,
       initialScenarioId: 'flywheel-closed-loop',
       initialAutoDemo: false,
+      locale: activeLocale,
       isExternalActionBusy: () => sharedActionLockRef.current,
       reducedMotion,
       listenEscape: true,
@@ -999,6 +1196,16 @@ export function App() {
       ctrl.dispose();
     };
   }, [reducedMotion, refreshAuthoritativeSnapshot, refreshSideChannelsAsync]);
+
+  // Re-project tour scenarios and active step banners/metrics in place on locale toggle (never restarts/re-runs autoAction)
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+    tourCtrlRef.current?.setLocale(
+      locale,
+      buildFactoryTourScenarios(tourHooksProxyRef.current, locale),
+    );
+  }, [locale]);
 
   const handleToggleTour = useCallback(() => {
     if (!tourCtrl) return;
@@ -1091,7 +1298,7 @@ export function App() {
         setSelectedAssetId('CNC-02');
         setManualFlywheelStage('sense');
         setFlywheelBlocked(false);
-        showToast('已模拟 CNC-02 主轴轴承突发退化：剩余寿命跌至 14.5h，振动 9.4 mm/s');
+        showToast({ key: 'toast.shockInjected' });
         refreshSideChannelsAsync({
           assetId: 'CNC-02',
           includeAudit: false,
@@ -1099,7 +1306,10 @@ export function App() {
           rerunSparql: true,
         });
       } catch (err) {
-        showToast(`模拟失败: ${err instanceof Error ? err.message : String(err)}`);
+        showToast({
+          key: 'toast.shockFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setKineticBusy(false);
       }
@@ -1138,14 +1348,17 @@ export function App() {
           if (res.ok) {
             setManualFlywheelStage('act');
             setFlywheelBlocked(false);
-            showToast(`安全红线通过并完成原子写回：${res.op_id}`);
+            showToast({ key: 'toast.actionCommitted', params: { opId: res.op_id ?? '' } });
           } else {
             setManualFlywheelStage('guard');
             setFlywheelBlocked(true);
-            showToast(`安全红线强制拦截（${res.violations.length} 项违规），原业务库零变动`);
+            showToast({ key: 'toast.shaclBlocked', params: { count: res.violations.length } });
           }
         } catch (err) {
-          showToast(`执行异常: ${err instanceof Error ? err.message : String(err)}`);
+          showToast({
+            key: 'toast.actionFailed',
+            rawError: err instanceof Error ? err.message : String(err),
+          });
         } finally {
           setKineticBusy(false);
         }
@@ -1168,7 +1381,10 @@ export function App() {
       }
       void executeRollbackUnified(opId).catch((err) => {
         if ((err as { name?: string })?.name === 'AbortError') return;
-        showToast(`撤回失败: ${err instanceof Error ? err.message : String(err)}`);
+        showToast({
+          key: 'toast.rollbackFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       });
     },
     [dispatchGuidedOrDirect, executeRollbackUnified, showToast],
@@ -1196,11 +1412,18 @@ export function App() {
           setSparql(firstPreset.sparql);
           void runVkgQuery(firstPreset.sparql);
         }
-        showToast(
-          `演练已复位至 ${res.active_version} 基态（完整保留 ${res.audit_chain.checked_count} 笔审计链记录）`,
-        );
+        showToast({
+          key: 'toast.demoResetDone',
+          params: {
+            version: res.active_version,
+            count: res.audit_chain.checked_count,
+          },
+        });
       } catch (err) {
-        showToast(`复位失败: ${err instanceof Error ? err.message : String(err)}`);
+        showToast({
+          key: 'toast.demoResetFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setResetBusy(false);
       }
@@ -1222,11 +1445,12 @@ export function App() {
         await api.injectCarbonSource();
         await refreshAuthoritativeSnapshot();
         setManualFlywheelStage('sense');
-        setEvoMessage(
-          '已接入产线级能耗与碳排电表新表（6 台装备实时功耗与碳排因子），原业务系统零改动。',
-        );
+        setEvoMessage({ key: 'evo.msg.injected' });
       } catch (err) {
-        setEvoMessage(`接入失败：${err instanceof Error ? err.message : String(err)}`);
+        setEvoMessage({
+          key: 'evo.msg.injectFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setEvoBusy(false);
       }
@@ -1242,11 +1466,15 @@ export function App() {
         setEvoDiscovery(res);
         await refreshAuthoritativeSnapshot();
         setManualFlywheelStage('reason');
-        setEvoMessage(
-          `AI 已自动识别新表 ${res.discovered_columns.length} 个字段，生成可审阅的 v1.1 产线碳足迹扩展包。`,
-        );
+        setEvoMessage({
+          key: 'evo.msg.discovered',
+          params: { count: res.discovered_columns.length },
+        });
       } catch (err) {
-        setEvoMessage(`识别失败：${err instanceof Error ? err.message : String(err)}`);
+        setEvoMessage({
+          key: 'evo.msg.discoverFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setEvoBusy(false);
       }
@@ -1263,13 +1491,14 @@ export function App() {
         await refreshAuthoritativeSnapshot();
         setManualFlywheelStage('guard');
         setFlywheelBlocked(!res.ok);
-        setEvoMessage(
-          res.ok
-            ? '双道上线前安全体检全部通过（映射合法 + 功耗/碳排双红线有效），允许一键热切上线 v1.1！'
-            : '安全体检未通过，请展开下方技术证据排查。',
-        );
+        setEvoMessage({
+          key: res.ok ? 'evo.msg.validatedPass' : 'evo.msg.validateFailed',
+        });
       } catch (err) {
-        setEvoMessage(`体检异常：${err instanceof Error ? err.message : String(err)}`);
+        setEvoMessage({
+          key: 'evo.msg.validateError',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setEvoBusy(false);
       }
@@ -1287,13 +1516,11 @@ export function App() {
       setEvoBusy(true);
       setEvoSwitching(true);
       setLastSwitchSeconds(null);
-      setEvoMessage('原业务库继续服务，查询层正在切换…');
+      setEvoMessage({ key: 'evo.msg.switchingLayer' });
       const t0 = performance.now();
       try {
         const res = await api.rollbackEvolution('v1.0');
         const sec = res.elapsed_s ?? (performance.now() - t0) / 1000;
-        const elapsedText =
-          sec < 0.1 ? `${Math.max(1, Math.round(sec * 1000))}ms` : `${sec.toFixed(1)} 秒`;
         setLastSwitchSeconds(sec);
         await refreshAuthoritativeSnapshot();
         refreshSideChannelsAsync({
@@ -1301,10 +1528,13 @@ export function App() {
           includeAudit: true,
           includeTelemetry: true,
         });
-        setEvoMessage('已无损切回语义版本 v1.0，原业务库全程不中断。');
-        showToast(`已无损切回 v1.0（实测耗时 ${elapsedText}）`);
+        setEvoMessage({ key: 'evo.msg.rolledBackV10' });
+        showToast({ key: 'toast.evoRolledBack', elapsedSeconds: sec });
       } catch (err) {
-        setEvoMessage(`切回失败：${err instanceof Error ? err.message : String(err)}`);
+        setEvoMessage({
+          key: 'evo.msg.rollbackFailed',
+          rawError: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         setEvoSwitching(false);
         setEvoBusy(false);
@@ -1330,8 +1560,9 @@ export function App() {
     ? tourState.flywheelStage
     : manualFlywheelStage;
 
-  const guideSyncKey = `${drawerOpen ? 1 : 0}:${drawerTab}:${auditOps.length}:${activeVersion}:${overview?.evolution.v11_generated ? 1 : 0}`;
+  const guideSyncKey = `${locale}:${drawerOpen ? 1 : 0}:${drawerTab}:${auditOps.length}:${activeVersion}:${overview?.evolution.v11_generated ? 1 : 0}`;
 
+  // Pass localeRef.current without listing `locale` in deps so locale toggles update 3D labels via FactoryStage.setLocale without re-triggering query replay
   const queryOverlay = useMemo(
     () =>
       buildQueryOverlay(
@@ -1340,6 +1571,7 @@ export function App() {
         overview?.orders ?? [],
         overview?.spare_parts ?? [],
         activeVersion,
+        localeRef.current,
       ),
     [vkgResult, overview?.assets, overview?.orders, overview?.spare_parts, activeVersion],
   );
@@ -1356,7 +1588,7 @@ export function App() {
     ) : null;
 
   const drawerOverlay = drawerOpen ? (
-    <aside className="workbench-drawer" data-tour-hide="" aria-label="业务指挥工作台">
+    <aside className="workbench-drawer" data-tour-hide="" aria-label={t('drawer.ariaLabel')}>
       <div className="drawer-tabs" role="tablist">
         <button
           type="button"
@@ -1365,7 +1597,7 @@ export function App() {
           className={`drawer-tab ${drawerTab === 'query' ? 'is-active' : ''}`}
           onClick={() => setDrawerTab('query')}
         >
-          业务洞察
+          {t('drawer.tabQuery')}
         </button>
         <button
           type="button"
@@ -1374,7 +1606,7 @@ export function App() {
           className={`drawer-tab ${drawerTab === 'kinetic' ? 'is-active' : ''}`}
           onClick={() => setDrawerTab('kinetic')}
         >
-          AI 处置与红线
+          {t('drawer.tabKinetic')}
         </button>
         <button
           type="button"
@@ -1383,7 +1615,7 @@ export function App() {
           className={`drawer-tab ${drawerTab === 'audit' ? 'is-active' : ''}`}
           onClick={() => setDrawerTab('audit')}
         >
-          操作追溯
+          {t('drawer.tabAudit')}
           {auditOps.length > 0 && <span className="tab-count">{auditOps.length}</span>}
         </button>
         <button
@@ -1393,7 +1625,7 @@ export function App() {
           className={`drawer-tab ${drawerTab === 'evolution' ? 'is-active' : ''}`}
           onClick={() => setDrawerTab('evolution')}
         >
-          动态扩展
+          {t('drawer.tabEvolution')}
         </button>
       </div>
 
@@ -1465,16 +1697,18 @@ export function App() {
 
       <div className="drawer-footer">
         <span className="drawer-foot-note">
-          {IS_STATIC_BROWSER_MODE ? STATIC_QUERY_MODE_LABEL : '跨系统实时虚拟查询 · 原库零搬家'}
+          {IS_STATIC_BROWSER_MODE
+            ? formatQueryModeLabel(RUNTIME_MODE, locale)
+            : t('drawer.footModeHttp')}
         </span>
         <button
           type="button"
           className="btn-ghost btn-xs"
           disabled={anyActionBusy}
           onClick={handleDemoReset}
-          title="复位业务状态至演练起点，完整保留操作追溯审计链"
+          title={t('drawer.resetTitle')}
         >
-          {resetBusy ? '复位中…' : '复位演练'}
+          {resetBusy ? t('topbar.resettingBtn') : t('topbar.resetBtn')}
         </button>
       </div>
     </aside>
@@ -1487,33 +1721,40 @@ export function App() {
       {/* Compact Executive Single-Row Top Bar */}
       <header className="compact-topbar">
         <div className="topbar-left">
-          <h1 className="topbar-title">智能制造产线 · 动态本体 AI 运维台</h1>
+          <a
+            className="topbar-btn portal-back-link"
+            href={portalHref}
+            title={t('common.portalBackTitle')}
+          >
+            {t('common.portalBackLabel')}
+          </a>
+          <h1 className="topbar-title">{t('topbar.title')}</h1>
           <div className="topbar-kpis">
             <span
               className={`kpi-pill ${(overview?.kpis.min_rul_hours ?? 99) < 24 ? 'is-danger' : 'is-warn'}`}
-              title="全厂最低设备预测剩余寿命"
+              title={t('topbar.kpiMinRulTitle')}
             >
-              最低设备剩余寿命{' '}
+              {t('topbar.kpiMinRulLabel')}{' '}
               <b>{overview ? `${overview.kpis.min_rul_hours.toFixed(1)}h` : '—'}</b>
             </span>
             <span
               className={`kpi-pill ${(overview?.kpis.orders_at_risk_count ?? 0) > 0 ? 'is-danger' : 'is-ok'}`}
-              title="当前因设备退化受威胁的在制客户交付订单数"
+              title={t('topbar.kpiAtRiskTitle')}
             >
-              受威胁交付订单{' '}
+              {t('topbar.kpiAtRiskLabel')}{' '}
               <b>
                 {overview
                   ? overview.kpis.orders_at_risk_count > 0
-                    ? `${overview.kpis.orders_at_risk_count} 单`
-                    : '全部安全'
+                    ? t('topbar.kpiAtRiskCount', { count: overview.kpis.orders_at_risk_count })
+                    : t('topbar.kpiAtRiskSafe')
                   : '—'}
               </b>
             </span>
             <span
               className={`kpi-pill ver-pill ${activeVersion === 'v1.1' ? 'is-v11' : ''}`}
-              title="当前生效的动态本体语义版本"
+              title={t('topbar.kpiVersionTitle')}
             >
-              本体版本 <b>{activeVersion}</b>
+              {t('topbar.kpiVersionLabel')} <b>{activeVersion}</b>
             </span>
           </div>
         </div>
@@ -1524,10 +1765,12 @@ export function App() {
             className={`topbar-btn tour-button ${tourState.active ? 'is-active' : ''}`}
             onClick={handleToggleTour}
           >
-            {tourState.active ? '退出剧本' : `导览剧本 (${scenarioCount})`}
+            {tourState.active
+              ? t('topbar.tourExit')
+              : t('topbar.tourCount', { count: scenarioCount })}
           </button>
 
-          <div className="view-seg" role="tablist" aria-label="三维视图切换">
+          <div className="view-seg" role="tablist" aria-label={t('topbar.viewAria')}>
             <button
               type="button"
               role="tab"
@@ -1535,7 +1778,7 @@ export function App() {
               className={`seg-btn ${view === 'physical' ? 'is-active' : ''}`}
               onClick={() => handleUserViewChange('physical')}
             >
-              3D 车间
+              {t('topbar.viewPhysical')}
             </button>
             <button
               type="button"
@@ -1544,7 +1787,7 @@ export function App() {
               className={`seg-btn ${view === 'layers' ? 'is-active' : ''}`}
               onClick={() => handleUserViewChange('layers')}
             >
-              架构分层
+              {t('topbar.viewLayers')}
             </button>
           </div>
 
@@ -1553,17 +1796,29 @@ export function App() {
             className="topbar-btn"
             disabled={anyActionBusy}
             onClick={handleDemoReset}
-            title="一键复位业务工况并完整保留审计追溯链"
+            title={t('topbar.resetBtnTitle')}
           >
-            {resetBusy ? '复位中…' : '复位演练'}
+            {resetBusy ? t('topbar.resettingBtn') : t('topbar.resetBtn')}
+          </button>
+
+          <button
+            type="button"
+            className="topbar-btn lang-toggle-btn"
+            data-lang-toggle
+            onClick={toggleLocale}
+            aria-label={toggleMeta.ariaLabel}
+            aria-pressed={toggleMeta.ariaPressed}
+          >
+            {toggleMeta.label}
           </button>
 
           <button
             type="button"
             className="topbar-btn"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            title={t('topbar.themeToggleTitle')}
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
           >
-            {theme === 'dark' ? '浅色' : '深色'}
+            {theme === 'dark' ? t('topbar.themeLight') : t('topbar.themeDark')}
           </button>
 
           <button
@@ -1571,7 +1826,7 @@ export function App() {
             className={`topbar-btn ${drawerOpen ? 'is-active' : ''}`}
             onClick={handleToggleDrawer}
           >
-            {drawerOpen ? '收起工作台' : '展开工作台'}
+            {drawerOpen ? t('topbar.drawerCollapse') : t('topbar.drawerExpand')}
           </button>
         </div>
       </header>
@@ -1587,6 +1842,7 @@ export function App() {
           orders={overview?.orders ?? []}
           parts={overview?.spare_parts ?? []}
           carbonMeters={overview?.carbon_meters ?? []}
+          vkgResult={vkgResult}
           queryOverlay={queryOverlay}
           queryReplayKey={queryReplayKey}
           hitAssets={vkgResult?.hit_assets ?? []}
@@ -1615,11 +1871,17 @@ export function App() {
           aria-live="polite"
         >
           {!runtimeInit.error && <span className="boot-spinner" aria-hidden="true" />}
-          <span>{runtimeInit.error ? `本地数据库初始化失败：${runtimeInit.error}` : runtimeInit.label}</span>
+          <span>
+            {runtimeInit.error
+              ? t('runtime.bootInitError', {
+                  error: formatRuntimeError(runtimeInit.error, locale) ?? runtimeInit.error,
+                })
+              : t(RUNTIME_STAGE_KEYS[runtimeInit.stage] ?? 'runtime.idle')}
+          </span>
         </div>
       )}
 
-      {toast && <div className="toast-banner">{toast}</div>}
+      {toast && <div className="toast-banner">{renderToastNotice(toast, locale)}</div>}
     </div>
   );
 }

@@ -2,9 +2,10 @@
  * Multi-track HTML5 Canvas telemetry chart inspired by VKG-Is-All-You-Need @ 9b4614b
  * (`src/scripts/turbine/chart.ts`). Plots Spindle Vibration RMS, Stator Winding Temp,
  * and Remaining Useful Life (RUL) with threshold bands, shock markers, hover crosshair,
- * and automatic Dark/Light theme palette updates.
+ * and automatic Dark/Light theme + zh/en locale updates.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocale } from '../i18n/useLocale';
 import type { TelemetryPoint } from '../types';
 
 interface Props {
@@ -24,44 +25,48 @@ interface TrackDef {
   maxVal: number;
 }
 
-const TRACKS: TrackDef[] = [
-  {
-    label: '主轴振动 RMS',
-    unit: 'mm/s',
-    key: 'spindle_vib_rms_mms',
-    colorVar: '--accent',
-    threshold: 7.5,
-    thresholdLabel: '越限 7.5',
-    minVal: 0,
-    maxVal: 11,
-  },
-  {
-    label: '定子绕组温度',
-    unit: '°C',
-    key: 'stator_temp_c',
-    colorVar: '--warn',
-    threshold: 90,
-    thresholdLabel: '告警 90°C',
-    minVal: 30,
-    maxVal: 108,
-  },
-  {
-    label: '预测 RUL 寿命',
-    unit: 'h',
-    key: 'rul_hours',
-    colorVar: '--ok',
-    threshold: 24,
-    thresholdLabel: '红线 24h',
-    belowIsBad: true,
-    minVal: 0,
-    maxVal: 340,
-  },
-];
-
 export function TelemetryChart({ series, theme }: Props) {
+  const { locale, t } = useLocale();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const tracks = useMemo<TrackDef[]>(
+    () => [
+      {
+        label: t('chart.trackVibLabel'),
+        unit: 'mm/s',
+        key: 'spindle_vib_rms_mms',
+        colorVar: '--accent',
+        threshold: 7.5,
+        thresholdLabel: t('chart.trackVibThreshold'),
+        minVal: 0,
+        maxVal: 11,
+      },
+      {
+        label: t('chart.trackTempLabel'),
+        unit: '°C',
+        key: 'stator_temp_c',
+        colorVar: '--warn',
+        threshold: 90,
+        thresholdLabel: t('chart.trackTempThreshold'),
+        minVal: 30,
+        maxVal: 108,
+      },
+      {
+        label: t('chart.trackRulLabel'),
+        unit: 'h',
+        key: 'rul_hours',
+        colorVar: '--ok',
+        threshold: 24,
+        thresholdLabel: t('chart.trackRulThreshold'),
+        belowIsBad: true,
+        minVal: 0,
+        maxVal: 340,
+      },
+    ],
+    [t],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -94,12 +99,12 @@ export function TelemetryChart({ series, theme }: Props) {
 
       const pad = { left: 42, right: 12, top: 18, bottom: 18 };
       const gap = 20;
-      const trackH = (h - pad.top - pad.bottom - gap * (TRACKS.length - 1)) / TRACKS.length;
+      const trackH = (h - pad.top - pad.bottom - gap * (tracks.length - 1)) / tracks.length;
       const plotW = Math.max(10, w - pad.left - pad.right);
       const xAt = (i: number) =>
         pad.left + (i / Math.max(1, series.length - 1)) * plotW;
 
-      TRACKS.forEach((tr, ti) => {
+      tracks.forEach((tr, ti) => {
         const top = pad.top + ti * (trackH + gap);
         const vals = series.map((pt) => Number(pt[tr.key]));
         const dynMax = Math.max(tr.maxVal, ...vals) * 1.05;
@@ -195,7 +200,7 @@ export function TelemetryChart({ series, theme }: Props) {
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [series, theme, hoverIdx]);
+  }, [series, theme, hoverIdx, tracks, locale]);
 
   const handleMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!canvasRef.current || series.length === 0) return;
@@ -219,11 +224,16 @@ export function TelemetryChart({ series, theme }: Props) {
       <div className="telemetry-chart-foot">
         {hovered ? (
           <span>
-            Step #{hovered.step_index} · Vib {hovered.spindle_vib_rms_mms} mm/s · Temp{' '}
-            {hovered.stator_temp_c}°C · Load {hovered.load_pct}% · RUL {hovered.rul_hours}h
+            {t('chart.hoverReadout', {
+              step: hovered.step_index,
+              vib: hovered.spindle_vib_rms_mms,
+              temp: hovered.stator_temp_c,
+              load: hovered.load_pct,
+              rul: hovered.rul_hours,
+            })}
           </span>
         ) : (
-          <span>C-MAPSS / AI4I 确定性退化遥测曲线（悬停查看单步读数 · 共 {series.length} 步）</span>
+          <span>{t('chart.footDefault', { count: series.length })}</span>
         )}
       </div>
     </div>

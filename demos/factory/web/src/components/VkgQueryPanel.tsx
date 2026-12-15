@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { IS_STATIC_BROWSER_MODE, STATIC_QUERY_MODE_LABEL } from '../api';
+import { IS_STATIC_BROWSER_MODE, RUNTIME_MODE } from '../api';
+import {
+  formatPresetMeta,
+  formatQueryCellValue,
+  formatQueryModeLabel,
+  formatRuntimeError,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { VkgPreset, VkgQueryResult } from '../types';
 
 interface Props {
@@ -18,14 +25,6 @@ interface Props {
 
 type CodeView = 'sql' | 'sparql' | 'iq';
 
-const PRESET_SHORT_NAMES: Record<string, string> = {
-  q1_closed_loop_risk: '风险闭环',
-  q2_bottleneck_ranking: '健康排行',
-  q3_aas_nameplate_history: '异常档案',
-  q4_zero_stock_parts: '断供预警',
-  q5_v11_carbon_footprint: 'ESG碳排',
-};
-
 export function VkgQueryPanel({
   presets,
   activeVersion,
@@ -39,16 +38,20 @@ export function VkgQueryPanel({
   onExecute,
   onFocusAsset,
 }: Props) {
+  const { locale, t } = useLocale();
   const [codeView, setCodeView] = useState<CodeView>('sql');
   const activePreset = presets.find((p) => p.id === selectedPresetId) ?? presets[0] ?? null;
+  const activePresetMeta = activePreset ? formatPresetMeta(activePreset, locale) : null;
+  const modeLabel = formatQueryModeLabel(RUNTIME_MODE, locale);
+  const displayError = formatRuntimeError(error, locale);
 
   return (
     <div className="vkg-panel">
       {/* Executive Business Question Selector */}
-      <div className="vkg-presets-pills" role="group" aria-label="业务洞察快捷提问">
+      <div className="vkg-presets-pills" role="group" aria-label={t('query.presetsAria')}>
         {presets.map((p, idx) => {
           const locked = p.requires_version === 'v1.1' && activeVersion !== 'v1.1';
-          const shortName = PRESET_SHORT_NAMES[p.id] ?? `问题 ${idx + 1}`;
+          const meta = formatPresetMeta(p, locale, idx);
           return (
             <button
               key={p.id}
@@ -56,19 +59,19 @@ export function VkgQueryPanel({
               className={`preset-pill ${selectedPresetId === p.id ? 'is-active' : ''} ${locked ? 'is-locked' : ''}`}
               data-tour-target={`preset-${p.id}`}
               onClick={() => onSelectPreset(p)}
-              title={locked ? '需先在「动态扩展」热切上线 v1.1 碳排扩展' : p.title}
+              title={locked ? t('query.presetLockedTitle') : meta.title}
             >
-              <span>{shortName}</span>
+              <span>{meta.shortName}</span>
               {p.requires_version === 'v1.1' && <em className="preset-v11-dot">v1.1</em>}
             </button>
           );
         })}
       </div>
 
-      {activePreset && (
+      {activePresetMeta && (
         <div className="preset-summary">
           <div className="preset-summary-head">
-            <div className="preset-summary-title">{activePreset.title}</div>
+            <div className="preset-summary-title">{activePresetMeta.title}</div>
             <button
               type="button"
               className="btn-primary btn-xs"
@@ -76,30 +79,35 @@ export function VkgQueryPanel({
               disabled={loading}
               onClick={() => onExecute(sparql)}
             >
-              {loading ? '联查中…' : '立即刷新'}
+              {loading ? t('query.queryingBtn') : t('query.refreshBtn')}
             </button>
           </div>
-          <div className="preset-summary-sub">{activePreset.description}</div>
+          <div className="preset-summary-sub">{activePresetMeta.description}</div>
         </div>
       )}
 
       {result && (
         <div className="exec-metric-strip">
           <span className="exec-chip">
-            命中记录 <b>{result.row_count}</b> 条
+            {t('query.metricHitsPrefix')}
+            <b>{result.row_count}</b>
+            {t('query.metricHitsSuffix')}
           </span>
           <span className="exec-chip">
-            跨系统耗时 <b>{Math.round(result.elapsed_ms)}ms</b>
+            {t('query.metricElapsedPrefix')}
+            <b>{Math.round(result.elapsed_ms)}ms</b>
           </span>
           <span className="exec-chip">
-            涉及库 <b>{result.involved_schemas.length}</b> 套
+            {t('query.metricSchemasPrefix')}
+            <b>{result.involved_schemas.length}</b>
+            {t('query.metricSchemasSuffix')}
           </span>
         </div>
       )}
 
       {result && result.hit_assets.length > 0 && (
         <div className="hit-assets-strip">
-          <span>定位关键设备（点击聚焦 3D）：</span>
+          <span>{t('query.hitAssetsLabel')}</span>
           {result.hit_assets.map((aid) => (
             <button
               key={aid}
@@ -113,18 +121,18 @@ export function VkgQueryPanel({
         </div>
       )}
 
-      {error && <div className="inline-alert is-danger">{error}</div>}
+      {displayError && <div className="inline-alert is-danger">{displayError}</div>}
 
       {/* Executive Live Query Result Table */}
       {result && (
         <div className="result-table-wrap">
           <div className="result-table-head">
             <span>
-              {result.query_mode_label || STATIC_QUERY_MODE_LABEL} · <code>{result.semantic_version}</code>
+              {modeLabel} · <code>{result.semantic_version}</code>
             </span>
           </div>
           {result.rows.length === 0 ? (
-            <div className="empty-hint">当前产线工况下无风险命中记录。</div>
+            <div className="empty-hint">{t('query.emptyHint')}</div>
           ) : (
             <div className="table-scroll">
               <table className="data-table compact">
@@ -139,7 +147,7 @@ export function VkgQueryPanel({
                   {result.rows.map((row, rIdx) => (
                     <tr key={rIdx}>
                       {result.columns.map((col) => (
-                        <td key={col}>{row[col] ?? '—'}</td>
+                        <td key={col}>{formatQueryCellValue(col, row[col], locale)}</td>
                       ))}
                     </tr>
                   ))}
@@ -153,14 +161,14 @@ export function VkgQueryPanel({
       {/* Collapsible Technical Evidence (SPARQL -> Ontop Reformulated SQL / IQ Plan) */}
       <details className="tech-evidence">
         <summary>
-          {IS_STATIC_BROWSER_MODE
-            ? '查看底层技术证据（预编译 Ontop 改写 SQL / IQ 计划 · PGlite 实时查库）'
-            : '查看底层技术证据（SPARQL → Ontop 改写 SQL / IQ 计划）'}
+          {IS_STATIC_BROWSER_MODE ? t('query.techEvidenceBrowser') : t('query.techEvidenceHttp')}
         </summary>
         <div className="tech-evidence-body">
           {IS_STATIC_BROWSER_MODE && (
             <div className="static-mode-hint">
-              当前模式：<strong>{STATIC_QUERY_MODE_LABEL}</strong>。所有 5 条预置 SPARQL 均由真实 Ontop 离线预编译改写并在浏览器 PGlite 多 Schema 库实时执行；自由编辑自定义 SPARQL 仅限 HTTP 后端模式（<code>VITE_RUNTIME_MODE=http</code>）。
+              {t('query.staticModeHintPrefix')}
+              <strong>{modeLabel}</strong>
+              {t('query.staticModeHintBody')}
             </div>
           )}
           <div className="code-box">
@@ -171,14 +179,14 @@ export function VkgQueryPanel({
                   className={`btn-xs ${codeView === 'sql' ? 'btn-primary' : 'btn-ghost'}`}
                   onClick={() => setCodeView('sql')}
                 >
-                  Ontop SQL
+                  {t('query.tabSql')}
                 </button>
                 <button
                   type="button"
                   className={`btn-xs ${codeView === 'sparql' ? 'btn-primary' : 'btn-ghost'}`}
                   onClick={() => setCodeView('sparql')}
                 >
-                  SPARQL 原文
+                  {t('query.tabSparql')}
                 </button>
                 {result?.ontop_iq_plan && (
                   <button
@@ -186,7 +194,7 @@ export function VkgQueryPanel({
                     className={`btn-xs ${codeView === 'iq' ? 'btn-primary' : 'btn-ghost'}`}
                     onClick={() => setCodeView('iq')}
                   >
-                    IQ 计划
+                    {t('query.tabIq')}
                   </button>
                 )}
               </div>
@@ -196,7 +204,7 @@ export function VkgQueryPanel({
                 disabled={loading}
                 onClick={() => onExecute(sparql)}
               >
-                {IS_STATIC_BROWSER_MODE ? '重跑预置查询' : '执行自定义 SPARQL'}
+                {IS_STATIC_BROWSER_MODE ? t('query.rerunPresetBtn') : t('query.runCustomBtn')}
               </button>
             </div>
 
@@ -208,11 +216,7 @@ export function VkgQueryPanel({
                 onChange={(e) => {
                   if (!IS_STATIC_BROWSER_MODE) onSparqlChange(e.target.value);
                 }}
-                title={
-                  IS_STATIC_BROWSER_MODE
-                    ? '静态零后端模式下 SPARQL 原文仅供查阅，自由编辑仅限 HTTP 后端模式'
-                    : undefined
-                }
+                title={IS_STATIC_BROWSER_MODE ? t('query.sparqlReadonlyTitle') : undefined}
                 spellCheck={false}
                 rows={8}
               />
@@ -222,17 +226,21 @@ export function VkgQueryPanel({
                   ? codeView === 'iq' && result.ontop_iq_plan
                     ? result.ontop_iq_plan
                     : result.rewritten_sql
-                  : '-- 点击上方业务问题或执行查询，实时展示 Ontop 改写的跨 Schema PostgreSQL SQL'}
+                  : t('query.sqlPlaceholder')}
               </pre>
             )}
 
             {result && (
               <div className="schema-foot">
                 <span className="metric-chip">
-                  {IS_STATIC_BROWSER_MODE ? '预编译改写' : `改写 ${result.reformulate_ms}ms`}
+                  {IS_STATIC_BROWSER_MODE
+                    ? t('query.chipPrecompiled')
+                    : t('query.chipReformulate', { ms: result.reformulate_ms })}
                 </span>
                 <span className="metric-chip">
-                  {IS_STATIC_BROWSER_MODE ? `PGlite 实查 ${result.sparql_ms}ms` : `查询 ${result.sparql_ms}ms`}
+                  {IS_STATIC_BROWSER_MODE
+                    ? t('query.chipPglite', { ms: result.sparql_ms })
+                    : t('query.chipQuery', { ms: result.sparql_ms })}
                 </span>
                 {result.involved_schemas.map((sc) => (
                   <code key={sc} className={`schema-tag schema-${sc}`}>

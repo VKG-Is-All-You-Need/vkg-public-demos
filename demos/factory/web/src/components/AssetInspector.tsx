@@ -1,4 +1,11 @@
 import { useState } from 'react';
+import type { FactoryMessageKey } from '../i18n/dict';
+import {
+  formatAssetName,
+  formatRiskLabel,
+  formatSubmodelElementValue,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { AssetTelemetryResponse, FactoryAsset } from '../types';
 import { TelemetryChart } from './TelemetryChart';
 
@@ -10,15 +17,8 @@ interface Props {
   onClose: () => void;
 }
 
-const SUBMODEL_LABELS: Record<string, string> = {
-  DigitalNameplate: '数字铭牌',
-  TechnicalData: '技术参数',
-  MaintenanceSubmodel: '维保模型',
-  OperationalData: '运行遥测',
-  CarbonFootprintSubmodel: 'ESG碳足迹',
-};
-
 export function AssetInspector({ asset, telemetry, theme, loading, onClose }: Props) {
+  const { locale, t } = useLocale();
   const [activeSm, setActiveSm] = useState<string>('DigitalNameplate');
 
   if (!asset) return null;
@@ -34,34 +34,41 @@ export function AssetInspector({ asset, telemetry, theme, loading, onClose }: Pr
       : asset.risk_level.toLowerCase();
 
   return (
-    <aside className="floating-detail-card" data-tour-hide="" aria-label="设备实时工况与档案">
+    <aside
+      className="floating-detail-card"
+      data-tour-hide=""
+      aria-label={t('inspector.ariaLabel')}
+    >
       <div className="detail-card-head">
         <div className="detail-kicker-row">
           <span className="detail-kicker">
             {asset.line_id} · {asset.station_code}
           </span>
           <span className={`risk-badge risk-${riskCls}`}>
-            {asset.status === 'MAINTENANCE_SCHEDULED' ? '维保已排' : asset.risk_level}
+            {formatRiskLabel(asset.risk_level, asset.status, locale)}
           </span>
         </div>
         <button
           type="button"
           className="detail-close-btn"
           onClick={onClose}
-          aria-label="关闭设备详情卡"
+          aria-label={t('inspector.closeAria')}
         >
           ×
         </button>
       </div>
 
-      <h3 className="detail-title">{asset.asset_name}</h3>
+      <h3 className="detail-title">{formatAssetName(asset, locale)}</h3>
       <div className="inspector-aas-id" title={asset.aas_id}>
-        制造商：{asset.manufacturer} · 档案 <code>{asset.aas_file_name}</code>
+        {t('inspector.manufacturerLabel')}
+        {asset.manufacturer}
+        {t('inspector.archiveLabel')}
+        <code>{asset.aas_file_name}</code>
       </div>
 
       <div className="inspector-metrics">
         <div className="im-box">
-          <span>预测剩余寿命</span>
+          <span>{t('inspector.metricRul')}</span>
           <strong
             className={
               asset.rul_hours < 24 ? 'txt-danger' : asset.rul_hours < 90 ? 'txt-warn' : 'txt-ok'
@@ -71,19 +78,19 @@ export function AssetInspector({ asset, telemetry, theme, loading, onClose }: Pr
           </strong>
         </div>
         <div className="im-box">
-          <span>主轴振动</span>
+          <span>{t('inspector.metricVib')}</span>
           <strong className={asset.spindle_vib_rms_mms >= 7.5 ? 'txt-danger' : ''}>
             {asset.spindle_vib_rms_mms.toFixed(2)} mm/s
           </strong>
         </div>
         <div className="im-box">
-          <span>绕组温度</span>
+          <span>{t('inspector.metricTemp')}</span>
           <strong className={asset.stator_temp_c >= 90 ? 'txt-danger' : ''}>
             {asset.stator_temp_c.toFixed(1)} °C
           </strong>
         </div>
         <div className="im-box">
-          <span>综合健康度</span>
+          <span>{t('inspector.metricHealth')}</span>
           <strong>{asset.health_index.toFixed(1)}%</strong>
         </div>
       </div>
@@ -91,27 +98,31 @@ export function AssetInspector({ asset, telemetry, theme, loading, onClose }: Pr
       {/* Live Multi-Track Canvas Telemetry Chart */}
       <div className="inspector-section">
         <div className="section-mini-title">
-          <span>实时退化趋势（振动 / 温度 / 剩余寿命）</span>
-          {loading && <span className="muted-tiny">刷新中…</span>}
+          <span>{t('inspector.trendTitle')}</span>
+          {loading && <span className="muted-tiny">{t('inspector.refreshing')}</span>}
         </div>
         <TelemetryChart series={telemetry?.series ?? []} theme={theme} />
       </div>
 
       {/* Collapsible BaSyx IEC 63278 AAS v3 Submodels */}
       <details className="tech-evidence">
-        <summary>查看底层技术证据（BaSyx IEC 63278 AAS 子模型原文）</summary>
+        <summary>{t('inspector.techEvidenceSummary')}</summary>
         <div className="tech-evidence-body aas-section">
           <div className="sm-tabs">
-            {submodelKeys.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`sm-tab ${currentSmKey === k ? 'is-active' : ''} ${k === 'CarbonFootprintSubmodel' ? 'is-v11' : ''}`}
-                onClick={() => setActiveSm(k)}
-              >
-                {SUBMODEL_LABELS[k] ?? k}
-              </button>
-            ))}
+            {submodelKeys.map((k) => {
+              const smKey = `inspector.sm.${k}` as FactoryMessageKey;
+              const translatedSm = t(smKey);
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  className={`sm-tab ${currentSmKey === k ? 'is-active' : ''} ${k === 'CarbonFootprintSubmodel' ? 'is-v11' : ''}`}
+                  onClick={() => setActiveSm(k)}
+                >
+                  {translatedSm !== smKey ? translatedSm : k}
+                </button>
+              );
+            })}
           </div>
           <div className="sm-props">
             {elements.map((el) => (
@@ -121,7 +132,14 @@ export function AssetInspector({ asset, telemetry, theme, loading, onClose }: Pr
                   {el.description && <small>{el.description}</small>}
                 </div>
                 <div className="sm-prop-val">
-                  <strong>{el.element_value}</strong>
+                  <strong>
+                    {formatSubmodelElementValue(
+                      asset.asset_id,
+                      el.id_short,
+                      el.element_value,
+                      locale,
+                    )}
+                  </strong>
                   {el.unit && <span> {el.unit}</span>}
                 </div>
               </div>

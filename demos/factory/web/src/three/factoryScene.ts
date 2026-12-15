@@ -6,6 +6,8 @@
  *   X ∈ [-480, 480], Z ∈ [-340, 340], halfW = 510, halfD = 370, machine heights ≈ 32–74.
  */
 import * as THREE from 'three';
+import type { Locale } from 'vkg-i18n';
+import { formatLineName } from '../i18n/domain';
 import type { CarbonMeter, FactoryAsset, ProductionOrder, SparePart } from '../types';
 import {
   ASSET_WORLD_POS,
@@ -33,6 +35,7 @@ import type {
 export type ThemeMode = 'dark' | 'light';
 
 export interface FactorySceneCallbacks {
+  initialLocale?: Locale;
   onSelectAsset: (assetId: string) => void;
   onSelectWarehouse?: () => void;
   onPhase?: (phase: number) => void;
@@ -41,6 +44,16 @@ export interface FactorySceneCallbacks {
 
 export interface FactorySceneController {
   setTheme(mode: ThemeMode): void;
+  setLocale(
+    locale: Locale,
+    livePatch?: {
+      overlayLabelMaps?: {
+        entityLabels: Record<string, string>;
+        relationLabels: Record<string, string>;
+      };
+      tourMarker?: string | null;
+    },
+  ): void;
   getView(): VkgView;
   setView(view: VkgView, options?: VkgSetViewOptions): void;
   setInsets(insets: Partial<VkgInsets>): void;
@@ -153,6 +166,7 @@ export function createFactoryScene(
 
   const { scene, camera, controls } = stage;
   let currentMode: VkgMode = 'night';
+  let currentLocale: Locale = callbacks.initialLocale ?? 'zh';
   let currentView: VkgView = 'physical';
   let currentInsets: VkgInsets = { left: 24, right: 24, top: 64, bottom: 24 };
   let semanticVersion = 'v1.0';
@@ -231,10 +245,24 @@ export function createFactoryScene(
   scene.add(grid);
 
   const padConfigs = [
-    { id: 'L1', label: '产线 1 · 精密五轴与高速成型线', z: -185, color: 0x49bbdd },
-    { id: 'L2', label: '产线 2 · 柔性焊铣热处理与物流线', z: 185, color: 0xe3bd73 },
+    { id: 'L1', z: -185, color: 0x49bbdd },
+    { id: 'L2', z: 185, color: 0xe3bd73 },
   ];
 
+  const linePinHtml = (id: string) =>
+    `<span class="pin-line-tag">${escapeHtml(id)}</span><span>${escapeHtml(formatLineName(id, currentLocale))}</span>`;
+
+  const rackPinHtml = () =>
+    currentLocale === 'en'
+      ? `<span class="pin-rack-tag">ERP</span><span>Spare Parts AS/RS</span>`
+      : `<span class="pin-rack-tag">ERP</span><span>备件立库 AS/RS</span>`;
+
+  const techBayPinHtml = () =>
+    currentLocale === 'en'
+      ? `<span class="pin-rack-tag">ERP</span><span>Certified Tech Bay</span>`
+      : `<span class="pin-rack-tag">ERP</span><span>持证技师调度位</span>`;
+
+  const linePins: Array<{ id: string; pin: Pin }> = [];
   const lineCarbonRings: THREE.Mesh[] = [];
   for (const cfg of padConfigs) {
     const pMat = new THREE.MeshStandardMaterial({
@@ -294,12 +322,13 @@ export function createFactoryScene(
     scene.add(lRing);
     lineCarbonRings.push(lRing);
 
-    stage.addPin(
-      `<span class="pin-line-tag">${escapeHtml(cfg.id)}</span><span>${escapeHtml(cfg.label)}</span>`,
+    const linePin = stage.addPin(
+      linePinHtml(cfg.id),
       new THREE.Vector3(-425, 10, cfg.z - 76),
       'pin-line',
       'physical',
     );
+    linePins.push({ id: cfg.id, pin: linePin });
   }
 
   // Central AGV Illuminated Guide Rail Loop connecting Line 1, Line 2 & AS/RS Loading Bay
@@ -387,8 +416,8 @@ export function createFactoryScene(
   rackGroup.add(rackHitbox);
   pickables.push(rackHitbox);
 
-  stage.addPin(
-    `<span class="pin-rack-tag">ERP</span><span>备件立库 AS/RS</span>`,
+  const rackPin = stage.addPin(
+    rackPinHtml(),
     new THREE.Vector3(WAREHOUSE_WORLD_POS.x, 82, WAREHOUSE_WORLD_POS.z),
     'pin-rack',
     'physical',
@@ -439,8 +468,8 @@ export function createFactoryScene(
   );
   scene.add(techOutline);
 
-  stage.addPin(
-    `<span class="pin-rack-tag">ERP</span><span>持证技师调度位</span>`,
+  const techBayPin = stage.addPin(
+    techBayPinHtml(),
     new THREE.Vector3(TECH_BAY_WORLD_POS.x, 42, TECH_BAY_WORLD_POS.z),
     'pin-rack',
     'physical',
@@ -821,7 +850,7 @@ export function createFactoryScene(
   // ── 5. Mount Native Reusable 4-Layer VKG Engine (`vkgLayers.ts`) ───────────
   const engine: VkgLayerEngine = createVkgLayerEngine(
     stage,
-    buildFactoryVkgConfig(semanticVersion, currentMode, currentView),
+    buildFactoryVkgConfig(semanticVersion, currentMode, currentView, currentLocale),
     {
       onPhase: (phase) => callbacks.onPhase?.(phase),
       onInfo: (target) => {
@@ -911,13 +940,21 @@ export function createFactoryScene(
     const cm = semanticVersion === 'v1.1' ? latestCarbonMeters.get(asset.asset_id) : undefined;
     const carbonSuffix = cm ? ` · ${Number(cm.live_power_kw).toFixed(0)}kW` : '';
     const statusTag = isMitigated
-      ? '已排维护'
+      ? currentLocale === 'en'
+        ? 'Maint. Scheduled'
+        : '已排维护'
       : asset.risk_level === 'CRITICAL'
-        ? '高危'
+        ? currentLocale === 'en'
+          ? 'Critical'
+          : '高危'
         : hasReroutedOrder
-          ? '承接转产'
+          ? currentLocale === 'en'
+            ? 'Rerouted'
+            : '承接转产'
           : asset.backup_capable
-            ? 'L2备用'
+            ? currentLocale === 'en'
+              ? 'L2 Backup'
+              : 'L2备用'
             : '';
 
     rig.pin.element.innerHTML =
@@ -943,6 +980,7 @@ export function createFactoryScene(
       latestParts,
       semanticVersion,
       livePos,
+      currentLocale,
     );
     engine.select(chain);
   }
@@ -1153,6 +1191,46 @@ export function createFactoryScene(
   return {
     setTheme: applyTheme,
 
+    setLocale(nextLocale: Locale, livePatch) {
+      if (nextLocale === currentLocale && !livePatch) return;
+      currentLocale = nextLocale;
+      for (const lp of linePins) {
+        lp.pin.element.innerHTML = linePinHtml(lp.id);
+      }
+      rackPin.element.innerHTML = rackPinHtml();
+      techBayPin.element.innerHTML = techBayPinHtml();
+      for (const asset of latestAssets) {
+        const rig = rigs.get(asset.asset_id);
+        if (rig) updatePinContent(rig, asset);
+      }
+
+      const cfg = buildFactoryVkgConfig(semanticVersion, currentMode, currentView, currentLocale);
+      const rig = selectedTargetId ? rigs.get(selectedTargetId) : undefined;
+      const livePos = rig
+        ? { x: rig.root.position.x, z: rig.root.position.z }
+        : undefined;
+      const chain = buildSelectionChain(
+        selectedTargetId,
+        latestAssets,
+        latestOrders,
+        latestParts,
+        semanticVersion,
+        livePos,
+        currentLocale,
+      );
+
+      engine.refreshLabels({
+        locale: currentLocale,
+        layerLabels: cfg.layerLabels,
+        sources: cfg.sources,
+        classes: cfg.classes,
+        entityLabels: livePatch?.overlayLabelMaps?.entityLabels,
+        relationLabels: livePatch?.overlayLabelMaps?.relationLabels,
+        selectionLabel: chain?.label,
+        tourMarker: livePatch?.tourMarker,
+      });
+    },
+
     getView() {
       return currentView;
     },
@@ -1186,9 +1264,15 @@ export function createFactoryScene(
     setSemanticVersion(version: string) {
       if (version === semanticVersion) return;
       semanticVersion = version;
-      const nextCfg = buildFactoryVkgConfig(semanticVersion, currentMode, currentView);
+      const nextCfg = buildFactoryVkgConfig(
+        semanticVersion,
+        currentMode,
+        currentView,
+        currentLocale,
+      );
       // Incremental config update preserves currentInsets & planes while animating new v1.1 pillars/classes
       engine.updateConfig({
+        locale: nextCfg.locale,
         layerLabels: nextCfg.layerLabels,
         sources: nextCfg.sources,
         classes: nextCfg.classes,
