@@ -2300,7 +2300,7 @@ button.tour-mini-nav:disabled {
 
 .workbench-tabs button:hover { color: var(--ink); }
 .workbench-tabs button[aria-selected='true'] {
-  color: var(--ink);
+  color: var(--agent-teal);
   box-shadow: inset 0 -2px currentColor;
 }
 
@@ -2715,15 +2715,19 @@ button.tour-mini-nav:disabled {
 
 /* Agent Tab: Playbooks, Proposals, Trace, BYOK & Direct Tools */
 .city {
-  --agent-green: #5bf0b6;
+  --agent-teal: #77dbd2;
+  --agent-green: #72dfb3;
+  --agent-amber: #f7c16c;
   --agent-red: #ff97a8;
   --agent-blue: #94beff;
 }
 
 [data-theme='light'] .city {
-  --agent-green: #006444;
-  --agent-red: #ac1736;
-  --agent-blue: #224ead;
+  --agent-teal: #0f766e;
+  --agent-green: #04744f;
+  --agent-amber: #924c08;
+  --agent-red: #bb203d;
+  --agent-blue: #2158c9;
 }
 
 /* Keep technical context in the evidence drawers while a scenario is on screen. */
@@ -2745,12 +2749,17 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
   background: color-mix(in srgb, var(--surface) 97%, transparent);
 }
 
-.panel-queries:has([data-workbench-panel="agent"]:not([hidden])) .workbench-tabs {
-  flex: none;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  box-shadow: 0 -12px 0 4px var(--surface);
+/* Only the scenario body scrolls. Its clip edge stays below the tab underline. */
+@media (min-width: 1081px) {
+  .xp .panel-queries:has([data-workbench-panel="agent"]:not([hidden])) { overflow: clip; }
+  .workbench-tabs { flex: none; }
+  [data-workbench-panel="agent"] {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  [data-workbench-panel="agent"] > * { flex: none; }
+  [data-workbench-panel="agent"] .proposal-box { scroll-margin-top: 0; }
 }
 
 [data-workbench-panel="agent"] {
@@ -2778,6 +2787,11 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
   gap: 7px;
 }
 
+[data-playbook-btn="hospital_signal_opt"] { --scenario: var(--agent-teal); }
+[data-playbook-btn="emergency_bypass"] { --scenario: var(--agent-green); }
+[data-playbook-btn="stormwater_pump"] { --scenario: var(--agent-blue); }
+[data-playbook-btn="guardrail_block_hospital"] { --scenario: var(--agent-red); }
+
 .playbook-card {
   display: flex;
   align-items: center;
@@ -2794,13 +2808,13 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 }
 
 .playbook-card[aria-pressed="true"], .playbook-card:enabled:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
+  border-color: color-mix(in srgb, var(--scenario) 58%, var(--line));
+  background: color-mix(in srgb, var(--scenario) 6%, var(--surface));
 }
 
 .playbook-copy { min-width: 0; }
 .playbook-title { font-size: 14px; font-weight: 600; }
-.playbook-badge { display: none; }
+.playbook-badge { display: none; color: var(--scenario); }
 .playbook-desc {
   display: block;
   font-size: 12px;
@@ -2809,21 +2823,29 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 }
 .playbook-run {
   flex: none;
+  padding: 4px 9px;
+  border-radius: 999px;
   font-size: 12px;
-  font-weight: 550;
-  color: var(--ink-2);
+  font-weight: 600;
+  color: var(--scenario);
+  background: color-mix(in srgb, var(--scenario) 10%, var(--surface));
 }
-.playbook-card[aria-pressed="true"] .playbook-run { color: var(--accent-ink); }
-.playbook-card.is-danger[aria-pressed="true"] .playbook-run { color: var(--agent-red); }
+.playbook-card[aria-pressed="true"] .playbook-run {
+  background: color-mix(in srgb, var(--scenario) 16%, var(--surface));
+}
 
 .proposal-box {
-  --tone: var(--agent-green);
-  border-top: 1px solid var(--line);
-  padding: 6px 2px;
+  --tone: var(--agent-teal);
+  border: 1px solid color-mix(in srgb, var(--tone) 32%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tone) 6%, var(--surface));
+  padding: 10px;
   scroll-margin-block: 55px 12px;
 }
 
+.proposal-box.is-committed { --tone: var(--agent-green); }
 .proposal-box.is-blocked { --tone: var(--agent-red); }
+.proposal-box.is-undone { --tone: var(--ink-2); }
 
 @media (min-width: 1220px) {
   .xp .panel-queries:has([data-workbench-panel="agent"]:not([hidden])) {
@@ -2863,16 +2885,26 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 }
 .agent-stages .complete, .agent-stages .current { color: var(--ink-2); }
 .agent-stages span {
-  text-align: center;
-  color: var(--ink-2);
-  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  font-size: 11px;
+  font-weight: 650;
+  border-radius: 50%;
+  background: var(--surface-2);
 }
+.agent-stages .complete span {
+  color: var(--agent-teal);
+  background: color-mix(in srgb, currentColor 13%, var(--surface));
+}
+.agent-stages .complete:nth-child(n+3) span { color: var(--tone); }
 .agent-stages .complete:last-child b, .is-blocked .agent-stages .complete:nth-child(3) { color: var(--tone); }
 @media (max-width: 500px) {
   .xp .pins .pin-action { max-width: calc(100vw - 40px); white-space: normal; }
   .playbook-copy .playbook-title { font-size: 13px; }
 }
-.agent-stages .current span { background: var(--accent-ink); color: var(--surface); }
+.agent-stages .current span { background: var(--agent-teal); color: var(--surface); }
 @media (prefers-reduced-motion: no-preference) {
   .agent-stages .current { animation: agent-step 320ms ease-out; }
   @keyframes agent-step { from { opacity: 0.4; translate: 0 5px; } }
@@ -2961,7 +2993,17 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 }
 
 .proposal-actions [data-proposal-dismiss] { flex: none; padding-inline: 9px; }
-.proposal-actions [data-proposal-approve] { color: var(--surface); background: var(--ink); border-color: transparent; }
+.proposal-actions [data-proposal-approve] {
+  color: white;
+  background: #006c77;
+  border-color: transparent;
+}
+.is-blocked .proposal-actions [data-proposal-approve] { background: #be2342; }
+.proposal-actions [data-result-undo] {
+  color: var(--agent-amber);
+  border-color: color-mix(in srgb, currentColor 38%, var(--line));
+  background: color-mix(in srgb, currentColor 12%, var(--surface));
+}
 .proposal-actions button:enabled:hover { box-shadow: 0 0 0 2px var(--tone); }
 [data-result-evolve] { margin-top: 6px; color: var(--accent-ink); font-weight: 600; }
 

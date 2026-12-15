@@ -1157,6 +1157,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     for (const pane of workbenchPanes) {
       pane.hidden = pane.dataset.workbenchPanel !== tabId;
+      if (!pane.hidden) pane.scrollTop = 0;
     }
   };
 
