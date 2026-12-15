@@ -1,13 +1,28 @@
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverDemos } from './build-site.mjs';
+import {
+  ARCHITECTURE_BASE_NAME,
+  ARCHITECTURE_RELEASE_DIR,
+  ARCHITECTURE_RELEASE_FILES,
+  discoverDemos,
+} from './build-site.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SITE_DIST_DIR = path.join(REPO_ROOT, 'site-dist');
 const MAX_TRACKED_FILE_BYTES = 1_500_000;
+const MAX_ARCH_PNG_BYTES = 3 * 1024 * 1024;
+const MAX_ARCH_TOTAL_BYTES = 12 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const CJK_REGEX = /[\u4e00-\u9fff]/;
+
+const NAMED_FILE_BYTE_CAPS = new Map([
+  [`architecture/release/${ARCHITECTURE_BASE_NAME}-zh.png`, MAX_ARCH_PNG_BYTES],
+  [`architecture/release/${ARCHITECTURE_BASE_NAME}-en.png`, MAX_ARCH_PNG_BYTES],
+]);
 
 const BINARY_EXTS = new Set([
   '.wasm',
@@ -23,6 +38,7 @@ const BINARY_EXTS = new Set([
   '.webp',
   '.glb',
   '.ico',
+  '.pdf',
 ]);
 
 // Build patterns dynamically so this script does not trigger false positives on itself.
@@ -82,6 +98,156 @@ function scanTextFile(relLabel, fullPath, errors) {
   }
 }
 
+function sha256Buffer(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function verifySvgIntegrity(rel, buf, errors) {
+  const text = buf.toString('utf8');
+  if (text.startsWith('version https://git-lfs.github.com/spec/v1')) {
+    errors.push(`[hygiene] ${rel}: Git LFS pointer stub found instead of SVG artifact`);
+    return;
+  }
+  const svgTagMatch = text.match(/<svg\b[^>]*>/i);
+  if (!svgTagMatch) {
+    errors.push(`[hygiene] ${rel}: missing root <svg> element`);
+    return;
+  }
+  if (!/viewBox=["']0 0 1600 1320["']/.test(svgTagMatch[0])) {
+    errors.push(`[hygiene] ${rel}: expected viewBox="0 0 1600 1320" on <svg>`);
+  }
+  if (/<script\b/i.test(text)) {
+    errors.push(`[hygiene] ${rel}: forbidden <script> element inside SVG`);
+  }
+  if (/<foreignObject\b/i.test(text)) {
+    errors.push(`[hygiene] ${rel}: forbidden <foreignObject> element inside SVG`);
+  }
+  if (/file:\/\//i.test(text)) {
+    errors.push(`[hygiene] ${rel}: forbidden file:// URI inside SVG`);
+  }
+  const strippedXmlns = text.replace(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g, '');
+  if (/https?:\/\//i.test(strippedXmlns)) {
+    errors.push(`[hygiene] ${rel}: forbidden external http(s):// reference inside SVG`);
+  }
+  for (const m of text.matchAll(/url\(([^)]+)\)/g)) {
+    if (!/^#[-A-Za-z0-9_:]+$/.test(m[1].trim())) {
+      errors.push(`[hygiene] ${rel}: forbidden non-fragment url(${m[1]}) inside SVG`);
+    }
+  }
+  let inlineImages = 0;
+  for (const m of text.matchAll(/\b(?:xlink:)?href="([^"]*)"/g)) {
+    const val = m[1];
+    if (val.startsWith('#')) continue;
+    if (/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(val)) {
+      inlineImages += 1;
+      continue;
+    }
+    errors.push(`[hygiene] ${rel}: forbidden href="${val.slice(0, 60)}" inside SVG`);
+  }
+  if (inlineImages !== 7) {
+    errors.push(`[hygiene] ${rel}: expected 7 inline data:image/ assets, found ${inlineImages}`);
+  }
+  if (rel.endsWith('-en.svg') && CJK_REGEX.test(text)) {
+    errors.push(`[hygiene] ${rel}: English SVG contains untranslated CJK characters`);
+  }
+}
+
+function verifyArchitectureArtifacts(errors) {
+  const checksumsPath = path.join(REPO_ROOT, 'architecture', 'checksums.json');
+  if (!fs.existsSync(checksumsPath)) {
+    errors.push('[hygiene] missing architecture/checksums.json');
+    return;
+  }
+
+  let checksums;
+  try {
+    checksums = JSON.parse(fs.readFileSync(checksumsPath, 'utf8'));
+  } catch (err) {
+    errors.push(`[hygiene] invalid JSON in architecture/checksums.json: ${err.message}`);
+    return;
+  }
+
+  const requiredArtSlots = ['grid', 'netops', 'water', 'factory', 'city', 'ontology', 'hitl'];
+  for (const slot of requiredArtSlots) {
+    const rel = `architecture/src/art/${slot}.png`;
+    if (!checksums.sourceArt?.[rel]) {
+      errors.push(`[hygiene] architecture/checksums.json missing sourceArt entry for ${rel}`);
+    }
+  }
+
+  const allChecksumSections = [
+    ...(Object.entries(checksums.sourceArt || {})),
+    ...(Object.entries(checksums.sourceScripts || {})),
+    ...(Object.entries(checksums.release || {})),
+  ];
+  for (const [rel, meta] of allChecksumSections) {
+    const full = path.join(REPO_ROOT, rel);
+    if (!fs.existsSync(full)) {
+      errors.push(`[hygiene] architecture/checksums.json references missing file: ${rel}`);
+      continue;
+    }
+    const buf = fs.readFileSync(full);
+    if (buf.length !== meta.bytes) {
+      errors.push(`[hygiene] checksum byte mismatch for ${rel}: expected ${meta.bytes}, got ${buf.length}`);
+    }
+    const digest = sha256Buffer(buf);
+    if (digest !== meta.sha256) {
+      errors.push(`[hygiene] checksum sha256 mismatch for ${rel}: expected ${meta.sha256}, got ${digest}`);
+    }
+  }
+
+  let totalReleaseBytes = 0;
+  for (const filename of ARCHITECTURE_RELEASE_FILES) {
+    const rel = `architecture/release/${filename}`;
+    const full = path.join(ARCHITECTURE_RELEASE_DIR, filename);
+    if (!checksums.release?.[rel]) {
+      errors.push(`[hygiene] architecture/checksums.json missing release entry for ${rel}`);
+    }
+    if (!fs.existsSync(full)) {
+      errors.push(`[hygiene] missing required architecture release artifact: ${rel}`);
+      continue;
+    }
+    const buf = fs.readFileSync(full);
+    totalReleaseBytes += buf.length;
+    if (buf.subarray(0, 40).toString('utf8').startsWith('version https://git-lfs.github.com/spec/v1')) {
+      errors.push(`[hygiene] ${rel}: Git LFS pointer stub found`);
+      continue;
+    }
+
+    if (filename.endsWith('.png')) {
+      if (buf.length > MAX_ARCH_PNG_BYTES) {
+        errors.push(`[hygiene] ${rel}: exceeds PNG budget (${buf.length} > ${MAX_ARCH_PNG_BYTES})`);
+      }
+      if (!buf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+        errors.push(`[hygiene] ${rel}: invalid 8-byte PNG signature`);
+      } else if (buf.length >= 24) {
+        const w = buf.readUInt32BE(16);
+        const h = buf.readUInt32BE(20);
+        if (w !== 3200 || h !== 2640) {
+          errors.push(`[hygiene] ${rel}: expected 3200x2640 PNG, got ${w}x${h}`);
+        }
+      }
+    } else if (filename.endsWith('.pdf')) {
+      if (buf.length > MAX_TRACKED_FILE_BYTES) {
+        errors.push(`[hygiene] ${rel}: exceeds PDF budget (${buf.length} > ${MAX_TRACKED_FILE_BYTES})`);
+      }
+      if (buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
+        errors.push(`[hygiene] ${rel}: missing %PDF- header`);
+      }
+    } else if (filename.endsWith('.svg')) {
+      if (buf.length > MAX_TRACKED_FILE_BYTES) {
+        errors.push(`[hygiene] ${rel}: exceeds SVG budget (${buf.length} > ${MAX_TRACKED_FILE_BYTES})`);
+      }
+      verifySvgIntegrity(rel, buf, errors);
+    }
+  }
+
+  if (totalReleaseBytes > MAX_ARCH_TOTAL_BYTES) {
+    errors.push(`[hygiene] Combined architecture/release/ size exceeds ${MAX_ARCH_TOTAL_BYTES} B (${totalReleaseBytes} B)`);
+  }
+  console.log(`[verify-hygiene] Verified ${ARCHITECTURE_RELEASE_FILES.length} architecture release artifacts (${totalReleaseBytes} B).`);
+}
+
 function main() {
   const errors = [];
 
@@ -130,13 +296,16 @@ function main() {
     }
 
     const size = fs.statSync(full).size;
-    if (size > MAX_TRACKED_FILE_BYTES) {
-      errors.push(`[hygiene] File exceeds ${MAX_TRACKED_FILE_BYTES} bytes (${size} bytes): ${rel}`);
+    const sizeCap = NAMED_FILE_BYTE_CAPS.get(rel) ?? MAX_TRACKED_FILE_BYTES;
+    if (size > sizeCap) {
+      errors.push(`[hygiene] File exceeds ${sizeCap} bytes (${size} bytes): ${rel}`);
     }
 
     scanTextFile(rel, full, errors);
   }
   console.log(`[verify-hygiene] Scanned ${files.length} repository files.`);
+
+  verifyArchitectureArtifacts(errors);
 
   // 3. Scan site-dist/ if built
   if (fs.existsSync(SITE_DIST_DIR)) {
@@ -173,6 +342,22 @@ function main() {
       }
       if (/<(?:script|link)[^>]+(?:src|href)=["']https?:\/\//i.test(html)) {
         errors.push(`[hygiene] site-dist/${demo.slug}/index.html contains external CDN script/link`);
+      }
+    }
+
+    for (const filename of ARCHITECTURE_RELEASE_FILES) {
+      const relFile = path.join(ARCHITECTURE_RELEASE_DIR, filename);
+      const distFile = path.join(SITE_DIST_DIR, 'architecture', filename);
+      if (!fs.existsSync(distFile)) {
+        errors.push(`[hygiene] site-dist/architecture/${filename} is missing`);
+        continue;
+      }
+      if (fs.existsSync(relFile)) {
+        const relBuf = fs.readFileSync(relFile);
+        const distBuf = fs.readFileSync(distFile);
+        if (Buffer.compare(relBuf, distBuf) !== 0) {
+          errors.push(`[hygiene] site-dist/architecture/${filename} differs from architecture/release/${filename}`);
+        }
       }
     }
 

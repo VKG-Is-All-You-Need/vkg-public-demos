@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "dimensions": {
+    "svg": [
+      1600,
+      1320
+    ],
+    "png": [
+      3200,
+      2640
+    ]
+  },
+  "sourceArt": {
+    "architecture/src/art/grid.png": {
+      "sha256": "6e04c486cd002030bd587639cb4226bf54933927a46b7410d1e392ea70f2d539",
+      "bytes": 954452
+    },
+    "architecture/src/art/netops.png": {
+      "sha256": "6b8cf9e36fa74252239c5e0c5b0bdc61ca31d43ab72d360528a8820deb979248",
+      "bytes": 1103959
+    },
+    "architecture/src/art/water.png": {
+      "sha256": "69db9abce963c44282e6a15090dbbc51eb70b58ee91bd7f80d0de44b2dca2729",
+      "bytes": 936471
+    },
+    "architecture/src/art/factory.png": {
+      "sha256": "b2d6d988e505278c47933edf78759e5119c6bf63f13676c77f2e8a1ada0234eb",
+      "bytes": 853762
+    },
+    "architecture/src/art/city.png": {
+      "sha256": "4c16adae295b83cff6b7035f940d5c6351a7b550eb03c6fa74e4d6f2bb7573eb",
+      "bytes": 1140833
+    },
+    "architecture/src/art/ontology.png": {
+      "sha256": "65ef8ff17da74a1a88785d714ee7bf643a29588ec423a2f792770e8651dded3e",
+      "bytes": 437917
+    },
+    "architecture/src/art/hitl.png": {
+      "sha256": "86a67a7d314be0535e7a76e170613a6f1272314d0a37290cd45098e5ed70a745",
+      "bytes": 678712
+    }
+  },
+  "sourceScripts": {
+    "architecture/src/copy.mjs": {
+      "sha256": "2d08d7b53ebb2f79b2364981e4f29f745be4649964edf69344aba143493ee5e0",
+      "bytes": 13367
+    },
+    "architecture/src/render-svg.mjs": {
+      "sha256": "efb1ee154a80a19dbd1cbb7f8f94474fa1a54f0fc27a3112d941444538f12ed3",
+      "bytes": 34508
+    },
+    "scripts/export-architecture.mjs": {
+      "sha256": "ae7e7bb428268077448eb319c1978f58e5fdfe230a2065bbd1660f0762337882",
+      "bytes": 14668
+    }
+  },
+  "release": {
+    "architecture/release/vkg-dynamic-ontology-architecture-zh.svg": {
+      "sha256": "bbb2c8580806a50048c83bd894719ce38c55ccfdf143af27ed9713be725c2b73",
+      "bytes": 546480
+    },
+    "architecture/release/vkg-dynamic-ontology-architecture-zh.png": {
+      "sha256": "debb5e16129659f6820820cef3024f564b4fc3c99f24e5e53e03ae63612914a0",
+      "bytes": 2204864
+    },
+    "architecture/release/vkg-dynamic-ontology-architecture-zh.pdf": {
+      "sha256": "34c423dc8ef4c4a261bba4f89ed0d44f3369277a90fbe24b76ab4b8f5ef259b2",
+      "bytes": 1220195
+    },
+    "architecture/release/vkg-dynamic-ontology-architecture-en.svg": {
+      "sha256": "75a8d878574d4117640affb6ee8a3962049fe58c631d1be32d47b08147825b37",
+      "bytes": 546160
+    },
+    "architecture/release/vkg-dynamic-ontology-architecture-en.png": {
+      "sha256": "4cab9cd9f5dc1d8afb3d3829b195b2000aca7348bfb648432345de68f644607a",
+      "bytes": 2055595
+    },
+    "architecture/release/vkg-dynamic-ontology-architecture-en.pdf": {
+      "sha256": "90242383672212e1be6c3f5b4fbdcf36725893f7cdfc8702051a4673bb429048",
+      "bytes": 535078
+    }
+  }
+}

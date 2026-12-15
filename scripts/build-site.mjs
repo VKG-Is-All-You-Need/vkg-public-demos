@@ -10,6 +10,17 @@ const SITE_DIST_DIR = path.join(REPO_ROOT, 'site-dist');
 const VKG_I18N_BROWSER_ENTRY = path.join(REPO_ROOT, 'packages', 'vkg-i18n', 'src', 'index.js');
 const GITHUB_REPO_URL = 'https://github.com/VKG-Is-All-You-Need/vkg-public-demos';
 
+export const ARCHITECTURE_RELEASE_DIR = path.join(REPO_ROOT, 'architecture', 'release');
+export const ARCHITECTURE_BASE_NAME = 'vkg-dynamic-ontology-architecture';
+export const ARCHITECTURE_RELEASE_FILES = [
+  `${ARCHITECTURE_BASE_NAME}-zh.svg`,
+  `${ARCHITECTURE_BASE_NAME}-zh.png`,
+  `${ARCHITECTURE_BASE_NAME}-zh.pdf`,
+  `${ARCHITECTURE_BASE_NAME}-en.svg`,
+  `${ARCHITECTURE_BASE_NAME}-en.png`,
+  `${ARCHITECTURE_BASE_NAME}-en.pdf`,
+];
+
 const REQUIRED_TOP_FIELDS = ['slug', 'order', 'hasBackend', 'defaultMode', 'i18n'];
 const REQUIRED_LOCALE_STRING_FIELDS = ['title', 'subtitle', 'domain', 'description'];
 const REQUIRED_LOCALE_ARRAY_FIELDS = ['tags', 'engines', 'highlights'];
@@ -210,6 +221,16 @@ function buildPortalCopy(demoCount) {
       sectionTitle: `交互式工业场景（${demoCount}）`,
       sectionSubtitle:
         "支持任意子路径静态托管（`base: './'`）· 可选 `VITE_RUNTIME_MODE=http` Docker 后端栈",
+      archSectionTitle: '统一架构全景',
+      archSectionSubtitle:
+        '双路 VKG 语义访问 · 动态本体核心 · SHACL 护栏 · PROV-O 溯源 · 五大领域统一落地',
+      archPreviewTitle: '在新标签页打开高清矢量架构图（SVG）',
+      archPreviewAlt: '基于虚拟知识图谱的动态本体系统统一架构图（简体中文版）',
+      archCaption: '点击架构图可在新标签页全屏缩放查看矢量细节，或一键下载当前语言版本：',
+      archDownloadPng: '下载 PNG',
+      archDownloadSvg: '下载 SVG',
+      archDownloadPdf: '下载 PDF',
+      archFormatHint: 'PNG（高清演示）· SVG（矢量可编辑）· PDF（论文与打印）',
       standardsLabel: '语义标准与协议',
       enginesLabel: '浏览器引擎栈',
       modeWasm: '浏览器原生 WASM',
@@ -262,6 +283,16 @@ npm run build:site`,
       sectionTitle: `Interactive Scenarios (${demoCount})`,
       sectionSubtitle:
         "Static subpath-safe bundles (`base: './'`) · Optional `VITE_RUNTIME_MODE=http` Docker stack",
+      archSectionTitle: 'Unified Architecture Overview',
+      archSectionSubtitle:
+        'Dual VKG semantic access · Dynamic ontology core · SHACL guardrails · PROV-O lineage · 5 domain demos',
+      archPreviewTitle: 'Open full-resolution vector architecture diagram (SVG) in a new tab',
+      archPreviewAlt: 'Dynamic Ontology System Based on Virtual Knowledge Graphs — Unified Architecture Diagram (English)',
+      archCaption: 'Click the diagram to zoom full-screen in a new tab, or download the current language edition:',
+      archDownloadPng: 'Download PNG',
+      archDownloadSvg: 'Download SVG',
+      archDownloadPdf: 'Download PDF',
+      archFormatHint: 'PNG (Slides) · SVG (Editable Vector) · PDF (Print / LaTeX)',
       standardsLabel: 'Standards',
       enginesLabel: 'Browser Engines',
       modeWasm: 'Browser-Native WASM',
@@ -733,6 +764,118 @@ function renderPortalHtml(demos) {
         background: var(--bg-elev);
       }
 
+      .arch-showcase {
+        margin: 0.4rem 0 2.4rem;
+      }
+
+      .arch-card {
+        background: var(--bg-card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 1.1rem;
+        box-shadow: var(--shadow);
+      }
+
+      .arch-figure {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.95rem;
+      }
+
+      .arch-preview-link {
+        display: block;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #faf8f2;
+        border: 1px solid rgba(15, 23, 42, 0.14);
+        transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+      }
+
+      .arch-preview-link:hover {
+        transform: translateY(-1px);
+        border-color: var(--line-strong);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+      }
+
+      .arch-preview-img {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 1600 / 1320;
+      }
+
+      .arch-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.85rem 1.2rem;
+        padding: 0.25rem 0.2rem 0.1rem;
+      }
+
+      .arch-caption-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+      }
+
+      .arch-caption {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .arch-format-hint {
+        font-size: 0.8rem;
+        color: var(--ink-muted);
+      }
+
+      .arch-downloads {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.6rem;
+      }
+
+      .btn-arch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.42rem;
+        padding: 0.55rem 0.95rem;
+        border-radius: 10px;
+        border: 1px solid var(--line-strong);
+        background: var(--bg-elev);
+        color: var(--ink);
+        font-size: 0.85rem;
+        font-weight: 600;
+        text-decoration: none;
+        transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+      }
+
+      .btn-arch:hover {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        transform: translateY(-1px);
+      }
+
+      .btn-arch-primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #071018;
+        font-weight: 700;
+      }
+
+      .btn-arch-primary:hover {
+        background: var(--accent);
+        opacity: 0.92;
+      }
+
+      html[data-theme='light'] .btn-arch-primary {
+        color: #ffffff;
+      }
+
       .extend-card h3 {
         margin: 0 0 0.4rem;
         font-size: 1.08rem;
@@ -822,6 +965,74 @@ function renderPortalHtml(demos) {
 
         <div class="arch-strip">
 ${archHtml}
+        </div>
+      </section>
+
+      <section id="architecture-overview" class="arch-showcase" data-arch-section>
+        <div class="section-head">
+          <h2 id="arch-section-title">${escapeHtml(zhCopy.archSectionTitle)}</h2>
+          <p id="arch-section-subtitle">${escapeHtml(zhCopy.archSectionSubtitle)}</p>
+        </div>
+        <div class="arch-card">
+          <figure class="arch-figure">
+            <a
+              id="arch-preview-link"
+              class="arch-preview-link"
+              href="./architecture/${ARCHITECTURE_BASE_NAME}-zh.svg"
+              target="_blank"
+              rel="noreferrer"
+              title="${escapeHtml(zhCopy.archPreviewTitle)}"
+            >
+              <img
+                id="arch-preview-img"
+                class="arch-preview-img"
+                src="./architecture/${ARCHITECTURE_BASE_NAME}-zh.svg"
+                alt="${escapeHtml(zhCopy.archPreviewAlt)}"
+                width="1600"
+                height="1320"
+                loading="lazy"
+                decoding="async"
+              />
+            </a>
+            <figcaption class="arch-toolbar">
+              <div class="arch-caption-group">
+                <p id="arch-caption" class="arch-caption">${escapeHtml(zhCopy.archCaption)}</p>
+                <span id="arch-format-hint" class="arch-format-hint">${escapeHtml(zhCopy.archFormatHint)}</span>
+              </div>
+              <div class="arch-downloads">
+                <a
+                  id="arch-dl-png"
+                  class="btn-arch btn-arch-primary"
+                  data-arch-download="png"
+                  href="./architecture/${ARCHITECTURE_BASE_NAME}-zh.png"
+                  download="${ARCHITECTURE_BASE_NAME}-zh.png"
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5L8 10.5l3-3M3 13h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="btn-arch-label">${escapeHtml(zhCopy.archDownloadPng)}</span>
+                </a>
+                <a
+                  id="arch-dl-svg"
+                  class="btn-arch"
+                  data-arch-download="svg"
+                  href="./architecture/${ARCHITECTURE_BASE_NAME}-zh.svg"
+                  download="${ARCHITECTURE_BASE_NAME}-zh.svg"
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5L8 10.5l3-3M3 13h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="btn-arch-label">${escapeHtml(zhCopy.archDownloadSvg)}</span>
+                </a>
+                <a
+                  id="arch-dl-pdf"
+                  class="btn-arch"
+                  data-arch-download="pdf"
+                  href="./architecture/${ARCHITECTURE_BASE_NAME}-zh.pdf"
+                  download="${ARCHITECTURE_BASE_NAME}-zh.pdf"
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5L8 10.5l3-3M3 13h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="btn-arch-label">${escapeHtml(zhCopy.archDownloadPdf)}</span>
+                </a>
+              </div>
+            </figcaption>
+          </figure>
         </div>
       </section>
 
@@ -930,6 +1141,38 @@ ${archHtml}
         setText('hero-eyebrow', copy.eyebrow);
         setText('hero-title', copy.heroTitle);
         setInlineCodeText(document.getElementById('hero-lead'), copy.heroLead);
+        setText('arch-section-title', copy.archSectionTitle);
+        setText('arch-section-subtitle', copy.archSectionSubtitle);
+        setText('arch-caption', copy.archCaption);
+        setText('arch-format-hint', copy.archFormatHint);
+
+        const archLoc = locale === 'en' ? 'en' : 'zh';
+        const archStem = '${ARCHITECTURE_BASE_NAME}-' + archLoc;
+        const archPreviewLink = document.getElementById('arch-preview-link');
+        const archPreviewImg = document.getElementById('arch-preview-img');
+        if (archPreviewLink) {
+          archPreviewLink.setAttribute('href', './architecture/' + archStem + '.svg');
+          archPreviewLink.setAttribute('title', copy.archPreviewTitle);
+        }
+        if (archPreviewImg) {
+          archPreviewImg.setAttribute('src', './architecture/' + archStem + '.svg');
+          archPreviewImg.setAttribute('alt', copy.archPreviewAlt);
+        }
+        const archDownloadMap = [
+          ['arch-dl-png', 'png', copy.archDownloadPng],
+          ['arch-dl-svg', 'svg', copy.archDownloadSvg],
+          ['arch-dl-pdf', 'pdf', copy.archDownloadPdf],
+        ];
+        for (const [elId, ext, labelText] of archDownloadMap) {
+          const dlLink = document.getElementById(elId);
+          if (!dlLink) continue;
+          const fileName = archStem + '.' + ext;
+          dlLink.setAttribute('href', './architecture/' + fileName);
+          dlLink.setAttribute('download', fileName);
+          const lbl = dlLink.querySelector('.btn-arch-label');
+          if (lbl) lbl.textContent = labelText;
+        }
+
         setText('section-title', copy.sectionTitle);
         setInlineCodeText(document.getElementById('section-subtitle'), copy.sectionSubtitle);
         setText('extend-title', copy.extendTitle);
@@ -1067,6 +1310,17 @@ function main() {
   }
 
   fs.copyFileSync(VKG_I18N_BROWSER_ENTRY, path.join(SITE_DIST_DIR, 'vkg-i18n.js'));
+
+  const archOutDir = path.join(SITE_DIST_DIR, 'architecture');
+  fs.mkdirSync(archOutDir, { recursive: true });
+  for (const filename of ARCHITECTURE_RELEASE_FILES) {
+    const src = path.join(ARCHITECTURE_RELEASE_DIR, filename);
+    if (!fs.existsSync(src)) {
+      throw new Error(`Missing architecture release asset at ${src}`);
+    }
+    fs.copyFileSync(src, path.join(archOutDir, filename));
+  }
+
   fs.writeFileSync(path.join(SITE_DIST_DIR, '.nojekyll'), '', 'utf8');
   fs.writeFileSync(path.join(SITE_DIST_DIR, 'index.html'), renderPortalHtml(demos), 'utf8');
   fs.writeFileSync(path.join(SITE_DIST_DIR, 'demos.json'), JSON.stringify(demos, null, 2) + '\n', 'utf8');

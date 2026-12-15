@@ -22,6 +22,7 @@
     "test": "npm run test --workspaces --if-present",
     "build:demos": "node scripts/build-site.mjs --demos-only",
     "build:site": "node scripts/build-site.mjs",
+    "export:architecture": "node scripts/export-architecture.mjs",
     "preview:site": "node scripts/serve-site.mjs",
     "verify:hygiene": "node scripts/verify-hygiene.mjs",
     "verify:browser": "node scripts/verify-browser.mjs"

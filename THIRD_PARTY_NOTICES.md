@@ -22,6 +22,7 @@ Source code authored in this repository is licensed under the **Apache License, 
 | `@fontsource-variable/inter` | `5.3.0` / `^5.2.5` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops`, `demos/city` |
 | `@fontsource-variable/jetbrains-mono` | `5.3.0` / `^5.2.5` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops`, `demos/city` |
 | `@fontsource/instrument-serif` | `5.3.0` / `^5.2.5` | `SIL OFL-1.1` | <https://github.com/fontsource/font-files> | `demos/netops`, `demos/city` |
+| `Noto Sans` & `Noto Sans CJK SC` | System Font (`2020–2022`) | `SIL OFL-1.1` | <https://github.com/notofonts/noto-cjk> | `architecture/release/*.pdf` |
 
 ---
 
@@ -73,3 +74,9 @@ All 26 curated `.glb` 3D assets bundled under `demos/city/web/public/models/` ar
 
 - Runtime mesh decompression uses `MeshoptDecoder` (`meshoptimizer`, MIT License, Copyright (C) 2016–2026 Arseny Kapoulkine) bundled locally with `three/examples/jsm/libs/meshopt_decoder.module.js` (no external CDN requests).
 - Offline GLB optimization was performed outside the runtime bundle with `@gltf-transform/cli` (`4.3.0`), `meshoptimizer`, and `sharp`. See [PROVENANCE.md](PROVENANCE.md) for per-file SHA-256 checksums and optimization records.
+
+---
+
+## 5. Architecture Diagram Font Subsets (`architecture/release/`)
+
+The downloadable PDFs (`architecture/release/vkg-dynamic-ontology-architecture-{zh,en}.pdf`) embed subsets/outlines from **Noto Sans** and **Noto Sans CJK SC** (<https://github.com/notofonts/noto-cjk>), licensed under the **SIL Open Font License 1.1 (`SIL OFL-1.1`)**. The architecture diagram sources, trimmed illustrations, and exported SVG/PNG/PDF artifacts are otherwise licensed under **Apache-2.0** (see [PROVENANCE.md](PROVENANCE.md)).

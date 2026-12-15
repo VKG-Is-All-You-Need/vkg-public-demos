@@ -4,7 +4,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { discoverDemos } from './build-site.mjs';
+import { ARCHITECTURE_RELEASE_FILES, discoverDemos } from './build-site.mjs';
 import { startSiteServer } from './serve-site.mjs';
 
 const CJK_REGEX = /[\u4e00-\u9fff]/;
@@ -289,7 +289,10 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
   const demos = discoverDemos();
 
   // Context 1: Default Simplified Chinese -> live in-place switch zh -> en -> reload persistence
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    acceptDownloads: true,
+  });
   const page = await context.newPage();
   const mon = attachPageMonitors(page, expectedOrigin, { failOnAssetError: true });
 
@@ -318,8 +321,63 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
     }
     await saveScreenshot(page, screenshotsDir, 'portal-zh.png', 300);
 
+    // Verify default zh Architecture section preview & download links
+    await page.locator('#architecture-overview').scrollIntoViewIfNeeded();
+    await page.waitForFunction(
+      () => {
+        const img = document.getElementById('arch-preview-img');
+        return (
+          img &&
+          img.getAttribute('src')?.endsWith('vkg-dynamic-ontology-architecture-zh.svg') &&
+          img.complete &&
+          img.naturalWidth > 0 &&
+          img.naturalHeight > 0
+        );
+      },
+      null,
+      { timeout: 15_000 },
+    );
+    const zhArch = await page.evaluate(() => ({
+      title: document.getElementById('arch-section-title')?.textContent?.trim() || '',
+      previewHref: document.getElementById('arch-preview-link')?.getAttribute('href') || '',
+      pngHref: document.getElementById('arch-dl-png')?.getAttribute('href') || '',
+      pngDownload: document.getElementById('arch-dl-png')?.getAttribute('download') || '',
+      svgHref: document.getElementById('arch-dl-svg')?.getAttribute('href') || '',
+      svgDownload: document.getElementById('arch-dl-svg')?.getAttribute('download') || '',
+      pdfHref: document.getElementById('arch-dl-pdf')?.getAttribute('href') || '',
+      pdfDownload: document.getElementById('arch-dl-pdf')?.getAttribute('download') || '',
+    }));
+    if (
+      !zhArch.title.includes('统一架构全景') ||
+      zhArch.previewHref !== './architecture/vkg-dynamic-ontology-architecture-zh.svg' ||
+      zhArch.pngHref !== './architecture/vkg-dynamic-ontology-architecture-zh.png' ||
+      zhArch.pngDownload !== 'vkg-dynamic-ontology-architecture-zh.png' ||
+      zhArch.svgHref !== './architecture/vkg-dynamic-ontology-architecture-zh.svg' ||
+      zhArch.svgDownload !== 'vkg-dynamic-ontology-architecture-zh.svg' ||
+      zhArch.pdfHref !== './architecture/vkg-dynamic-ontology-architecture-zh.pdf' ||
+      zhArch.pdfDownload !== 'vkg-dynamic-ontology-architecture-zh.pdf'
+    ) {
+      throw new Error(`Portal zh architecture check failed: ${JSON.stringify(zhArch)}`);
+    }
+    if (screenshotsDir) {
+      fs.mkdirSync(screenshotsDir, { recursive: true });
+      await page.waitForTimeout(300);
+      const archZhShot = path.join(screenshotsDir, 'portal-arch-zh.png');
+      await page.locator('#architecture-overview').screenshot({ path: archZhShot });
+      console.log(`[verify-browser] saved screenshot -> ${archZhShot}`);
+    }
+    const [zhDl] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15_000 }),
+      page.locator('#arch-dl-png').click(),
+    ]);
+    if (zhDl.suggestedFilename() !== 'vkg-dynamic-ontology-architecture-zh.png') {
+      throw new Error(`Unexpected zh PNG download filename: ${zhDl.suggestedFilename()}`);
+    }
+    await zhDl.path().catch(() => {});
+
     // Live in-place switch zh -> en (zero page reload)
     await page.evaluate(() => {
+      window.scrollTo(0, 0);
       window.__I18N_INPLACE_MARKER__ = 'portal-alive';
     });
     mon.resetNavigationCounter();
@@ -329,6 +387,7 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
     if (mon.getNavigationCount() !== 0) {
       throw new Error(`Portal zh->en triggered ${mon.getNavigationCount()} page navigation(s)`);
     }
+    mon.stopNavigationCounter();
     for (const demo of demos) {
       await page.locator(`a[href="./${demo.slug}/?lang=en"]`).waitFor({ state: 'visible', timeout: 10_000 });
     }
@@ -359,8 +418,118 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
 
     await saveScreenshot(page, screenshotsDir, 'portal-en.png', 300);
 
+    // Verify in-place EN switch updated Architecture diagram & download links
+    await page.locator('#architecture-overview').scrollIntoViewIfNeeded();
+    await page.waitForFunction(
+      () => {
+        const img = document.getElementById('arch-preview-img');
+        return (
+          img &&
+          img.getAttribute('src')?.endsWith('vkg-dynamic-ontology-architecture-en.svg') &&
+          img.complete &&
+          img.naturalWidth > 0 &&
+          img.naturalHeight > 0
+        );
+      },
+      null,
+      { timeout: 15_000 },
+    );
+    const enArch = await page.evaluate(() => ({
+      sectionText: document.getElementById('architecture-overview')?.textContent || '',
+      title: document.getElementById('arch-section-title')?.textContent?.trim() || '',
+      previewHref: document.getElementById('arch-preview-link')?.getAttribute('href') || '',
+      previewAlt: document.getElementById('arch-preview-img')?.getAttribute('alt') || '',
+      pngHref: document.getElementById('arch-dl-png')?.getAttribute('href') || '',
+      pngDownload: document.getElementById('arch-dl-png')?.getAttribute('download') || '',
+      svgHref: document.getElementById('arch-dl-svg')?.getAttribute('href') || '',
+      svgDownload: document.getElementById('arch-dl-svg')?.getAttribute('download') || '',
+      pdfHref: document.getElementById('arch-dl-pdf')?.getAttribute('href') || '',
+      pdfDownload: document.getElementById('arch-dl-pdf')?.getAttribute('download') || '',
+    }));
+    if (
+      !enArch.title.includes('Unified Architecture Overview') ||
+      enArch.previewHref !== './architecture/vkg-dynamic-ontology-architecture-en.svg' ||
+      enArch.pngHref !== './architecture/vkg-dynamic-ontology-architecture-en.png' ||
+      enArch.pngDownload !== 'vkg-dynamic-ontology-architecture-en.png' ||
+      enArch.svgHref !== './architecture/vkg-dynamic-ontology-architecture-en.svg' ||
+      enArch.svgDownload !== 'vkg-dynamic-ontology-architecture-en.svg' ||
+      enArch.pdfHref !== './architecture/vkg-dynamic-ontology-architecture-en.pdf' ||
+      enArch.pdfDownload !== 'vkg-dynamic-ontology-architecture-en.pdf'
+    ) {
+      throw new Error(`Portal en architecture check failed: ${JSON.stringify(enArch)}`);
+    }
+    assertNoCjk('Portal EN architecture section', enArch.sectionText);
+    assertNoCjk('Portal EN architecture preview alt', enArch.previewAlt);
+    if (screenshotsDir) {
+      fs.mkdirSync(screenshotsDir, { recursive: true });
+      await page.waitForTimeout(300);
+      const archEnShot = path.join(screenshotsDir, 'portal-arch-en.png');
+      await page.locator('#architecture-overview').screenshot({ path: archEnShot });
+      console.log(`[verify-browser] saved screenshot -> ${archEnShot}`);
+    }
+    const [enDl] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15_000 }),
+      page.locator('#arch-dl-pdf').click(),
+    ]);
+    if (enDl.suggestedFilename() !== 'vkg-dynamic-ontology-architecture-en.pdf') {
+      throw new Error(`Unexpected en PDF download filename: ${enDl.suggestedFilename()}`);
+    }
+    await enDl.path().catch(() => {});
+
+    // Verify all 6 architecture download URLs return HTTP 200 with valid MIME & magic bytes
+    const archChecks = await page.evaluate(async (files) => {
+      const results = [];
+      for (const file of files) {
+        const res = await fetch(`./architecture/${file}`, { cache: 'no-store' });
+        const ct = res.headers.get('content-type') || '';
+        const buf = new Uint8Array(await res.arrayBuffer());
+        const headHex = Array.from(buf.slice(0, 8))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        let svgOk = null;
+        let svgViewBox = null;
+        if (file.endsWith('.svg')) {
+          const text = new TextDecoder().decode(buf);
+          const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+          svgOk = !doc.querySelector('parsererror') && doc.documentElement?.localName === 'svg';
+          svgViewBox = doc.documentElement?.getAttribute('viewBox') || '';
+        }
+        results.push({
+          file,
+          status: res.status,
+          ct,
+          bytes: buf.length,
+          headHex,
+          svgOk,
+          svgViewBox,
+        });
+      }
+      return results;
+    }, ARCHITECTURE_RELEASE_FILES);
+
+    for (const item of archChecks) {
+      if (item.status !== 200) {
+        throw new Error(`Architecture GET ${item.file} returned HTTP ${item.status}`);
+      }
+      if (item.file.endsWith('.png')) {
+        if (!item.ct.includes('image/png') || item.headHex !== '89504e470d0a1a0a') {
+          throw new Error(`Invalid PNG response for ${item.file}: ${JSON.stringify(item)}`);
+        }
+      } else if (item.file.endsWith('.svg')) {
+        if (!item.ct.includes('image/svg+xml') || !item.svgOk || item.svgViewBox !== '0 0 1600 1320') {
+          throw new Error(`Invalid SVG response for ${item.file}: ${JSON.stringify(item)}`);
+        }
+      } else if (item.file.endsWith('.pdf')) {
+        if (!item.ct.includes('application/pdf') || !item.headHex.startsWith('255044462d')) {
+          throw new Error(`Invalid PDF response for ${item.file}: ${JSON.stringify(item)}`);
+        }
+      }
+    }
+    console.log(
+      `[verify-browser] verified ${archChecks.length} architecture downloads (HTTP 200, MIME & magic OK)`,
+    );
+
     // Reload clean URL without ?lang= and verify localStorage persistence
-    mon.stopNavigationCounter();
     await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 30_000 });
     const reloadedLang = await page.evaluate(() => document.documentElement.lang);
     if (reloadedLang !== 'en') {
