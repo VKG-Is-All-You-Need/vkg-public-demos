@@ -63,19 +63,14 @@ All `.glb` assets under `demos/city/web/public/models/` were optimized offline f
 | `pedestrian-b` | `demos/city/web/public/models/characters/pedestrian-b.glb` | `mini-characters/Models/GLB format/character-female-a.glb` | [Mini Characters](https://kenney.nl/assets/mini-characters) | `CC0-1.0` | 269200 | 39660 | 924 | `3d1b9fee3589fd991c5964ee41232b18108f80bd6056427040fde3cf3feddc25` |
 | `pedestrian-c` | `demos/city/web/public/models/characters/pedestrian-c.glb` | `mini-characters/Models/GLB format/character-worker.glb` | [Mini Characters](https://kenney.nl/assets/mini-characters) | `CC0-1.0` | 260236 | 37880 | 893 | `6a2762687629227b8f0fa0c6d8ecd3dbbc5ac91fe86335ae6b6dd05dd91c317b` |
 
-## 5. Unified Architecture Diagram & AI-Illustrated Visual Assets (`architecture/`)
+## 5. Architecture Diagram & AI-Illustrated Visual Assets (`architecture/`)
 
-- **Architecture Diagram Layout & Generator (`architecture/src/{copy.mjs,render-svg.mjs}`, `scripts/export-architecture.mjs`)**: Authored for `vkg-public-demos` (v3 unified architecture specification) and released under **Apache-2.0**. Generates self-contained bilingual (`zh` / `en`) native SVGs (`1600×1320`), 2× Retina PNGs (`3200×2640`), and single-page vector PDFs under `architecture/release/`, with integrity digests tracked in `architecture/checksums.json`.
-- **AI-Generated Isometric Spot & Domain Illustrations (`7` PNGs under `architecture/src/art/`)**: Generated via **Nano Banana** (zero-text isometric architectural/industrial dioramas), cropped/trimmed with matching corner tones, sRGB-normalized without embedded ICC profiles, and offline-compressed to baseline sRGB JPEGs (`520px`–`600px` wide) when embedded inside the release SVGs. Included under **Apache-2.0** by repo maintainers.
+- **Architecture Diagram Layout & Generator (`architecture/src/{copy.mjs,render-svg.mjs}`, `scripts/export-architecture.mjs`)**: Authored for `vkg-public-demos` (16:9 v10 core architecture specification) and released under **Apache-2.0**. Generates self-contained bilingual (`zh` / `en`) native SVGs (`1600×900`), 2× Retina PNGs (`3200×1800`), and single-page 16:9 vector PDFs under `architecture/release/`, with integrity digests tracked in `architecture/checksums.json`.
+- **AI-Generated Isometric Spot Illustrations (`2` PNGs under `architecture/src/art/`)**: Generated via **Nano Banana** (zero-text isometric architectural diagrams), cropped/trimmed with matching corner tones, sRGB-normalized without embedded ICC profiles, and offline-compressed to baseline sRGB JPEGs (`600px` / `520px` wide) when embedded inside the release SVGs. Included under **Apache-2.0** by repo maintainers.
 
 | Slot | Repo Path | Diagram Placement | Corner Tone | Dimensions | Bytes | SHA-256 |
 | :--- | :--- | :--- | :--- | :--- | ---: | :--- |
-| `grid` | `architecture/src/art/grid.png` | Bottom showcase card #1 (Smart Grid) | `#F1F4F9` | `950×712` | 954452 | `6e04c486cd002030bd587639cb4226bf54933927a46b7410d1e392ea70f2d539` |
-| `netops` | `architecture/src/art/netops.png` | Bottom showcase card #2 (AI Fabric NetOps) | `#F0F3F8` | `1002×721` | 1103959 | `6b8cf9e36fa74252239c5e0c5b0bdc61ca31d43ab72d360528a8820deb979248` |
-| `water` | `architecture/src/art/water.png` | Bottom showcase card #3 (Urban Water) | `#F8F4E8` | `868×718` | 936471 | `69db9abce963c44282e6a15090dbbc51eb70b58ee91bd7f80d0de44b2dca2729` |
-| `factory` | `architecture/src/art/factory.png` | Bottom showcase card #4 (Smart Factory) | `#F2F5FA` | `926×636` | 853762 | `b2d6d988e505278c47933edf78759e5119c6bf63f13676c77f2e8a1ada0234eb` |
-| `city` | `architecture/src/art/city.png` | Bottom showcase card #5 (Smart City) | `#F1F8F1` | `1036×733` | 1140833 | `4c16adae295b83cff6b7035f940d5c6351a7b550eb03c6fa74e4d6f2bb7573eb` |
-| `ontology` | `architecture/src/art/ontology.png` | Zone 2 spot graphic (Objects · Links · Time) | `#F3FAF2` | `840×528` | 437917 | `65ef8ff17da74a1a88785d714ee7bf643a29588ec423a2f792770e8651dded3e` |
-| `hitl` | `architecture/src/art/hitl.png` | Zone 3 spot graphic (3D Twin & Human Approval) | `#FFFFFF` | `988×675` | 678712 | `86a67a7d314be0535e7a76e170613a6f1272314d0a37290cd45098e5ed70a745` |
+| `ontology` | `architecture/src/art/ontology.png` | Zone 2 spot graphic (Objects · Links · Time Series) | `#F3FAF2` | `840×528` | 437917 | `65ef8ff17da74a1a88785d714ee7bf643a29588ec423a2f792770e8651dded3e` |
+| `hitl` | `architecture/src/art/hitl.png` | Zone 3 spot graphic (Human-Agent Confirmation) | `#FFFFFF` | `988×675` | 678712 | `86a67a7d314be0535e7a76e170613a6f1272314d0a37290cd45098e5ed70a745` |
 
 See [`architecture/checksums.json`](architecture/checksums.json) and [`architecture/README.md`](architecture/README.md) for full SHA-256 verification records of all 6 release deliverables (`vkg-dynamic-ontology-architecture-{zh,en}.{svg,png,pdf}`).

@@ -223,9 +223,9 @@ function buildPortalCopy(demoCount) {
         "支持任意子路径静态托管（`base: './'`）· 可选 `VITE_RUNTIME_MODE=http` Docker 后端栈",
       archSectionTitle: '统一架构全景',
       archSectionSubtitle:
-        '双路 VKG 语义访问 · 动态本体核心 · SHACL 护栏 · PROV-O 溯源 · 五大领域统一落地',
+        'Ontop 虚拟访问（OWL 2 QL + R2RML）· 动态本体层 · W3C SHACL 约束校验 · AI Agent 人机协同 · W3C PROV-O 溯源',
       archPreviewTitle: '在新标签页打开高清矢量架构图（SVG）',
-      archPreviewAlt: '基于虚拟知识图谱的动态本体系统统一架构图（简体中文版）',
+      archPreviewAlt: '基于虚拟知识图谱的动态本体系统架构图（简体中文版）',
       archCaption: '点击架构图可在新标签页全屏缩放查看矢量细节，或一键下载当前语言版本：',
       archDownloadPng: '下载 PNG',
       archDownloadSvg: '下载 SVG',
@@ -285,9 +285,9 @@ npm run build:site`,
         "Static subpath-safe bundles (`base: './'`) · Optional `VITE_RUNTIME_MODE=http` Docker stack",
       archSectionTitle: 'Unified Architecture Overview',
       archSectionSubtitle:
-        'Dual VKG semantic access · Dynamic ontology core · SHACL guardrails · PROV-O lineage · 5 domain demos',
+        'Ontop Virtual Access (OWL 2 QL + R2RML) · Dynamic Ontology · W3C SHACL Validation · AI Agent & HITL · W3C PROV-O Provenance',
       archPreviewTitle: 'Open full-resolution vector architecture diagram (SVG) in a new tab',
-      archPreviewAlt: 'Dynamic Ontology System Based on Virtual Knowledge Graphs — Unified Architecture Diagram (English)',
+      archPreviewAlt: 'Dynamic Ontology System over Virtual Knowledge Graphs (English Architecture Diagram)',
       archCaption: 'Click the diagram to zoom full-screen in a new tab, or download the current language edition:',
       archDownloadPng: 'Download PNG',
       archDownloadSvg: 'Download SVG',
@@ -787,7 +787,7 @@ function renderPortalHtml(demos) {
         display: block;
         border-radius: 12px;
         overflow: hidden;
-        background: #faf8f2;
+        background: #ffffff;
         border: 1px solid rgba(15, 23, 42, 0.14);
         transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
       }
@@ -802,7 +802,7 @@ function renderPortalHtml(demos) {
         display: block;
         width: 100%;
         height: auto;
-        aspect-ratio: 1600 / 1320;
+        aspect-ratio: 1600 / 900;
       }
 
       .arch-toolbar {
@@ -989,7 +989,7 @@ ${archHtml}
                 src="./architecture/${ARCHITECTURE_BASE_NAME}-zh.svg"
                 alt="${escapeHtml(zhCopy.archPreviewAlt)}"
                 width="1600"
-                height="1320"
+                height="900"
                 loading="lazy"
                 decoding="async"
               />

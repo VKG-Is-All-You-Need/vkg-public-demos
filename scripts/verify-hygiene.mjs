@@ -57,6 +57,17 @@ const FORBIDDEN_TEXT_RULES = [
   { name: 'Private key block', regex: new RegExp(['-----BEGIN ', '(?:RSA |OPENSSH |EC )?PRIVATE KEY-----'].join('')) },
 ];
 
+const FORBIDDEN_ARCH_RULES = [
+  { name: 'old dual-path zh', regex: new RegExp(['双', '路'].join('')) },
+  { name: 'old dual-path en', regex: new RegExp(['Dual', '-Path'].join(''), 'i') },
+  { name: 'old five-ring zh', regex: new RegExp(['五', '环'].join('')) },
+  { name: 'old guardrail zh', regex: new RegExp(['护', '栏'].join('')) },
+  { name: 'old guardrail en', regex: new RegExp(['Guard', 'rail'].join(''), 'i') },
+  { name: 'old smart-city zh', regex: new RegExp(['智慧', '城市'].join('')) },
+  { name: 'old param-sql zh', regex: new RegExp(['参数化', '\\s*SQL'].join(''), 'i') },
+  { name: 'old circled numbers', regex: new RegExp('[\u2460-\u2464]') },
+];
+
 const FORBIDDEN_PATH_PREFIXES = ['node_modules/', 'site-dist/', '.runtime/'];
 const FORBIDDEN_PATH_SUFFIXES = ['.log', '.pid'];
 const FORBIDDEN_EXACT_NAMES = new Set(['.env', '.env.local', '.DS_Store']);
@@ -113,8 +124,8 @@ function verifySvgIntegrity(rel, buf, errors) {
     errors.push(`[hygiene] ${rel}: missing root <svg> element`);
     return;
   }
-  if (!/viewBox=["']0 0 1600 1320["']/.test(svgTagMatch[0])) {
-    errors.push(`[hygiene] ${rel}: expected viewBox="0 0 1600 1320" on <svg>`);
+  if (!/viewBox=["']0 0 1600 900["']/.test(svgTagMatch[0])) {
+    errors.push(`[hygiene] ${rel}: expected viewBox="0 0 1600 900" on <svg>`);
   }
   if (/<script\b/i.test(text)) {
     errors.push(`[hygiene] ${rel}: forbidden <script> element inside SVG`);
@@ -144,11 +155,20 @@ function verifySvgIntegrity(rel, buf, errors) {
     }
     errors.push(`[hygiene] ${rel}: forbidden href="${val.slice(0, 60)}" inside SVG`);
   }
-  if (inlineImages !== 7) {
-    errors.push(`[hygiene] ${rel}: expected 7 inline data:image/ assets, found ${inlineImages}`);
+  if (inlineImages !== 2) {
+    errors.push(`[hygiene] ${rel}: expected 2 inline data:image/ assets, found ${inlineImages}`);
+  }
+  for (const rule of FORBIDDEN_ARCH_RULES) {
+    const match = text.match(rule.regex);
+    if (match) {
+      errors.push(`[hygiene] ${rel}: matched forbidden architecture term (${rule.name}: ${match[0]})`);
+    }
   }
   if (rel.endsWith('-en.svg') && CJK_REGEX.test(text)) {
     errors.push(`[hygiene] ${rel}: English SVG contains untranslated CJK characters`);
+  }
+  if (rel.endsWith('-en.svg') && text.includes('\u2014')) {
+    errors.push(`[hygiene] ${rel}: English SVG contains forbidden em-dash`);
   }
 }
 
@@ -167,7 +187,16 @@ function verifyArchitectureArtifacts(errors) {
     return;
   }
 
-  const requiredArtSlots = ['grid', 'netops', 'water', 'factory', 'city', 'ontology', 'hitl'];
+  const svgDims = checksums.dimensions?.svg;
+  const pngDims = checksums.dimensions?.png;
+  if (!Array.isArray(svgDims) || svgDims[0] !== 1600 || svgDims[1] !== 900) {
+    errors.push(`[hygiene] architecture/checksums.json dimensions.svg must be [1600, 900], got ${JSON.stringify(svgDims)}`);
+  }
+  if (!Array.isArray(pngDims) || pngDims[0] !== 3200 || pngDims[1] !== 1800) {
+    errors.push(`[hygiene] architecture/checksums.json dimensions.png must be [3200, 1800], got ${JSON.stringify(pngDims)}`);
+  }
+
+  const requiredArtSlots = ['ontology', 'hitl'];
   for (const slot of requiredArtSlots) {
     const rel = `architecture/src/art/${slot}.png`;
     if (!checksums.sourceArt?.[rel]) {
@@ -223,8 +252,8 @@ function verifyArchitectureArtifacts(errors) {
       } else if (buf.length >= 24) {
         const w = buf.readUInt32BE(16);
         const h = buf.readUInt32BE(20);
-        if (w !== 3200 || h !== 2640) {
-          errors.push(`[hygiene] ${rel}: expected 3200x2640 PNG, got ${w}x${h}`);
+        if (w !== 3200 || h !== 1800) {
+          errors.push(`[hygiene] ${rel}: expected 3200x1800 PNG, got ${w}x${h}`);
         }
       }
     } else if (filename.endsWith('.pdf')) {
@@ -324,6 +353,47 @@ function main() {
       }
       if (/<(?:script|link)[^>]+(?:src|href)=["']https?:\/\//i.test(portalHtml)) {
         errors.push('[hygiene] site-dist/index.html contains external CDN script/link');
+      }
+      const archSectionMatch = portalHtml.match(/<section[^>]+id=["']architecture-overview["'][\s\S]*?<\/section>/);
+      if (!archSectionMatch) {
+        errors.push('[hygiene] site-dist/index.html missing #architecture-overview section');
+      } else {
+        for (const rule of FORBIDDEN_ARCH_RULES) {
+          const m = archSectionMatch[0].match(rule.regex);
+          if (m) {
+            errors.push(`[hygiene] site-dist/index.html #architecture-overview matched ${rule.name} (${m[0]})`);
+          }
+        }
+      }
+      const portalDataMatch = portalHtml.match(/<script id="vkg-portal-data" type="application\/json">([\s\S]*?)<\/script>/);
+      if (portalDataMatch) {
+        try {
+          const portalData = JSON.parse(portalDataMatch[1]);
+          for (const loc of ['zh', 'en']) {
+            const locCopy = portalData.copy?.[loc] || {};
+            const archFields = [
+              locCopy.archSectionTitle,
+              locCopy.archSectionSubtitle,
+              locCopy.archPreviewTitle,
+              locCopy.archPreviewAlt,
+              locCopy.archCaption,
+              locCopy.archFormatHint,
+            ]
+              .filter(Boolean)
+              .join('\n');
+            for (const rule of FORBIDDEN_ARCH_RULES) {
+              const m = archFields.match(rule.regex);
+              if (m) {
+                errors.push(`[hygiene] site-dist/index.html ${loc} arch copy matched ${rule.name} (${m[0]})`);
+              }
+            }
+            if (loc === 'en' && archFields.includes('\u2014')) {
+              errors.push('[hygiene] site-dist/index.html en arch copy contains forbidden em-dash');
+            }
+          }
+        } catch (err) {
+          errors.push(`[hygiene] site-dist/index.html invalid #vkg-portal-data JSON: ${err.message}`);
+        }
       }
     }
     if (!fs.existsSync(portalI18n)) {

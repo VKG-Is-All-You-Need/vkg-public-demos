@@ -334,25 +334,38 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
           img &&
           img.getAttribute('src')?.endsWith('vkg-dynamic-ontology-architecture-zh.svg') &&
           img.complete &&
-          img.naturalWidth > 0 &&
-          img.naturalHeight > 0
+          img.naturalWidth === 1600 &&
+          img.naturalHeight === 900
         );
       },
       null,
       { timeout: 15_000 },
     );
-    const zhArch = await page.evaluate(() => ({
-      title: document.getElementById('arch-section-title')?.textContent?.trim() || '',
-      previewHref: document.getElementById('arch-preview-link')?.getAttribute('href') || '',
-      pngHref: document.getElementById('arch-dl-png')?.getAttribute('href') || '',
-      pngDownload: document.getElementById('arch-dl-png')?.getAttribute('download') || '',
-      svgHref: document.getElementById('arch-dl-svg')?.getAttribute('href') || '',
-      svgDownload: document.getElementById('arch-dl-svg')?.getAttribute('download') || '',
-      pdfHref: document.getElementById('arch-dl-pdf')?.getAttribute('href') || '',
-      pdfDownload: document.getElementById('arch-dl-pdf')?.getAttribute('download') || '',
-    }));
+    const zhArch = await page.evaluate(() => {
+      const img = document.getElementById('arch-preview-img');
+      return {
+        sectionText: document.getElementById('architecture-overview')?.textContent || '',
+        title: document.getElementById('arch-section-title')?.textContent?.trim() || '',
+        subtitle: document.getElementById('arch-section-subtitle')?.textContent?.trim() || '',
+        previewAlt: img?.getAttribute('alt') || '',
+        naturalWidth: img?.naturalWidth || 0,
+        naturalHeight: img?.naturalHeight || 0,
+        previewHref: document.getElementById('arch-preview-link')?.getAttribute('href') || '',
+        pngHref: document.getElementById('arch-dl-png')?.getAttribute('href') || '',
+        pngDownload: document.getElementById('arch-dl-png')?.getAttribute('download') || '',
+        svgHref: document.getElementById('arch-dl-svg')?.getAttribute('href') || '',
+        svgDownload: document.getElementById('arch-dl-svg')?.getAttribute('download') || '',
+        pdfHref: document.getElementById('arch-dl-pdf')?.getAttribute('href') || '',
+        pdfDownload: document.getElementById('arch-dl-pdf')?.getAttribute('download') || '',
+      };
+    });
     if (
       !zhArch.title.includes('统一架构全景') ||
+      !zhArch.subtitle.includes('Ontop 虚拟访问') ||
+      !zhArch.subtitle.includes('W3C SHACL 约束校验') ||
+      zhArch.naturalWidth !== 1600 ||
+      zhArch.naturalHeight !== 900 ||
+      /(?:双路|护栏|五环|智慧城市|五大领域|参数化\s*SQL)/.test(`${zhArch.sectionText}\n${zhArch.previewAlt}`) ||
       zhArch.previewHref !== './architecture/vkg-dynamic-ontology-architecture-zh.svg' ||
       zhArch.pngHref !== './architecture/vkg-dynamic-ontology-architecture-zh.png' ||
       zhArch.pngDownload !== 'vkg-dynamic-ontology-architecture-zh.png' ||
@@ -431,27 +444,38 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
           img &&
           img.getAttribute('src')?.endsWith('vkg-dynamic-ontology-architecture-en.svg') &&
           img.complete &&
-          img.naturalWidth > 0 &&
-          img.naturalHeight > 0
+          img.naturalWidth === 1600 &&
+          img.naturalHeight === 900
         );
       },
       null,
       { timeout: 15_000 },
     );
-    const enArch = await page.evaluate(() => ({
-      sectionText: document.getElementById('architecture-overview')?.textContent || '',
-      title: document.getElementById('arch-section-title')?.textContent?.trim() || '',
-      previewHref: document.getElementById('arch-preview-link')?.getAttribute('href') || '',
-      previewAlt: document.getElementById('arch-preview-img')?.getAttribute('alt') || '',
-      pngHref: document.getElementById('arch-dl-png')?.getAttribute('href') || '',
-      pngDownload: document.getElementById('arch-dl-png')?.getAttribute('download') || '',
-      svgHref: document.getElementById('arch-dl-svg')?.getAttribute('href') || '',
-      svgDownload: document.getElementById('arch-dl-svg')?.getAttribute('download') || '',
-      pdfHref: document.getElementById('arch-dl-pdf')?.getAttribute('href') || '',
-      pdfDownload: document.getElementById('arch-dl-pdf')?.getAttribute('download') || '',
-    }));
+    const enArch = await page.evaluate(() => {
+      const img = document.getElementById('arch-preview-img');
+      return {
+        sectionText: document.getElementById('architecture-overview')?.textContent || '',
+        title: document.getElementById('arch-section-title')?.textContent?.trim() || '',
+        subtitle: document.getElementById('arch-section-subtitle')?.textContent?.trim() || '',
+        previewHref: document.getElementById('arch-preview-link')?.getAttribute('href') || '',
+        previewAlt: img?.getAttribute('alt') || '',
+        naturalWidth: img?.naturalWidth || 0,
+        naturalHeight: img?.naturalHeight || 0,
+        pngHref: document.getElementById('arch-dl-png')?.getAttribute('href') || '',
+        pngDownload: document.getElementById('arch-dl-png')?.getAttribute('download') || '',
+        svgHref: document.getElementById('arch-dl-svg')?.getAttribute('href') || '',
+        svgDownload: document.getElementById('arch-dl-svg')?.getAttribute('download') || '',
+        pdfHref: document.getElementById('arch-dl-pdf')?.getAttribute('href') || '',
+        pdfDownload: document.getElementById('arch-dl-pdf')?.getAttribute('download') || '',
+      };
+    });
     if (
       !enArch.title.includes('Unified Architecture Overview') ||
+      !enArch.subtitle.includes('Ontop Virtual Access') ||
+      !enArch.subtitle.includes('W3C SHACL Validation') ||
+      enArch.naturalWidth !== 1600 ||
+      enArch.naturalHeight !== 900 ||
+      /(?:Dual-Path|Guardrail|5 domain|\u2014)/i.test(`${enArch.sectionText}\n${enArch.previewAlt}`) ||
       enArch.previewHref !== './architecture/vkg-dynamic-ontology-architecture-en.svg' ||
       enArch.pngHref !== './architecture/vkg-dynamic-ontology-architecture-en.png' ||
       enArch.pngDownload !== 'vkg-dynamic-ontology-architecture-en.png' ||
@@ -492,7 +516,13 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
           .join('');
         let svgOk = null;
         let svgViewBox = null;
-        if (file.endsWith('.svg')) {
+        let pngWidth = null;
+        let pngHeight = null;
+        if (file.endsWith('.png') && buf.length >= 24) {
+          const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+          pngWidth = dv.getUint32(16);
+          pngHeight = dv.getUint32(20);
+        } else if (file.endsWith('.svg')) {
           const text = new TextDecoder().decode(buf);
           const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
           svgOk = !doc.querySelector('parsererror') && doc.documentElement?.localName === 'svg';
@@ -504,6 +534,8 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
           ct,
           bytes: buf.length,
           headHex,
+          pngWidth,
+          pngHeight,
           svgOk,
           svgViewBox,
         });
@@ -516,11 +548,16 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
         throw new Error(`Architecture GET ${item.file} returned HTTP ${item.status}`);
       }
       if (item.file.endsWith('.png')) {
-        if (!item.ct.includes('image/png') || item.headHex !== '89504e470d0a1a0a') {
+        if (
+          !item.ct.includes('image/png') ||
+          item.headHex !== '89504e470d0a1a0a' ||
+          item.pngWidth !== 3200 ||
+          item.pngHeight !== 1800
+        ) {
           throw new Error(`Invalid PNG response for ${item.file}: ${JSON.stringify(item)}`);
         }
       } else if (item.file.endsWith('.svg')) {
-        if (!item.ct.includes('image/svg+xml') || !item.svgOk || item.svgViewBox !== '0 0 1600 1320') {
+        if (!item.ct.includes('image/svg+xml') || !item.svgOk || item.svgViewBox !== '0 0 1600 900') {
           throw new Error(`Invalid SVG response for ${item.file}: ${JSON.stringify(item)}`);
         }
       } else if (item.file.endsWith('.pdf')) {

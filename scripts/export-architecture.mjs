@@ -5,7 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { ART_SLOTS, DIAGRAM_HEIGHT, DIAGRAM_WIDTH } from '../architecture/src/copy.mjs';
+import {
+  ART_SLOTS,
+  DIAGRAM_HEIGHT,
+  DIAGRAM_WIDTH,
+  FORBIDDEN_ARCH_PATTERNS,
+} from '../architecture/src/copy.mjs';
 import { renderArchitectureSvg } from '../architecture/src/render-svg.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -108,7 +113,7 @@ with Image.open(p) as im:
         im = im.convert('RGB')
     im.save(p, format='PNG', optimize=True, compress_level=9)
 after = os.path.getsize(p)
-print(f"[export-arch] PNG optimized {os.path.basename(p)}: {before} B -> {after} B (3200x2640)")
+print(f"[export-arch] PNG optimized {os.path.basename(p)}: {before} B -> {after} B (${DIAGRAM_WIDTH * 2}x${DIAGRAM_HEIGHT * 2})")
 `;
   execFileSync('python3', ['-c', pyScript, pngPath], { stdio: 'inherit' });
 }
@@ -164,12 +169,20 @@ function auditPdf(pdfPath, locale) {
   const expectedPhrase =
     locale === 'zh'
       ? '基于虚拟知识图谱的动态本体系统'
-      : 'Dynamic Ontology System Based on Virtual Knowledge Graphs';
+      : 'Dynamic Ontology System over Virtual Knowledge Graphs';
   if (!textOut.includes(expectedPhrase)) {
     throw new Error(`${name}: pdftotext missing expected title "${expectedPhrase}"`);
   }
+  for (const pat of FORBIDDEN_ARCH_PATTERNS) {
+    if (pat.test(textOut)) {
+      throw new Error(`${name}: pdftotext matched forbidden pattern ${pat}`);
+    }
+  }
   if (locale === 'en' && CJK_REGEX.test(textOut)) {
     throw new Error(`${name}: pdftotext detected unexpected CJK text in EN PDF`);
+  }
+  if (locale === 'en' && textOut.includes('\u2014')) {
+    throw new Error(`${name}: pdftotext contains forbidden em-dash in EN PDF`);
   }
   console.log(`[export-arch] pdftotext ${name}: OK (${textOut.trim().length} chars extracted)`);
 }
@@ -191,7 +204,7 @@ async function renderPdfAndPng(browser, svgText, locale) {
     width: ${DIAGRAM_WIDTH}px;
     height: ${DIAGRAM_HEIGHT}px;
     overflow: hidden;
-    background: #FAF8F2;
+    background: #FFFFFF;
   }
   svg { display: block; width: ${DIAGRAM_WIDTH}px; height: ${DIAGRAM_HEIGHT}px; }
 </style>
@@ -240,33 +253,65 @@ ${svgText.replace(/^<\?xml[^>]*\?>\s*/i, '')}
           if (b.x < 0 || b.y < 0 || b.x + b.width > w || b.y + b.height > h) {
             issues.push(`Canvas overflow "${content}": x=${b.x.toFixed(1)}..${(b.x + b.width).toFixed(1)}, y=${b.y.toFixed(1)}..${(b.y + b.height).toFixed(1)}`);
           }
-          // Check direct parent pill/group rect if any
-          const parent = t.parentElement;
-          if (parent && parent.tagName.toLowerCase() === 'g' && parent.children.length === 2) {
-            const r = parent.querySelector('rect');
-            if (r) {
-              const rx = Number(r.getAttribute('x'));
-              const rw = Number(r.getAttribute('width'));
-              if (Number.isFinite(rx) && Number.isFinite(rw)) {
-                if (b.x < rx + 1 || b.x + b.width > rx + rw - 1) {
-                  issues.push(`Pill overflow "${content}": text=${b.x.toFixed(1)}..${(b.x + b.width).toFixed(1)} vs rect=${rx}..${rx + rw}`);
-                }
-              }
+        }
+        // Check every <g data-box="1"> contains all its <text> descendants
+        for (const box of document.querySelectorAll('svg g[data-box="1"]')) {
+          const r = box.querySelector('rect');
+          if (!r) continue;
+          const rx = Number(r.getAttribute('x'));
+          const ry = Number(r.getAttribute('y'));
+          const rw = Number(r.getAttribute('width'));
+          const rh = Number(r.getAttribute('height'));
+          if (![rx, ry, rw, rh].every(Number.isFinite)) continue;
+          for (const t of box.querySelectorAll('text')) {
+            const b = t.getBBox();
+            const content = (t.textContent || '').trim();
+            if (b.x < rx + 1 || b.x + b.width > rx + rw - 1 || b.y < ry || b.y + b.height > ry + rh) {
+              issues.push(`Box overflow "${content}": text=${b.x.toFixed(1)}..${(b.x + b.width).toFixed(1)}, y=${b.y.toFixed(1)}..${(b.y + b.height).toFixed(1)} vs rect=${rx}..${rx + rw}, ${ry}..${ry + rh}`);
             }
           }
         }
-        // Check that no card title overlaps a badge on the same horizontal row
-        const titles = Array.from(document.querySelectorAll('svg text[data-card-title]'));
-        const badges = Array.from(document.querySelectorAll('svg rect[data-card-badge]'));
-        for (const t of titles) {
-          const tb = t.getBBox();
-          for (const badge of badges) {
-            const bb = badge.getBBox();
-            const sameRow = Math.abs(tb.y - bb.y) < 16;
-            const xCollide = tb.x + tb.width > bb.x - 4 && tb.x < bb.x + bb.width;
-            if (sameRow && xCollide) {
-              issues.push(`Title "${(t.textContent || '').trim()}" collides with badge (title end=${(tb.x + tb.width).toFixed(1)}, badge start=${bb.x.toFixed(1)})`);
+        const checkNonOverlap = (leftEls, rightEls, label) => {
+          for (const l of leftEls) {
+            const lb = l.getBBox();
+            for (const r of rightEls) {
+              const rb = r.getBBox();
+              const sameRow = Math.min(lb.y + lb.height, rb.y + rb.height) > Math.max(lb.y, rb.y);
+              const xCollide = lb.x + lb.width > rb.x - 4 && lb.x < rb.x + rb.width;
+              if (sameRow && xCollide) {
+                issues.push(`${label} collision "${(l.textContent || '').trim()}" (${(lb.x + lb.width).toFixed(1)}) vs "${(r.textContent || '').trim()}" (${rb.x.toFixed(1)})`);
+              }
             }
+          }
+        };
+        checkNonOverlap(
+          document.querySelectorAll('svg text[data-card-title]'),
+          document.querySelectorAll('svg rect[data-card-badge]'),
+          'Card title/badge',
+        );
+        checkNonOverlap(
+          document.querySelectorAll('svg text[data-zone-title]'),
+          document.querySelectorAll('svg rect[data-zone-badge]'),
+          'Zone title/badge',
+        );
+        checkNonOverlap(
+          document.querySelectorAll('svg text[data-row-left]'),
+          document.querySelectorAll('svg text[data-row-right]'),
+          'Row left/right',
+        );
+        for (const name of ['virtual', 'tool']) {
+          const arrowEl = document.querySelector(`svg path[data-bidir-arrow="${name}"]`);
+          const labelEl = document.querySelector(`svg g[data-bidir-label="${name}"]`);
+          if (!arrowEl || !labelEl) {
+            issues.push(`Missing bidirectional arrow/label for "${name}"`);
+            continue;
+          }
+          const ab = arrowEl.getBBox();
+          const lb = labelEl.getBBox();
+          const leftClear = lb.x - ab.x;
+          const rightClear = (ab.x + ab.width) - (lb.x + lb.width);
+          if (leftClear < 25 || rightClear < 25) {
+            issues.push(`Bidirectional arrow "${name}" shaft clearance < 25px: left=${leftClear.toFixed(1)}, right=${rightClear.toFixed(1)}`);
           }
         }
         return { textCount: texts.length, issues };
@@ -318,8 +363,16 @@ async function main() {
   try {
     for (const locale of LOCALES) {
       const svgText = renderArchitectureSvg(locale, artDataUris);
+      for (const pat of FORBIDDEN_ARCH_PATTERNS) {
+        if (pat.test(svgText)) {
+          throw new Error(`${locale} architecture SVG matched forbidden pattern ${pat}`);
+        }
+      }
       if (locale === 'en' && CJK_REGEX.test(svgText)) {
         throw new Error('English architecture SVG contains CJK characters');
+      }
+      if (locale === 'en' && svgText.includes('\u2014')) {
+        throw new Error('English architecture SVG contains forbidden em-dash');
       }
       const svgPath = path.join(RELEASE_DIR, `${BASE_NAME}-${locale}.svg`);
       fs.writeFileSync(svgPath, svgText, 'utf8');
