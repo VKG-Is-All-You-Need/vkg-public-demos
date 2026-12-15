@@ -9,6 +9,7 @@
  * strictly gated behind the human Approve button in the UI.
  */
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
+import { formatShaclViolation } from '../i18n/domain';
 import type { SourceId } from '../lib/city/sources';
 import { rushAt } from '../lib/city/roads';
 import { observationAt } from '../lib/city/weather';
@@ -730,12 +731,13 @@ const TOOLS: RegisteredTool[] = [
 ];
 
 function proposalToToolResult(toolId: ActionToolId, proposal: ActionProposal): ToolInvocationResult {
+  const firstViolation = proposal.shaclReport.results[0];
   const verdictEn = proposal.conforms
     ? 'SHACL PASS (ready for human approval)'
-    : `SHACL BLOCKED (${proposal.shaclReport.violationCount} violation: ${proposal.shaclReport.results[0]?.message ?? ''})`;
+    : `SHACL BLOCKED (${proposal.shaclReport.violationCount} violation: ${formatShaclViolation(firstViolation, 'en')})`;
   const verdictZh = proposal.conforms
     ? 'SHACL 校验通过（等待人工确认提交）'
-    : `SHACL 护栏拦截（${proposal.shaclReport.violationCount} 项违例：${proposal.shaclReport.results[0]?.message ?? ''}）`;
+    : `SHACL 护栏拦截（${proposal.shaclReport.violationCount} 项违例：${formatShaclViolation(firstViolation, 'zh')}）`;
 
   return {
     toolId,

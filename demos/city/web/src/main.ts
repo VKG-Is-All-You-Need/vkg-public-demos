@@ -6,41 +6,28 @@ import './styles/global.css';
 import './styles/explorer.css';
 import './styles/city.css';
 
-import type { Lang } from './i18n';
-import { setLang } from './i18n/runtime';
-
-function resolveLang(): Lang {
-  const params = new URLSearchParams(location.search);
-  const urlLang = params.get('lang');
-  if (urlLang === 'en' || urlLang === 'zh') {
-    try {
-      localStorage.setItem('vkg-city-lang', urlLang);
-    } catch {
-      // Ignore storage errors
-    }
-    return urlLang;
-  }
-  try {
-    const saved = localStorage.getItem('vkg-city-lang');
-    if (saved === 'en' || saved === 'zh') return saved;
-  } catch {
-    // Ignore storage errors
-  }
-  return document.documentElement.lang === 'en' ? 'en' : 'zh';
-}
+import {
+  getCommonString,
+  getLocale,
+  initLocale,
+  subscribeLocale,
+  syncDocumentLocale,
+  toggleLocale,
+  type Locale,
+} from 'vkg-i18n';
+import { tCity } from './i18n/dict';
 
 async function bootstrap(): Promise<void> {
-  const lang = resolveLang();
-  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
-  setLang(lang);
+  const initialLocale = initLocale();
+  syncDocumentLocale(initialLocale, { title: tCity(initialLocale, 'page.documentTitle') });
 
-  const [{ renderCityPage }, { initCity }] = await Promise.all([
+  const [{ applyPageChromeLocale, renderCityPage }, { initCity }] = await Promise.all([
     import('./appTemplate'),
     import('./city/controller'),
   ]);
 
   const app = document.getElementById('app')!;
-  app.innerHTML = renderCityPage(lang);
+  app.innerHTML = renderCityPage(initialLocale);
 
   const controller = new AbortController();
   const { signal } = controller;
@@ -49,14 +36,7 @@ async function bootstrap(): Promise<void> {
   const syncThemeButton = () => {
     if (!themeButton) return;
     const isDark = document.documentElement.dataset.theme !== 'light';
-    themeButton.textContent =
-      lang === 'en'
-        ? isDark
-          ? 'Theme: Dark'
-          : 'Theme: Light'
-        : isDark
-          ? '深色主题'
-          : '浅色主题';
+    themeButton.textContent = getCommonString(isDark ? 'themeDark' : 'themeLight', getLocale());
   };
   syncThemeButton();
 
@@ -80,19 +60,20 @@ async function bootstrap(): Promise<void> {
     langButton.addEventListener(
       'click',
       () => {
-        const next = langButton.dataset.langToggle === 'en' ? 'en' : 'zh';
-        try {
-          localStorage.setItem('vkg-city-lang', next);
-        } catch {
-          // Ignore storage errors
-        }
-        const url = new URL(location.href);
-        url.searchParams.set('lang', next);
-        location.href = url.toString();
+        const next: Locale = getLocale() === 'zh' ? 'en' : 'zh';
+        toggleLocale({ title: tCity(next, 'page.documentTitle') });
       },
       { signal },
     );
   }
+
+  // Register chrome locale listener before initCity so DOM containers (rewrites, group tabs)
+  // are updated in place before controller syncs active query panels and triggers snapshot refresh.
+  const unsubscribeLocale = subscribeLocale((nextLocale) => {
+    syncDocumentLocale(nextLocale, { title: tCity(nextLocale, 'page.documentTitle') });
+    applyPageChromeLocale(app, nextLocale);
+  });
+  signal.addEventListener('abort', unsubscribeLocale, { once: true });
 
   const cityRoot = app.querySelector<HTMLElement>('[data-city]');
   if (cityRoot) {

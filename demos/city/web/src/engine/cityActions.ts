@@ -14,6 +14,7 @@
 import type { PgRuntime, PgTransaction } from 'vkg-browser-runtime/pgRuntime';
 import { canonicalizeJson, type ProvChainVerification } from 'vkg-browser-runtime/provChain';
 import type { ShaclReport } from 'vkg-browser-runtime/shaclRuntime';
+import { formatClosureReason, formatShaclViolation } from '../i18n/domain';
 import { DAY, dayOf, formatTime } from '../lib/city/time';
 import { appendProvRecordInTx, insertEntityNoteInTx, listProvRecords, nextCityId, type CityProvRecord } from './cityProv';
 import { validateCityTxShacl } from './cityShacl';
@@ -378,7 +379,7 @@ async function applyActionMutationInTx(
         executedSql: execSql,
         titleZh: `拟议封闭路段：${roadBefore.name_zh}`,
         titleEn: `Propose Road Closure: ${roadBefore.name_en}`,
-        summaryZh: `拟议将 ${roadBefore.name_zh} 设为封闭（${reason}），需经 SHACL 医院生命线连通性护栏校验。`,
+        summaryZh: `拟议将 ${roadBefore.name_zh} 设为封闭（${formatClosureReason(reason, 'zh')}），需经 SHACL 医院生命线连通性护栏校验。`,
         summaryEn: `Proposes closing ${roadBefore.name_en} (${reason}), subject to HospitalLifelineAccessShape guardrail.`,
         deltaSummaryZh: `status: ${roadBefore.status} → closed（待 SHACL 校验）`,
         deltaSummaryEn: `status: ${roadBefore.status} → closed (pending SHACL)`,
@@ -636,9 +637,9 @@ export function createCityActionEngine(pg: PgRuntime) {
       }
 
       // Transaction 2 (under SAME single-flight lock): record permanent rejected PROV-O entry + Wiki warning
-      const rejectionMsg =
-        tx1Result.shaclReport.results[0]?.message ??
-        'SHACL guardrail violation detected; transaction rolled back.';
+      const primaryViolation = tx1Result.shaclReport.results[0];
+      const rejectionMsg = formatShaclViolation(primaryViolation, 'en');
+      const rejectionMsgZh = formatShaclViolation(primaryViolation, 'zh');
       const rejectedAudit = await pg.runTransaction<CityProvRecord>(
         async (tx) => {
           const nowIso = new Date().toISOString();
@@ -674,7 +675,7 @@ export function createCityActionEngine(pg: PgRuntime) {
               status: 'rejected',
               titleZh: `护栏拦截：${tx1Result.mutation.titleZh}`,
               titleEn: `Guardrail Blocked: ${tx1Result.mutation.titleEn}`,
-              bodyZh: `系统拦截高危越权操作并已回滚业务表：${rejectionMsg}（业务数据保持零变更 · 拒绝记录 ${auditRecord.id}）。`,
+              bodyZh: `系统拦截高危越权操作并已回滚业务表：${rejectionMsgZh}（业务数据保持零变更 · 拒绝记录 ${auditRecord.id}）。`,
               bodyEn: `Blocked unsafe action and rolled back business tables: ${rejectionMsg} (zero business change · Audit ${auditRecord.id}).`,
               deltaSummaryZh: '已回滚 · 业务数据未变更',
               deltaSummaryEn: 'Rolled back · Business state untouched',
@@ -699,7 +700,7 @@ export function createCityActionEngine(pg: PgRuntime) {
         chainVerification: verification,
         impactedEntities: tx1Result.mutation.impactedEntities,
         visualEffect: tx1Result.mutation.visualEffect,
-        messageZh: `SHACL 护栏拦截并已回滚：${rejectionMsg}（拒绝事件已写入 PROV-O 审计链 ${rejectedAudit.id}）。`,
+        messageZh: `SHACL 护栏拦截并已回滚：${rejectionMsgZh}（拒绝事件已写入 PROV-O 审计链 ${rejectedAudit.id}）。`,
         messageEn: `Blocked by W3C SHACL guardrail & rolled back: ${rejectionMsg} (rejection logged to PROV-O ${rejectedAudit.id}).`,
       };
     });

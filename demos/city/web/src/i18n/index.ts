@@ -1,9 +1,12 @@
 /**
- * 站点语言。中文页面位于根路径，英文页面位于 /en/ 下，两者路径一一对应。
+ * 站点语言。统一使用 vkg-i18n 的 Locale ('zh' | 'en')。
  */
+import type { Locale } from 'vkg-i18n';
+
 export const LANGS = ['zh', 'en'] as const;
 
-export type Lang = (typeof LANGS)[number];
+export type { Locale };
+export type Lang = Locale;
 
 /** <html lang> 与 hreflang 使用的语言标签。 */
 export const LANG_TAGS: Record<Lang, string> = { zh: 'zh-CN', en: 'en' };

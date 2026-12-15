@@ -7,6 +7,7 @@
  * - Single-transaction v1.0 <-> v1.1 online ontology evolution + PROV-O audit chain
  */
 import { escapeHtml } from 'vkg-3d-layers';
+import { renderMarkersHtml } from '../appTemplate';
 import {
   getByokApiKey,
   isLocalhostTestAllowed,
@@ -20,22 +21,28 @@ import type { ActionExecutionResult, ActionProposal } from '../engine/cityAction
 import type { CityEngine } from '../engine/cityEngine';
 import type { CityEvolutionResult } from '../engine/cityEvolution';
 import type { OperationalSnapshotOverlay, PgCityQueryResult } from '../engine/cityQueriesPg';
-import type { EntityWikiDossier, WikiSelection } from '../engine/cityWiki';
+import type { EntityWikiDossier, WikiSearchItem, WikiSelection } from '../engine/cityWiki';
 import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
 import type { PlaybookId, PlaybookStepLog } from '../engine/playbooks';
 import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
-import { currentLang, tr } from '../i18n/runtime';
-import { dayMarkers } from '../lib/city/calendar';
+import { tCity, type CityMessageKey } from '../i18n/dict';
+import {
+  formatByokError,
+  formatProvActionLabel,
+  formatProvRecordSummary,
+  formatProvStatusBadge,
+  formatShaclViolation,
+} from '../i18n/domain';
+import { currentLang, subscribeLocale, tr } from '../i18n/runtime';
 import { shopById } from '../lib/city/commerce';
 import { companyById, events } from '../lib/city/people';
 import {
   cityQueries,
-  type CityQuery,
   type CityResult,
   type QueryGroup,
   type ResultRow,
 } from '../lib/city/queries';
-import { edgeById, nodeById, signalState } from '../lib/city/roads';
+import { edgeById, nodeById } from '../lib/city/roads';
 import { ALL_SOURCES, SOURCES, type SourceId } from '../lib/city/sources';
 import {
   DAY,
@@ -45,7 +52,6 @@ import {
   dayOf,
   endOfDay,
   formatTime,
-  hours,
   startOfDay,
   timeOfDay,
 } from '../lib/city/time';
@@ -244,7 +250,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const resetButton = root.querySelector<HTMLButtonElement>('[data-city-reset]')!;
   const nightButton = root.querySelector<HTMLButtonElement>('[data-city-night]')!;
   const fullscreenButton = root.querySelector<HTMLButtonElement>('[data-city-fullscreen]')!;
-  const panels = [...document.querySelectorAll<HTMLElement>('[data-city-panel]')];
   const queriesPanel = root.querySelector<HTMLElement>('.panel-queries')!;
   const sourcesPanel = root.querySelector<HTMLElement>('.panel-sources')!;
   const timeline = root.querySelector<HTMLElement>('.timeline')!;
@@ -284,12 +289,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const evSchemaEl = document.querySelector<HTMLElement>('[data-evidence-schema]');
 
   const reduced = prefersReducedMotion();
-  const classicQueries = cityQueries();
+  const getClassicQueries = () => cityQueries();
+  const initialQueries = getClassicQueries();
 
-  let activeQueryId: CityQueryId = classicQueries[0].id;
-  let activeGroup: QueryGroup = classicQueries[0].group;
+  let activeQueryId: CityQueryId = initialQueries[0].id;
+  let activeGroup: QueryGroup = initialQueries[0].group;
   let activeSourcesSet = new Set<SourceId>(ALL_SOURCES);
-  let t = classicQueries[0].suggest;
+  let t = initialQueries[0].suggest;
   let detail = true;
   let playing = false;
   let speed = Number(
@@ -307,6 +313,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let stateRevision = 1;
   let guardrailFlashRoadId: number | null = null;
   let activeProposal: ActionProposal | null = null;
+  let activeProposalExecution: ActionExecutionResult | null = null;
   let lastOverlay: OperationalSnapshotOverlay | null = null;
   let rowTargets: (FocusTarget | null)[] = [];
   let lastResultHtml = '';
@@ -314,6 +321,31 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let lastSelectionKey = '';
   let infoTarget: InfoTarget | null = null;
   let lastResult: CityResult | null = null;
+  let lastWikiDossier: EntityWikiDossier | null = null;
+  let lastPgProvenance: PgCityQueryResult['provenance'] | null = null;
+  let lastAgentTrace: {
+    titleZh: string;
+    titleEn: string;
+    steps: PlaybookStepLog[];
+    narrativeZh: string;
+    narrativeEn: string;
+  } | null = null;
+  let lastEvolutionResult: CityEvolutionResult | null = null;
+  let lastWikiSearchItems: WikiSearchItem[] = [];
+  let lastByokOutput:
+    | null
+    | { kind: 'loading' }
+    | { kind: 'error'; errorMessage: string }
+    | { kind: 'reply'; text: string } = null;
+  let lastByokDialogStatus:
+    | null
+    | { kind: 'saved' }
+    | { kind: 'testing' }
+    | { kind: 'test_ok'; raw: string }
+    | { kind: 'test_err'; raw: string } = null;
+  let lastDbBootStage: string | null = null;
+  let dbBootFailed = false;
+  let sceneStatusKind: 'none' | 'loading' | 'no-webgl' | 'error' = 'none';
   let classUsage: ClassUsage | null = null;
 
   // Coalescing async snapshot controller
@@ -322,13 +354,60 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let snapshotPending = false;
   let snapshotPendingFresh = false;
 
+  const DB_STAGE_KEYS: Record<string, CityMessageKey> = {
+    'pglite:creating': 'db.stageCreating',
+    'pglite:ready': 'db.stageReady',
+    'pglite:executing-ddl': 'db.stageDdl',
+    'pglite:executing-seed': 'db.stageSeed',
+    'city:hydrating-day0': 'db.stageHydrating',
+    'city:shacl-selftest': 'db.stageShacl',
+    'city:ready': 'db.stageCityReady',
+  };
+
+  const syncDbStatusPill = () => {
+    const lang = currentLang();
+    if (engine && engine.isReady()) {
+      dbStatusPill.textContent = tCity(lang, activeVersion === 'v1.1' ? 'db.readyV11' : 'db.readyV10');
+      dbStatusPill.classList.add('is-ready');
+      return;
+    }
+    if (dbBootFailed) {
+      dbStatusPill.textContent = tCity(lang, 'db.errorFallback');
+      return;
+    }
+    if (lastDbBootStage && DB_STAGE_KEYS[lastDbBootStage]) {
+      dbStatusPill.textContent = tCity(lang, DB_STAGE_KEYS[lastDbBootStage]);
+      return;
+    }
+    dbStatusPill.textContent = tCity(lang, 'ui.dbBoot');
+  };
+
+  const syncSceneStatus = () => {
+    const lang = currentLang();
+    switch (sceneStatusKind) {
+      case 'loading':
+        status.textContent = tCity(lang, 'scene.loading');
+        break;
+      case 'no-webgl':
+        status.textContent = tCity(lang, 'scene.noWebgl');
+        break;
+      case 'error':
+        status.textContent = tCity(lang, 'scene.errorFallback');
+        break;
+      default:
+        status.textContent = '';
+        break;
+    }
+  };
+
   const getQueryMeta = (id: CityQueryId) => {
     const pgList = engine?.listQueries();
     if (pgList) {
       const found = pgList.find((q) => q.id === id);
       if (found) return found;
     }
-    const classic = classicQueries.find((q) => q.id === id) ?? classicQueries[0];
+    const classicList = getClassicQueries();
+    const classic = classicList.find((q) => q.id === id) ?? classicList[0];
     return {
       id: classic.id,
       group: classic.group,
@@ -344,7 +423,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const usage = (): ClassUsage => {
     if (!classUsage) {
       classUsage = new Map();
-      for (const query of classicQueries) {
+      for (const query of getClassicQueries()) {
         const result = query.run({ t: query.suggest, sources: new Set(ALL_SOURCES), detail: true });
         for (const cls of result.classes) {
           classUsage.set(cls, [...(classUsage.get(cls) ?? []), query.id]);
@@ -357,7 +436,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const renderQueryButtonsList = () => {
     const list = engine
       ? engine.listQueries()
-      : classicQueries.map((q) => ({
+      : getClassicQueries().map((q) => ({
           id: q.id,
           group: q.group,
           title: q.title,
@@ -382,6 +461,21 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       </button>`,
       )
       .join('');
+  };
+
+  const renderLiveSqlEvidence = () => {
+    if (!liveSqlEl) return;
+    if (!lastPgProvenance) {
+      liveSqlEl.textContent = tCity(currentLang(), 'page.liveSqlWaiting');
+      return;
+    }
+    liveSqlEl.textContent = [
+      `-- executionMode: ${lastPgProvenance.executionMode}`,
+      `-- semanticVersion: ${lastPgProvenance.semanticVersion} | schemas: [${lastPgProvenance.queriedSchemas.join(', ')}] | rows: ${lastPgProvenance.rowCount} | ${lastPgProvenance.sqlDurationMs} ms`,
+      `-- note: ${tr(lastPgProvenance.computationNoteZh, lastPgProvenance.computationNoteEn)}`,
+      `-- params: ${JSON.stringify(lastPgProvenance.params)}`,
+      lastPgProvenance.executedSql,
+    ].join('\n');
   };
 
   const renderResult = (result: CityResult, pgMeta?: PgCityQueryResult['provenance']) => {
@@ -416,28 +510,44 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       resultBox.innerHTML = html;
     }
 
-    if (pgMeta && liveSqlEl) {
-      liveSqlEl.textContent = [
-        `-- executionMode: ${pgMeta.executionMode}`,
-        `-- semanticVersion: ${pgMeta.semanticVersion} | schemas: [${pgMeta.queriedSchemas.join(', ')}] | rows: ${pgMeta.rowCount} | ${pgMeta.sqlDurationMs} ms`,
-        `-- note: ${tr(pgMeta.computationNoteZh, pgMeta.computationNoteEn)}`,
-        `-- params: ${JSON.stringify(pgMeta.params)}`,
-        pgMeta.executedSql,
-      ].join('\n');
+    lastPgProvenance = pgMeta ?? null;
+    if (pgMeta) {
+      renderLiveSqlEvidence();
     }
   };
 
   const renderWikiCard = (wiki: EntityWikiDossier) => {
+    lastWikiDossier = wiki;
+    const sameEntity = card.dataset.activeEntityKey === wiki.entityKey;
+    const prevScrollTop = sameEntity ? card.scrollTop : 0;
+    const prevYamlOpen = sameEntity
+      ? Boolean(card.querySelector<HTMLDetailsElement>('[data-wiki-frontmatter]')?.open)
+      : false;
+    const prevOpenNoteIds = new Set<string>();
+    if (sameEntity) {
+      for (const det of card.querySelectorAll<HTMLDetailsElement>('[data-note-proof-id]')) {
+        if (det.open && det.dataset.noteProofId) {
+          prevOpenNoteIds.add(det.dataset.noteProofId);
+        }
+      }
+    }
+
     const html = renderWikiDossierHtml(wiki, {
       simTime: t,
       collapsed: cardCollapsed,
       canBack: wikiBackStack.length > 0,
       canForward: wikiForwardStack.length > 0,
+      yamlOpen: prevYamlOpen,
+      openNoteIds: prevOpenNoteIds,
     });
     if (html !== lastCardHtml) {
       lastCardHtml = html;
       card.innerHTML = html;
+      if (sameEntity) {
+        card.scrollTop = prevScrollTop;
+      }
     }
+    card.dataset.activeEntityKey = wiki.entityKey;
     card.classList.remove('is-info');
     card.classList.toggle('is-collapsed', cardCollapsed);
     card.hidden = false;
@@ -457,10 +567,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const renderFallbackCard = () => {
     if (infoTarget) {
+      lastWikiDossier = null;
+      delete card.dataset.activeEntityKey;
       const html = infoCard(
         infoTarget,
         activeSourcesSet,
-        classicQueries,
+        getClassicQueries(),
         lastResult,
         usage(),
         activeVersion,
@@ -481,6 +593,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     card.classList.remove('is-info');
     if (!selection) {
+      lastWikiDossier = null;
+      delete card.dataset.activeEntityKey;
       card.hidden = true;
       lastCardHtml = '';
       if (lastSelectionKey) {
@@ -492,6 +606,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
     // Minimal placeholder while PGlite finishes cold boot
     const entityKey = selectionToEntityKey(selection as WikiSelection);
+    lastWikiDossier = null;
+    delete card.dataset.activeEntityKey;
     const html = `
       <div class="card-head">
         <div>
@@ -514,13 +630,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (!engine) return;
     activeVersion = engine.getActiveVersion();
     stateRevision = engine.getStateRevision();
-    const labelText =
-      activeVersion === 'v1.1'
-        ? tr('v1.1 · PGlite 就绪 (内存会话)', 'v1.1 · PGlite Ready (In-Memory)')
-        : tr('v1.0 · PGlite 就绪 (内存会话)', 'v1.0 · PGlite Ready (In-Memory)');
-    dbStatusPill.textContent = labelText;
-    dbStatusPill.classList.add('is-ready');
-    if (topbarVerPill) topbarVerPill.textContent = `${activeVersion} · PGlite`;
+    syncDbStatusPill();
+    if (topbarVerPill) topbarVerPill.textContent = tCity(currentLang(), 'db.topbarVersion', { version: activeVersion });
     activeVerBadge.textContent = `${activeVersion} (rev ${stateRevision})`;
     evolveV11Btn.hidden = activeVersion === 'v1.1';
     switchV10Btn.hidden = activeVersion === 'v1.0';
@@ -576,7 +687,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
             data-direct-tool="${escapeHtml(tool.toolId)}"
             data-direct-args="${escapeHtml(JSON.stringify(defaultsByTool[tool.toolId] ?? {}))}"
           >
-            <span class="dt-kind">${escapeHtml(tool.kind === 'function' ? 'FN' : 'ACTION')}</span>
+            <span class="dt-kind">${escapeHtml(tool.kind === 'function' ? tr('函数', 'FN') : tr('动作', 'ACTION'))}</span>
             <span>${escapeHtml(tr(tool.labelZh, tool.labelEn))}</span>
           </button>`,
           )
@@ -585,11 +696,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const renderProposalCard = (proposal: ActionProposal | null, execution?: ActionExecutionResult) => {
+    activeProposal = proposal;
+    activeProposalExecution = execution ?? null;
     if (!proposal) {
       proposalCard.hidden = true;
       proposalCard.innerHTML = '';
       return;
     }
+    const lang = currentLang();
     const isBlocked = !proposal.conforms;
     const statusText = execution
       ? execution.committed
@@ -602,7 +716,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const violationHtml =
       proposal.shaclReport.results.length > 0
         ? `<ul class="proposal-violations">${proposal.shaclReport.results
-            .map((r) => `<li>${escapeHtml(r.message)}</li>`)
+            .map((r) => `<li>${escapeHtml(formatShaclViolation(r, lang))}</li>`)
             .join('')}</ul>`
         : '';
 
@@ -625,7 +739,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     proposalCard.className = `proposal-box ${execution ? (execution.committed ? 'is-committed' : 'is-blocked') : isBlocked ? 'is-blocked' : 'is-pass'}`;
     proposalCard.innerHTML = `
       <div class="proposal-head">
-        <span class="proposal-verdict">${escapeHtml(isBlocked ? 'SHACL BLOCKED' : 'SHACL PASS')}</span>
+        <span class="proposal-verdict">${escapeHtml(tCity(lang, isBlocked ? 'proposal.verdictBlocked' : 'proposal.verdictPass'))}</span>
         <code>${escapeHtml(proposal.proposalId)}</code>
       </div>
       <h4 class="proposal-title">${escapeHtml(tr(proposal.titleZh, proposal.titleEn))}</h4>
@@ -642,14 +756,22 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     proposalCard.hidden = false;
   };
 
-  const renderAgentTrace = (title: string, steps: PlaybookStepLog[], narrative: string) => {
-    if (steps.length === 0 && !narrative) {
+  const renderAgentTrace = (
+    titleZh: string,
+    titleEn: string,
+    steps: PlaybookStepLog[],
+    narrativeZh: string,
+    narrativeEn: string,
+  ) => {
+    if (steps.length === 0 && !narrativeZh && !narrativeEn) {
+      lastAgentTrace = null;
       agentTraceEl.hidden = true;
       return;
     }
+    lastAgentTrace = { titleZh, titleEn, steps, narrativeZh, narrativeEn };
     agentTraceEl.innerHTML = `
-      <p class="panel-label">${escapeHtml(title)}</p>
-      <p class="trace-narrative">${escapeHtml(narrative)}</p>
+      <p class="panel-label">${escapeHtml(tr(titleZh, titleEn))}</p>
+      <p class="trace-narrative">${escapeHtml(tr(narrativeZh, narrativeEn))}</p>
       <ol class="trace-steps">
         ${steps
           .map(
@@ -666,10 +788,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const renderAuditPanel = async () => {
     if (!engine) return;
+    const locale = currentLang();
     const { records, verification } = await engine.listAudit(15);
     auditChainBadge.textContent = verification.valid
-      ? tr(`链有效 · ${verification.length} 条`, `VALID · ${verification.length} ops`)
-      : tr('链校验失败', 'BROKEN');
+      ? tCity(locale, 'audit.chainValid', { count: verification.length })
+      : tCity(locale, 'audit.chainBroken');
     auditChainBadge.classList.toggle('is-valid', verification.valid);
     auditChainBadge.classList.toggle('is-invalid', !verification.valid);
 
@@ -683,11 +806,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         (rec) => `
       <article class="audit-item is-${escapeHtml(rec.status)}">
         <div class="audit-item-head">
-          <span class="wiki-badge is-${escapeHtml(rec.status)}">${escapeHtml(rec.status.toUpperCase())}</span>
-          <strong>#${rec.seq} · ${escapeHtml(rec.actionType)}</strong>
+          <span class="wiki-badge is-${escapeHtml(rec.status)}">${escapeHtml(formatProvStatusBadge(rec.status, locale))}</span>
+          <strong>#${rec.seq} · ${escapeHtml(formatProvActionLabel(rec.actionType, locale))}</strong>
           <span>${escapeHtml(rec.semanticVersion)}</span>
         </div>
-        <p class="audit-summary">${escapeHtml(rec.summary)}</p>
+        <p class="audit-summary">${escapeHtml(formatProvRecordSummary(rec, locale))}</p>
         <p class="audit-hash"><code>hash: ${escapeHtml(rec.entryHash.slice(0, 18))}…</code> · <code>prev: ${escapeHtml(rec.prevHash.slice(0, 12))}…</code></p>
       </article>`,
       )
@@ -723,7 +846,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       else renderFallbackCard();
     } else {
       // Pre-DB first-paint path using deterministic TS baseline
-      const classic = classicQueries.find((q) => q.id === activeQueryId) ?? classicQueries[0];
+      const classicList = getClassicQueries();
+      const classic = classicList.find((q) => q.id === activeQueryId) ?? classicList[0];
       const result = classic.run({ t, sources: activeSourcesSet, detail });
       if (mySeq !== snapshotSeq || signal.aborted) return;
       lastResult = result;
@@ -781,21 +905,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
   };
 
-  const percent = (seconds: number) => ((seconds - DAY_START) / (DAY_END - DAY_START)) * 100;
   let shownDay = -1;
-  const syncDay = () => {
+  const syncDay = (force = false) => {
     const day = dayOf(t);
-    if (day === shownDay) return;
+    if (day === shownDay && !force) return;
     shownDay = day;
     dayButtons.forEach((button) =>
       button.setAttribute('aria-pressed', String(Number(button.dataset.cityDay) === day)),
     );
-    markerBox.innerHTML = dayMarkers(day)
-      .map(
-        (m) =>
-          `<span class="marker marker-${m.kind}" style="left:${percent(m.from)}%;width:${percent(m.to) - percent(m.from)}%" title="${escapeHtml(`${term(m.label)} ${formatTime(m.from)}–${formatTime(m.to)}`)}"><i>${escapeHtml(term(m.label))}</i></span>`,
-      )
-      .join('');
+    markerBox.innerHTML = renderMarkersHtml(day, currentLang());
   };
 
   const syncTime = () => {
@@ -824,11 +942,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (finished) setPlaying(false);
   };
 
+  const syncPlayButtonLabel = () => {
+    playButton.setAttribute('aria-label', playing ? tr('暂停', 'Pause') : tr('播放', 'Play'));
+  };
+
   const setPlaying = (value: boolean) => {
     if (value && t >= endOfDay(DAY_COUNT - 1)) t = startOfDay(0);
     playing = value;
     playButton.setAttribute('aria-pressed', String(playing));
-    playButton.setAttribute('aria-label', playing ? tr('暂停', 'Pause') : tr('播放', 'Play'));
+    syncPlayButtonLabel();
     cancelAnimationFrame(frame);
     lastFrame = 0;
     if (playing) frame = requestAnimationFrame(tick);
@@ -851,10 +973,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const syncPanels = () => {
     const meta = getQueryMeta(activeQueryId);
     const variant = meta.personal && detail ? 'detail' : 'aggregate';
-    panels.forEach(
-      (panel) =>
-        (panel.hidden = panel.dataset.cityPanel !== activeQueryId || panel.dataset.variant !== variant),
-    );
+    for (const panel of document.querySelectorAll<HTMLElement>('[data-city-panel]')) {
+      panel.hidden = panel.dataset.cityPanel !== activeQueryId || panel.dataset.variant !== variant;
+    }
   };
 
   const syncSources = () => {
@@ -924,6 +1045,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (next) infoTarget = null;
     if (!next) {
       lastSelectionKey = '';
+      lastWikiDossier = null;
+      lastCardHtml = '';
+      delete card.dataset.activeEntityKey;
       scene?.select(null);
       card.hidden = true;
       return;
@@ -968,7 +1092,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       'click',
       () => {
         const g = tab.dataset.groupTab as QueryGroup;
-        const firstInGroup = (engine?.listQueries() ?? classicQueries).find((q) => q.group === g);
+        const firstInGroup = (engine?.listQueries() ?? getClassicQueries()).find((q) => q.group === g);
         if (firstInGroup) showQuery(firstInGroup.id);
       },
       { signal },
@@ -1048,7 +1172,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       });
       switchWorkbenchTab('agent');
       renderAgentTrace(
-        tr(`工具执行：${toolId}`, `Tool Call: ${toolId}`),
+        `工具执行：${toolId}`,
+        `Tool Call: ${toolId}`,
         [
           {
             stepIndex: 1,
@@ -1059,10 +1184,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
             impactedEntities: res.impactedEntities,
           },
         ],
-        tr(res.summaryZh, res.summaryEn),
+        res.summaryZh,
+        res.summaryEn,
       );
       if (res.proposal) {
-        activeProposal = res.proposal;
         guardrailFlashRoadId = res.proposal.conforms
           ? null
           : res.proposal.visualEffect.kind === 'guardrail_blocked'
@@ -1072,11 +1197,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         requestSnapshot(false);
       }
     } catch (err) {
-      renderAgentTrace(
-        tr('工具校验错误', 'Tool Validation Error'),
-        [],
-        err instanceof Error ? err.message : String(err),
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      renderAgentTrace('工具校验错误', 'Tool Validation Error', [], msg, msg);
     }
   };
 
@@ -1133,12 +1255,34 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       } else if (target.closest('[data-card-collapse]')) {
         cardCollapsed = !cardCollapsed;
         card.classList.toggle('is-collapsed', cardCollapsed);
+        if (lastWikiDossier) {
+          renderWikiCard(lastWikiDossier);
+        }
       }
     },
     { signal },
   );
 
   // Wiki Search & Quick Jump
+  const renderWikiSearchResults = () => {
+    const q = wikiSearchInput.value.trim();
+    if (!q || lastWikiSearchItems.length === 0) {
+      wikiSearchResults.hidden = true;
+      wikiSearchResults.innerHTML = '';
+      return;
+    }
+    wikiSearchResults.innerHTML = lastWikiSearchItems
+      .map(
+        (item) => `
+          <button type="button" class="wiki-search-item" data-wiki-jump="${escapeHtml(item.entityKey)}">
+            <span>${escapeHtml(tr(item.titleZh, item.titleEn))}</span>
+            <code>${escapeHtml(item.className)}</code>
+          </button>`,
+      )
+      .join('');
+    wikiSearchResults.hidden = false;
+  };
+
   let searchTimer = 0;
   wikiSearchInput.addEventListener(
     'input',
@@ -1146,27 +1290,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       window.clearTimeout(searchTimer);
       const q = wikiSearchInput.value.trim();
       if (!q || !engine || !engine.isReady()) {
-        wikiSearchResults.hidden = true;
-        wikiSearchResults.innerHTML = '';
+        lastWikiSearchItems = [];
+        renderWikiSearchResults();
         return;
       }
       searchTimer = window.setTimeout(async () => {
         if (!engine) return;
-        const items = await engine.searchEntities(q);
-        if (items.length === 0) {
-          wikiSearchResults.hidden = true;
-          return;
-        }
-        wikiSearchResults.innerHTML = items
-          .map(
-            (item) => `
-          <button type="button" class="wiki-search-item" data-wiki-jump="${escapeHtml(item.entityKey)}">
-            <span>${escapeHtml(tr(item.titleZh, item.titleEn))}</span>
-            <code>${escapeHtml(item.className)}</code>
-          </button>`,
-          )
-          .join('');
-        wikiSearchResults.hidden = false;
+        lastWikiSearchItems = await engine.searchEntities(q);
+        renderWikiSearchResults();
       }, 120);
     },
     { signal },
@@ -1205,7 +1336,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
           sources: activeSourcesSet,
           detail,
         });
-        activeProposal = runRes.proposal;
         guardrailFlashRoadId =
           runRes.proposal && !runRes.proposal.conforms
             ? runRes.proposal.visualEffect.kind === 'guardrail_blocked'
@@ -1213,9 +1343,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
               : 14
             : null;
         renderAgentTrace(
-          tr(runRes.playbook.titleZh, runRes.playbook.titleEn),
+          runRes.playbook.titleZh,
+          runRes.playbook.titleEn,
           runRes.steps,
-          tr(runRes.narrativeZh, runRes.narrativeEn),
+          runRes.narrativeZh,
+          runRes.narrativeEn,
         );
         renderProposalCard(runRes.proposal);
         await openEntityByKey(runRes.focusEntityKey);
@@ -1242,14 +1374,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
           await syncVersionUi();
           requestSnapshot(false);
         } catch (err) {
-          renderAgentTrace(
-            tr('提案执行受阻', 'Proposal Execution Blocked'),
-            [],
-            err instanceof Error ? err.message : String(err),
-          );
+          const msg = err instanceof Error ? err.message : String(err);
+          renderAgentTrace('提案执行受阻', 'Proposal Execution Blocked', [], msg, msg);
         }
       } else if (target.closest('[data-proposal-dismiss]')) {
-        activeProposal = null;
         guardrailFlashRoadId = null;
         renderProposalCard(null);
         requestSnapshot(false);
@@ -1272,6 +1400,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   );
 
   const renderEvolutionSteps = (res: CityEvolutionResult) => {
+    lastEvolutionResult = res;
     evoStepsEl.innerHTML = `
       <p class="evo-msg">${escapeHtml(tr(res.messageZh, res.messageEn))}</p>
       <ul class="evo-step-list">
@@ -1331,12 +1460,66 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   );
 
   // BYOK Dialog & Prompt
+  const renderByokStatus = () => {
+    if (!lastByokDialogStatus) {
+      byokStatusEl.textContent = '';
+      return;
+    }
+    const lang = currentLang();
+    switch (lastByokDialogStatus.kind) {
+      case 'saved':
+        byokStatusEl.textContent = tr(
+          '已保存配置（Base URL 与模型已存 localStorage；API Key 仅保留在当前页面内存）。',
+          'Saved (Base URL & model in localStorage; API Key in page memory only).',
+        );
+        break;
+      case 'testing':
+        byokStatusEl.textContent = tr('正在测试连接…', 'Testing connection…');
+        break;
+      case 'test_ok':
+        byokStatusEl.textContent =
+          lang === 'en'
+            ? lastByokDialogStatus.raw
+            : lastByokDialogStatus.raw.replace(/^Connected \(([^)]+)\):\s*/, '已连接（$1）：');
+        break;
+      case 'test_err':
+        byokStatusEl.textContent = formatByokError(lastByokDialogStatus.raw, lang);
+        break;
+    }
+  };
+
+  const renderByokOutput = () => {
+    if (!lastByokOutput) {
+      byokOutputEl.hidden = true;
+      byokOutputEl.textContent = '';
+      return;
+    }
+    byokOutputEl.hidden = false;
+    const lang = currentLang();
+    if (lastByokOutput.kind === 'loading') {
+      byokOutputEl.textContent = tr(
+        '正在通过 BYOK 接口调用本体工具…',
+        'Calling BYOK OpenAI-compatible endpoint…',
+      );
+    } else if (lastByokOutput.kind === 'error') {
+      const formattedErr = formatByokError(lastByokOutput.errorMessage, lang);
+      byokOutputEl.textContent = tr(
+        `BYOK 调用失败（已降级，不影响内置剧本）：${formattedErr}。请检查 HTTPS/CORS 配置或使用上方零配置内置剧本。`,
+        `BYOK request failed (built-in playbooks still work): ${formattedErr}. Check HTTPS/CORS settings or use the zero-key playbooks above.`,
+      );
+    } else {
+      // Strictly use textContent to eliminate any XSS vector from LLM outputs
+      byokOutputEl.textContent = lastByokOutput.text;
+    }
+  };
+
   const syncByokDialogFields = () => {
     const cfg = loadByokConfig();
     byokBaseUrlInput.value = cfg.baseUrl;
     byokModelInput.value = cfg.model;
     byokKeyInput.value = getByokApiKey();
-    byokStatusEl.textContent = '';
+    lastByokDialogStatus = null;
+    renderByokStatus();
   };
 
   byokConfigBtn.addEventListener(
@@ -1356,10 +1539,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         model: byokModelInput.value,
       });
       setByokApiKey(byokKeyInput.value);
-      byokStatusEl.textContent = tr(
-        '已保存配置（Base URL 与模型已存 localStorage；API Key 仅保留在当前页面内存）。',
-        'Saved (Base URL & model in localStorage; API Key in page memory only).',
-      );
+      lastByokDialogStatus = { kind: 'saved' };
+      renderByokStatus();
       byokDialog.close();
     },
     { signal },
@@ -1367,14 +1548,18 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   byokTestBtn.addEventListener(
     'click',
     async () => {
-      byokStatusEl.textContent = tr('正在测试连接…', 'Testing connection…');
+      lastByokDialogStatus = { kind: 'testing' };
+      renderByokStatus();
       const res = await testByokConnection({
         baseUrl: byokBaseUrlInput.value,
         model: byokModelInput.value,
         apiKey: byokKeyInput.value,
         allowLocalhostHttp: isLocalhostTestAllowed(),
       });
-      byokStatusEl.textContent = res.message;
+      lastByokDialogStatus = res.ok
+        ? { kind: 'test_ok', raw: res.message }
+        : { kind: 'test_err', raw: res.message };
+      renderByokStatus();
     },
     { signal },
   );
@@ -1385,8 +1570,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const cfg = loadByokConfig();
     const apiKey = getByokApiKey();
     byokSendBtn.disabled = true;
-    byokOutputEl.hidden = false;
-    byokOutputEl.textContent = tr('正在通过 BYOK 接口调用本体工具…', 'Calling BYOK OpenAI-compatible endpoint…');
+    lastByokOutput = { kind: 'loading' };
+    renderByokOutput();
 
     try {
       const res = await runByokAgentTurn({
@@ -1398,23 +1583,24 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       });
 
       if (!res.ok) {
-        // Safe plain-text error + fallback suggestion
-        byokOutputEl.textContent = tr(
-          `BYOK 调用失败（已降级，不影响内置剧本）：${res.errorMessage ?? '未知错误'}。请检查 HTTPS/CORS 配置或使用上方零配置内置剧本。`,
-          `BYOK request failed (built-in playbooks still work): ${res.errorMessage ?? 'Unknown error'}. Check HTTPS/CORS settings or use the zero-key playbooks above.`,
-        );
+        lastByokOutput = {
+          kind: 'error',
+          errorMessage: res.errorMessage ?? '',
+        };
+        renderByokOutput();
         return;
       }
 
-      // Strictly use textContent to eliminate any XSS vector from LLM outputs
-      byokOutputEl.textContent = res.replyText;
+      lastByokOutput = { kind: 'reply', text: res.replyText };
+      renderByokOutput();
       renderAgentTrace(
-        tr(`BYOK 模型工具轨迹（${res.rounds} 轮）`, `BYOK Tool Trace (${res.rounds} rounds)`),
+        `BYOK 模型工具轨迹（${res.rounds} 轮）`,
+        `BYOK Tool Trace (${res.rounds} rounds)`,
         res.steps,
+        res.replyText,
         res.replyText,
       );
       if (res.proposal) {
-        activeProposal = res.proposal;
         renderProposalCard(res.proposal);
       }
       if (selection) {
@@ -1543,14 +1729,18 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   // Guided Tour
   interface TourStep extends CityTourStep {
-    title: string;
-    text: string;
+    titleZh: string;
+    titleEn: string;
+    textZh: string;
+    textEn: string;
+    markerZh?: string;
+    markerEn?: string;
     duration: number;
     enter(): void;
   }
   const byId = (id: CityQueryId) => id;
   const firstTarget = (): FocusTarget | undefined => {
-    const classic = classicQueries.find((q) => q.id === activeQueryId);
+    const classic = getClassicQueries().find((q) => q.id === activeQueryId);
     if (!classic) return undefined;
     const result = classic.run({ t, sources: activeSourcesSet, detail });
     const i = result.rows.findIndex((row) => row.hit && focusFor(activeQueryId, row));
@@ -1562,11 +1752,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
   const TOUR: TourStep[] = [
     {
-      title: tr('街区与动态本体', 'The District & Dynamic Ontology'),
-      text: tr(
+      titleZh: '街区与动态本体',
+      titleEn: 'The District & Dynamic Ontology',
+      textZh:
         '示例在浏览器内置 PostgreSQL (PGlite WASM) 中运行八大城市数据源与实时动作引擎。点击任意 3D 对象即可查看实时实体维基 (Entity Wiki)。',
+      textEn:
         'This twin runs 8 PostgreSQL schemas and a kinetic action engine inside PGlite WASM. Click any 3D object to open its live Entity Wiki.',
-      ),
       duration: 9,
       enter() {
         setView('city');
@@ -1577,24 +1768,30 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       },
     },
     {
-      marker: tr('红灯前排队', 'Queue at a red light'),
-      title: tr('交通时序与参数化 SQL', 'Traffic & Parameterized SQL'),
-      text: tr(
+      markerZh: '红灯前排队',
+      markerEn: 'Queue at a red light',
+      titleZh: '交通时序与参数化 SQL',
+      titleEn: 'Traffic & Parameterized SQL',
+      textZh:
         '交通信号配时与路口元数据实时存放在 PGlite 中；执行动作优化绿灯配时后，这里的排队查询会立刻更新。',
+      textEn:
         'Signal phases and intersection data live in PGlite; adjusting signal timing immediately updates these queue results.',
-      ),
       duration: 10,
       enter() {
         showQuery(byId('queues'));
-        scene?.tour({ focus: firstTarget(), marker: this.marker });
+        scene?.tour({
+          focus: firstTarget(),
+          marker: this.markerZh && this.markerEn ? tr(this.markerZh, this.markerEn) : undefined,
+        });
       },
     },
     {
-      title: tr('四层 VKG 架构视图', '4-Layer VKG Stack'),
-      text: tr(
+      titleZh: '四层 VKG 架构视图',
+      titleEn: '4-Layer VKG Stack',
+      textZh:
         '底层为八个独立 Schema（演进至 v1.1 后新增 hydro_ext），经映射汇入虚拟知识图谱与顶层本体。',
+      textEn:
         'Bottom source schemas (plus hydro_ext in v1.1) map into the Virtual Knowledge Graph and Ontology layers above.',
-      ),
       duration: 9,
       enter() {
         showQuery(byId('commuteCars'));
@@ -1603,11 +1800,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       },
     },
     {
-      title: tr('开始自由探索', 'Explore Further'),
-      text: tr(
+      titleZh: '开始自由探索',
+      titleEn: 'Explore Further',
+      textZh:
         '可点击右侧“市立医院”打开 Entity Wiki，到左侧“智能体与动作”运行安全优化或触发 SHACL 护栏拦截，并在“演进与审计”一键演进至 v1.1。',
+      textEn:
         'Click City Hospital on the right for its Entity Wiki, run Agent playbooks or SHACL guardrails on the left, and evolve v1.0 → v1.1 live.',
-      ),
       duration: 0,
       enter() {
         setAllSources();
@@ -1633,6 +1831,19 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
   };
 
+  const syncTourLocale = () => {
+    if (touring < 0) return;
+    const step = TOUR[touring];
+    if (!step) return;
+    const last = touring === TOUR.length - 1;
+    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = tr(step.titleZh, step.titleEn);
+    root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
+    tourNext.textContent = last ? tr('开始探索', 'Start exploring') : tr('下一步', 'Next');
+    if (step.markerZh && step.markerEn) {
+      scene?.updateTourMarker(tr(step.markerZh, step.markerEn));
+    }
+  };
+
   const showTourStep = (index: number) => {
     window.clearTimeout(tourTimer);
     touring = index;
@@ -1644,8 +1855,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     select(null);
     scene?.setInsets(insets());
     root.querySelector<HTMLElement>('[data-tour-step]')!.textContent = `${index + 1} / ${TOUR.length}`;
-    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = step.title;
-    root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = step.text;
+    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = tr(step.titleZh, step.titleEn);
+    root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
     tourPrev.disabled = index === 0;
     const last = index === TOUR.length - 1;
     tourNext.textContent = last ? tr('开始探索', 'Start exploring') : tr('下一步', 'Next');
@@ -1717,16 +1928,21 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let pseudoFullscreen = false;
   const nativeFullscreen = () => (doc.fullscreenElement ?? doc.webkitFullscreenElement) === stage;
 
+  const syncFullscreenLabel = () => {
+    const full = nativeFullscreen() || pseudoFullscreen;
+    fullscreenButton.setAttribute(
+      'aria-label',
+      full ? tr('退出全屏', 'Exit full screen') : tr('全屏', 'Full screen'),
+    );
+  };
+
   const syncFullscreen = () => {
     const full = nativeFullscreen() || pseudoFullscreen;
     stage.classList.toggle('is-fullscreen', full);
     stage.classList.toggle('is-pseudo-fullscreen', pseudoFullscreen);
     document.documentElement.classList.toggle('geo-locked', pseudoFullscreen);
     fullscreenButton.setAttribute('aria-pressed', String(full));
-    fullscreenButton.setAttribute(
-      'aria-label',
-      full ? tr('退出全屏', 'Exit full screen') : tr('全屏', 'Full screen'),
-    );
+    syncFullscreenLabel();
     requestAnimationFrame(() => requestAnimationFrame(() => scene?.resetView()));
   };
 
@@ -1892,21 +2108,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const bootDatabase = async () => {
-    const stageLabels: Record<string, string> = {
-      'pglite:creating': tr('正在加载 PGlite WASM…', 'Loading PGlite WASM…'),
-      'pglite:ready': tr('正在建表 8 源 Schema…', 'Building 8-Schema DB…'),
-      'pglite:executing-ddl': tr('正在初始化多 Schema DDL…', 'Initializing DDL…'),
-      'pglite:executing-seed': tr('正在注入城市 7 天数据…', 'Seeding 7-day urban data…'),
-      'city:hydrating-day0': tr('正在准备当日事件索引…', 'Hydrating Day 0 events…'),
-      'city:shacl-selftest': tr('正在校验 SHACL 护栏…', 'Checking SHACL guardrails…'),
-      'city:ready': tr('v1.0 · PGlite 就绪', 'v1.0 · PGlite Ready'),
-    };
     try {
       const { createCityEngine } = await import('../engine/cityEngine');
       if (signal.aborted) return;
       const created = createCityEngine({
         onProgress: (st) => {
-          if (stageLabels[st]) dbStatusPill.textContent = stageLabels[st];
+          lastDbBootStage = st;
+          syncDbStatusPill();
         },
       });
       await created.init();
@@ -1920,7 +2128,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       requestSnapshot(false);
     } catch (err) {
       console.error('[city] PGlite boot failed:', err);
-      dbStatusPill.textContent = tr('PGlite 初始化异常（回退只读模式）', 'PGlite error (read-only fallback)');
+      dbBootFailed = true;
+      syncDbStatusPill();
     }
   };
 
@@ -1928,14 +2137,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const loadScene = async () => {
     if (!webglAvailable()) {
       stage.classList.add('is-fallback');
-      status.textContent = tr(
-        '当前环境不支持 WebGL，三维场景不可用；查询、Wiki、智能体与演进仍可使用。',
-        'WebGL is not available, so the 3D scene cannot be shown; queries, Wiki, Agent & evolution still work.',
-      );
+      sceneStatusKind = 'no-webgl';
+      syncSceneStatus();
       startDbBoot();
       return;
     }
-    status.textContent = tr('正在加载三维场景…', 'Loading the 3D scene…');
+    sceneStatusKind = 'loading';
+    syncSceneStatus();
     try {
       const { createCityScene } = await import('./scene');
       if (signal.aborted) return;
@@ -1946,7 +2154,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         { view, reducedMotion: reduced, t, sources: activeSourcesSet, detail, nightView },
       );
       stage.classList.add('is-ready');
-      status.textContent = '';
+      sceneStatusKind = 'none';
+      syncSceneStatus();
       scene.setInsets(insets());
       scene.resetView();
       scene.setTime(t, playing, speed);
@@ -1961,13 +2170,58 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     } catch (error) {
       console.error(error);
       stage.classList.add('is-fallback');
-      status.textContent = tr(
-        '三维场景加载失败；查询、Wiki、数据源开关与时间轴仍可使用。',
-        'The 3D scene failed to load; queries, Wiki, source switches and the timeline still work.',
-      );
+      sceneStatusKind = 'error';
+      syncSceneStatus();
       startDbBoot();
     }
   };
+
+  const unsubscribeLocale = subscribeLocale((nextLocale) => {
+    syncDbStatusPill();
+    if (topbarVerPill) {
+      topbarVerPill.textContent = tCity(nextLocale, 'db.topbarVersion', { version: activeVersion });
+    }
+    syncSceneStatus();
+    syncDay(true);
+    syncPlayButtonLabel();
+    syncNightButton();
+    syncFullscreenLabel();
+    renderQueryButtonsList();
+    syncPanels();
+    syncSources();
+    syncTourLocale();
+    renderDirectTools();
+    if (lastAgentTrace) {
+      renderAgentTrace(
+        lastAgentTrace.titleZh,
+        lastAgentTrace.titleEn,
+        lastAgentTrace.steps,
+        lastAgentTrace.narrativeZh,
+        lastAgentTrace.narrativeEn,
+      );
+    }
+    if (activeProposal) {
+      renderProposalCard(activeProposal, activeProposalExecution ?? undefined);
+    }
+    if (lastEvolutionResult) {
+      renderEvolutionSteps(lastEvolutionResult);
+    }
+    renderWikiSearchResults();
+    renderByokOutput();
+    renderByokStatus();
+    renderLiveSqlEvidence();
+    void renderAuditPanel();
+    scene?.refreshLocale();
+    lastResultHtml = '';
+    lastCardHtml = '';
+    if (!infoTarget && lastWikiDossier) {
+      renderWikiCard(lastWikiDossier);
+    } else if (infoTarget) {
+      renderFallbackCard();
+    }
+    requestSnapshot(false);
+  });
+  signal.addEventListener('abort', unsubscribeLocale, { once: true });
 
   dbFallbackTimer = window.setTimeout(startDbBoot, 2500);
 

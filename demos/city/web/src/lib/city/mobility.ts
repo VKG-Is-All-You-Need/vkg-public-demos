@@ -4,7 +4,7 @@
  * 步行沿人行道，在路口等灯；乘车时人的位置就是车的位置，自驾、打车与公交的时刻都取自交通模拟（traffic.ts），
  * 人与所乘车辆因此始终一致。各数据源的记录（records.ts）都从这里派生。
  */
-import { tr } from '../../i18n/runtime';
+import { currentLang, tr } from '../../i18n/runtime';
 import { city, type Building } from '../geo/city';
 import { term } from '../geo/names';
 import { pointInPolygon, rectCenter, type Point } from '../geo/spatial';
@@ -880,7 +880,7 @@ interface DayPeople {
 }
 
 const BUCKET = 300;
-const peopleCache = new Map<number, DayPeople>();
+const peopleCache = new Map<string, DayPeople>();
 
 function buildDay(day: number): DayPeople {
   const legs = new Map<string, Leg[]>();
@@ -911,11 +911,12 @@ function buildDay(day: number): DayPeople {
 }
 
 export function dayPeople(day: number): DayPeople {
-  let entry = peopleCache.get(day);
+  const key = `${currentLang()}:${day}`;
+  let entry = peopleCache.get(key);
   if (!entry) {
     entry = buildDay(day);
-    peopleCache.set(day, entry);
-    if (peopleCache.size > 3) peopleCache.delete(peopleCache.keys().next().value!);
+    peopleCache.set(key, entry);
+    if (peopleCache.size > 6) peopleCache.delete(peopleCache.keys().next().value!);
   }
   return entry;
 }
