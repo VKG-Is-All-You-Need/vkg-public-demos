@@ -72,8 +72,8 @@ export function createCityEvolutionEngine(
           await tx.exec(CITY_V11_HYDRO_EXT_DDL_SQL);
           steps.push({
             id: 'ddl',
-            labelZh: '1. 创建/校验 hydro_ext 扩展 Schema 与表结构',
-            labelEn: '1. Create/verify hydro_ext schema & flood sensor tables',
+            labelZh: '1. 校验 hydro_ext 表结构',
+            labelEn: '1. Verify hydro_ext tables',
             passed: true,
             detail: 'hydro_ext.flood_sensors, hydro_ext.flood_readings',
           });
@@ -93,8 +93,8 @@ export function createCityEvolutionEngine(
           }
           steps.push({
             id: 'seed_query',
-            labelZh: '2. 注入 4 个内涝监测节点与 7 天积水时序并运行候选查询',
-            labelEn: '2. Seed 4 flood sensors + 7-day readings & run candidate SQL',
+            labelZh: '2. 载入 4 个水位计的 7 天读数',
+            labelEn: '2. Load seven days of readings from four sensors',
             passed: true,
             detail: `${sensorCount} sensors (${candRes.rows[0]?.alerts ?? 0} in alert)`,
           });
@@ -114,8 +114,8 @@ export function createCityEvolutionEngine(
           }
           steps.push({
             id: 'shacl_selftest',
-            labelZh: '3. 执行 v1.1 SHACL 正/反双例自检',
-            labelEn: '3. Run v1.1 SHACL positive/negative self-test',
+            labelZh: '3. 校验 SHACL 正反用例',
+            labelEn: '3. Test valid and invalid SHACL cases',
             passed: true,
             detail: `pos=PASS, neg=BLOCKED (${shaclSelfTest.durationMs}ms)`,
           });
@@ -182,8 +182,8 @@ export function createCityEvolutionEngine(
 
           steps.push({
             id: 'commit',
-            labelZh: '4. 原子更新版本元数据与 PROV-O 哈希链并热切换本体',
-            labelEn: '4. Commit version metadata + PROV-O hash chain & hot-switch bundle',
+            labelZh: '4. 提交版本与 PROV-O 记录',
+            labelEn: '4. Commit version and PROV-O record',
             passed: true,
             detail: `op=${auditRecord.id} rev=${nextRevision}`,
           });
@@ -207,8 +207,8 @@ export function createCityEvolutionEngine(
           shaclSelfTest: txResult.shaclSelfTest,
           auditRecord: txResult.auditRecord,
           chainVerification: verification,
-          messageZh: `在线演进成功：已原子提交 hydro_ext（${txResult.sensorCount} 个内涝传感器）并热切换至 v1.1 本体。`,
-          messageEn: `Online evolution succeeded: committed hydro_ext (${txResult.sensorCount} flood sensors) and hot-switched to v1.1.`,
+          messageZh: `v1.1 · 已接入 ${txResult.sensorCount} 个水位计`,
+          messageEn: `v1.1 · ${txResult.sensorCount} sensors connected`,
         };
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
@@ -221,8 +221,8 @@ export function createCityEvolutionEngine(
         onVersionCommitted(intactVersion);
         steps.push({
           id: 'rollback',
-          labelZh: '演进失败已执行完整事务回滚，保持当前本体不受污染',
-          labelEn: 'Evolution failed — full transaction rollback completed; active ontology intact',
+          labelZh: '版本更新失败 · 已回滚',
+          labelEn: 'Update failed · Rolled back',
           passed: false,
           detail: reason,
         });
@@ -236,8 +236,8 @@ export function createCityEvolutionEngine(
           shaclSelfTest: null,
           auditRecord: null,
           chainVerification: verification,
-          messageZh: `在线演进异常并已回滚，仍保持在 ${intactVersion}（原因：${reason}）。`,
-          messageEn: `Online evolution failed and rolled back cleanly; stayed on ${intactVersion} (${reason}).`,
+          messageZh: `已回滚至 ${intactVersion}（${reason}）`,
+          messageEn: `Rolled back to ${intactVersion} (${reason})`,
         };
       }
     });
@@ -311,8 +311,8 @@ export function createCityEvolutionEngine(
         steps: [
           {
             id: 'switch_v10',
-            labelZh: '切换回 v1.0 基线（保留 hydro_ext 数据与历史审计）',
-            labelEn: 'Switch to v1.0 baseline (preserving hydro_ext rows & audit chain)',
+            labelZh: '保留水位数据与审计记录',
+            labelEn: 'Sensor data and audit history retained',
             passed: true,
             detail: `op=${txResult.auditRecord.id} rev=${txResult.nextRevision}`,
           },
@@ -321,8 +321,8 @@ export function createCityEvolutionEngine(
         shaclSelfTest: null,
         auditRecord: txResult.auditRecord,
         chainVerification: verification,
-        messageZh: '已切换回 v1.0 基线本体（已隐藏 v1.1 专属传感器与动作，历史数据与审计链完整保留）。',
-        messageEn: 'Switched back to v1.0 baseline (v1.1 tools/views gated out; hydro_ext data & audit chain preserved).',
+        messageZh: '已切回 v1.0',
+        messageEn: 'Restored v1.0',
       };
     });
   }

@@ -465,10 +465,14 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
       const blocked = !!book.isNegativeGuardrailDemo;
       const preview = renderAgentResult(proposal!, null, steps, 'zh', book.id);
       const plain = preview.split('<details')[0];
-      expect(plain).not.toMatch(/SHACL|PROV-O|PGlite|read_entity_wiki/);
+      expect(plain).toContain('SHACL 校验');
+      expect(plain).toContain('状态读取');
+      expect(plain).toContain('影响推演');
+      expect(plain).toContain('待确认');
+      expect(plain).not.toMatch(/PROV-O|PGlite|read_entity_wiki/);
       expect(plain).toContain(book.titleZh);
       expect(plain).toContain({ hospital_signal_opt: '↓57%', emergency_bypass: '↓49%',
-        stormwater_pump: '↓68%', guardrail_block_hospital: '业务零变更' }[book.id]);
+        stormwater_pump: '↓68%', guardrail_block_hospital: '无变更' }[book.id]);
       for (const lang of ['zh', 'en'] as const) {
         for (const stage of [1, 2, 3, 4]) {
           const html = renderStages(lang, stage, proposal!);
@@ -476,7 +480,7 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
           if (lang === 'en') expect(html).not.toMatch(/[一-鿿]/);
         }
       }
-      expect(preview).toContain(blocked ? '确认拦截并留痕' : '同意执行方案');
+      expect(preview).toContain(blocked ? '>记录拦截</button>' : '>执行</button>');
       expect(renderAgentResult(proposal!, null, steps, 'en')).not.toMatch(/[\u4e00-\u9fff]/);
       const result = await engine.executeProposal(proposal!.proposalId);
       expect(result.rolledBack).toBe(blocked);
@@ -489,8 +493,8 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
       expect(result.chainVerification).toMatchObject({ valid: true, length: ++count });
       const en = renderAgentResult(proposal!, result, steps, 'en');
       expect(en).not.toMatch(/[\u4e00-\u9fff]/);
-      expect(en).toContain(blocked ? 'HospitalLifelineAccessShape' : 'View Wiki');
-      expect(renderAgentResult(proposal!, result, steps, 'zh')).toContain(blocked ? '业务零变更' : '已生效');
+      expect(en).toContain(blocked ? 'HospitalLifelineAccessShape' : '>Wiki</button>');
+      expect(renderAgentResult(proposal!, result, steps, 'zh')).toContain(blocked ? '无变更' : '已应用');
       const wiki = await engine.getEntityWiki(proposal!.targetEntity, options);
       expect(wiki.notes.some(n => n.auditId === result.auditRecord.id)).toBe(true);
     }

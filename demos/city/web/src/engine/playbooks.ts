@@ -144,8 +144,8 @@ export async function runBuiltInPlaybook(
         steps,
         proposal,
         focusEntityKey,
-        narrativeZh: `智能体已读取市立医院与梧桐路×人民路实时排队时序，并完成 SHACL 安全预演（绿灯 ${recNs}s / ${recEw}s，合规放行）。`,
-        narrativeEn: `Agent inspected Hospital & Parasol×People queues and passed SHACL dry-run (${recNs}s/${recEw}s green).`,
+        narrativeZh: `梧桐路 × 人民路 · 南北绿灯 ${recNs}s · 东西绿灯 ${recEw}s`,
+        narrativeEn: `Parasol × People's · North–south ${recNs}s · East–west ${recEw}s`,
       };
     }
 
@@ -160,8 +160,8 @@ export async function runBuiltInPlaybook(
         steps,
         proposal,
         focusEntityKey,
-        narrativeZh: '智能体完成急救绕行 ETA 对比并生成绿波走廊提案，SHACL 通行能力与清障护栏已通过。确认批准后将在三维场景点亮绿色走廊并更新 Wiki。',
-        narrativeEn: 'Agent verified bypass ETA savings and passed EmergencyCorridorShape dry-run. Approve to light the 3D green wave and log to Wiki.',
+        narrativeZh: 'AMB-01 · 备用走廊优先',
+        narrativeEn: 'AMB-01 · Priority on alternate route',
       };
     }
 
@@ -178,8 +178,8 @@ export async function runBuiltInPlaybook(
           steps,
           proposal,
           focusEntityKey,
-          narrativeZh: '检测到已升级至 v1.1 本体：智能体已自动调用 v1.1 内涝传感网格评估，定位 FS-01 超阈值积水并联动 PUMP-01 启泵排涝（SHACL 通过）。',
-          narrativeEn: 'v1.1 ontology active: Agent evaluated FS-01 flood sensor telemetry and proposed sensor-triggered PUMP-01 dispatch (SHACL PASS).',
+          narrativeZh: 'FS-01 · PUMP-01 联动排涝',
+          narrativeEn: 'FS-01 · PUMP-01 drainage',
         };
       }
       await exec('query_timeseries', { entityKey: 'pump:PUMP-01', simTime: ctx.simTime });
@@ -192,8 +192,8 @@ export async function runBuiltInPlaybook(
         steps,
         proposal,
         focusEntityKey,
-        narrativeZh: `智能体已完成涵洞积水与电网负荷估算，提出以 ${power}% 功率启动 PUMP-01 排涝（SHACL 通过）。演进至 v1.1 后还将解锁水位传感网格自动联动。`,
-        narrativeEn: `Agent estimated culvert flood impact and proposed PUMP-01 at ${power}% power (SHACL PASS). Evolving to v1.1 unlocks flood sensor telemetry linkage.`,
+        narrativeZh: `PUMP-01 · 建议功率 ${power}%`,
+        narrativeEn: `PUMP-01 · Proposed power ${power}%`,
       };
     }
 
@@ -211,8 +211,8 @@ export async function runBuiltInPlaybook(
         steps,
         proposal,
         focusEntityKey,
-        narrativeZh: 'W3C SHACL 约束校验未通过，医院开放急救通道将降至 0 条。',
-        narrativeEn: 'SHACL HospitalLifelineAccessShape caught the violation in dry-run (openAmbulanceRoutes = 0 < 1).',
+        narrativeZh: 'SHACL 拦截 · 唯一急救通道',
+        narrativeEn: 'SHACL block · Sole ER route',
       };
     }
   }

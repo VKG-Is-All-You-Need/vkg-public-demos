@@ -72,7 +72,7 @@ function suggestions() {
     const button = element('button');
     button.type = 'button';
     button.dataset.promptChip = String(i);
-    button.append(icon(paths[i]), element('span', tr(zh, en)), element('b', '↗'));
+    button.append(icon(paths[i]), element('span', tr(zh, en)));
     return button;
   });
 }
@@ -131,7 +131,7 @@ function evidence(turn: Turn) {
   const proof = element('details', undefined, 'cp-proof');
   proof.dataset.chatEvidence = '';
   proof.append(
-    element('summary', tr('工具调用与 SQL 证据', 'Tools & SQL evidence') + ' · ' + turn.steps.length),
+    element('summary', tr('工具与 SQL', 'Tools and SQL') + ' · ' + turn.steps.length),
   );
   turn.steps.forEach((s, i) => {
     const r = turn.results.find((r) => r.toolId === s.toolId && r.summaryEn === s.summaryEn);
@@ -167,7 +167,7 @@ function report(turn: Turn) {
       element(
         'p',
         result.proposal
-          ? tr('安全检查已完成，请核对下方方案。', 'Safety check complete. Review the plan below.')
+          ? tr(result.proposal.conforms ? 'SHACL 校验通过' : 'SHACL 拦截', result.proposal.conforms ? 'SHACL passed' : 'SHACL blocked')
           : tr(result.summaryZh, result.summaryEn),
         'cp-copy',
       ),
@@ -230,7 +230,7 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     const own = !!key.value.trim();
     get('[data-chat-model]').textContent = own
       ? (connection === 'connected' ? tr('已连接 · ', 'Connected · ') : '') + model.value
-      : tr('内置 VKG 助手 · 零 Key', 'Built-in VKG · No key');
+      : tr('内置 VKG', 'Built-in VKG');
     get('[data-chat-model]').classList.toggle('is-error', !!failure);
     status.classList.toggle('is-error', !!failure);
     status.textContent = failure
@@ -297,7 +297,7 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     panel.hidden = !show;
     stage.classList.toggle('copilot-on', show);
     document
-      .querySelectorAll('[data-copilot-launch]')
+      .querySelectorAll('header [data-copilot-launch]')
       .forEach((b) => b.setAttribute('aria-expanded', String(show)));
     if (show) {
       host.open();
@@ -443,8 +443,23 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     failure = result.ok ? '' : result.message;
     badge();
   };
+  const shortcut = get('[data-copilot-launch]');
+  settings.addEventListener('toggle', () => {
+    shortcut.setAttribute('aria-expanded', String(settings.open));
+  }, { signal });
   for (const b of document.querySelectorAll('[data-copilot-launch]'))
-    b.addEventListener('click', () => open(panel.hidden || root.contains(b)), { signal });
+    b.addEventListener('click', () => {
+      const configure = b === shortcut;
+      if (configure && settings.open) {
+        settings.open = false;
+        return;
+      }
+      open(panel.hidden || configure);
+      if (configure) {
+        settings.open = true;
+        base.focus({ preventScroll: true });
+      }
+    }, { signal });
   panel.addEventListener(
     'click',
     (e) => {

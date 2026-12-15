@@ -172,7 +172,7 @@ async function traffic(args: Args, ctx: ToolContext) {
   return result(
     ctx,
     'get_traffic_overview',
-    `${formatTime(t)} · 全区 ${total} 辆车等灯。${first ? first.name_zh + ' 排队最长，单向 ' + first.queue + ' 辆。' : ''}医院急救通道${open ? '畅通' : '关闭'}。`,
+    `${formatTime(t)} · 全区排队 ${total} 辆。${first ? first.name_zh + ' 单向最长 ' + first.queue + ' 辆。' : ''}医院急救通道${open ? '畅通' : '关闭'}。`,
     `${formatTime(t)} · ${total} vehicles waiting. ${first ? first.name_en + ' has the longest queue at ' + first.queue + ' vehicles. ' : ''}ER access is ${open ? 'open' : 'closed'}.`,
     { nodes: nodes.map((n) => ({ ...n, key: 'node:' + n.id })), roads: segments, simTime: t, queues, open },
     [...chips, { key: 'edge:14', zh: '医院急救通道', en: 'Hospital access' }],
@@ -246,8 +246,8 @@ async function trace(args: Args, ctx: ToolContext) {
   return result(
     ctx,
     'trace_person_day',
-    `${who.zh}的一天 · ${formatTime(t)} ${here ? '在' + here.zh : state ? '正在途中' : '不在街区'}。全天 ${visits.length} 条停留与通行记录，${badges.length} 次门禁打卡。`,
-    `A day with ${who.en} · ${formatTime(t)} · ${here?.en ?? (state ? 'In transit' : 'Outside the district')}. ${visits.length} visits and passages, ${badges.length} badge events.`,
+    `${who.zh} · ${formatTime(t)} ${here ? '在' + here.zh : state ? '正在途中' : '不在街区'}。全天 ${visits.length} 条停留与通行记录，${badges.length} 次门禁打卡。`,
+    `${who.en} · ${formatTime(t)} · ${here?.en ?? (state ? 'In transit' : 'Outside the district')}. ${visits.length} visits and passages, ${badges.length} badge events.`,
     {
       person: who,
       profile,
@@ -298,8 +298,8 @@ async function venue(args: Args, ctx: ToolContext) {
   return result(
     ctx,
     'query_venue_footfall_or_attendance',
-    `${v.zh} · ${formatTime(t)} · ${metric?.valueZh || '见下方实况'}`,
-    `${v.en} · ${formatTime(t)} · ${metric?.valueEn || 'See the live records below'}`,
+    `${v.zh} · ${formatTime(t)} · ${metric?.valueZh || '暂无读数'}`,
+    `${v.en} · ${formatTime(t)} · ${metric?.valueEn || 'No reading'}`,
     {
       simTime: t,
       people: [...people.keys()],
@@ -422,8 +422,8 @@ export const explorationTools: RegisteredTool[] = [
       return result(
         ctx,
         'query_city_sql',
-        `查到 ${data.rows.length} 行（最多 50 行）。`,
-        `Returned ${data.rows.length} rows (limit 50).`,
+        `${data.rows.length} 行 · 上限 50 行`,
+        `${data.rows.length} rows · Limit 50`,
         data,
         [],
         [],

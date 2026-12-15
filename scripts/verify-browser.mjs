@@ -424,7 +424,7 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
       enState.storage !== 'en' ||
       enState.toggleText !== 'EN · 中文' ||
       !enState.heroTitle.includes('Virtual Knowledge Graphs') ||
-      !enState.cityCard.includes('Dynamic Ontology × 8-Source Urban Twin')
+      !enState.cityCard.includes('Urban data fusion')
     ) {
       throw new Error(`Portal in-place en check failed: ${JSON.stringify(enState)}`);
     }
@@ -1639,7 +1639,9 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
     if (await page.locator('html').getAttribute('data-theme') !== 'light') await click('[data-theme-toggle]');
     await click(agent);
     await cards();
-    if (await panel.locator('details[open]').count() || /SHACL|PGlite|PROV-O|API Key/.test(await panel.innerText())) {
+    if (await panel.locator('details[open]').count() || /PGlite|PROV-O|API Key/.test(await panel.innerText()) ||
+      await panel.locator('.agent-guide').innerText() !== '预置场景' ||
+      !(await panel.innerText()).includes('SHACL 规则 · 禁止封闭唯一通道')) {
       throw new Error('City first visit should show only plain-language scenarios');
     }
     await shot('01-agent-clean-initial-zh.png');
@@ -1718,7 +1720,7 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
         await page.waitForFunction(() => window.__CITY_DEBUG__.getMetrics().poolScale < 0.4);
       }
       if (rejected) {
-        await page.locator('.pin-action.is-success').filter({ hasText: 'ER route stays open' }).waitFor();
+        await page.locator('.pin-action.is-success').filter({ hasText: 'ER route open' }).waitFor();
         if (await panel.locator('[data-result-undo]').count()) throw new Error('Cannot undo a rejected operation');
       }
       if (!(await panel.locator('[data-action-evidence]').textContent()).includes(after.hash)) throw new Error('Missing audit hash');
@@ -1746,7 +1748,7 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
     await click('[data-proposal-dismiss]');
     await page.locator('[data-proposal-card]').waitFor({ state: 'hidden' });
     await click('[data-workbench-panel="agent"] [data-copilot-launch]');
-    await page.locator('[data-copilot]:visible').waitFor();
+    await page.locator('[data-copilot]:visible [data-byok-baseurl]').waitFor();
     await click('[data-chat-close]');
     await click('[data-playbook-btn="stormwater_pump"]');
     await click('[data-result-evolve]');

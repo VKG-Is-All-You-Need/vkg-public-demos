@@ -2232,9 +2232,9 @@ export async function createCityScene(
             x: node.x + 34 * Math.cos(Math.PI * i / 48), y: node.y + 34 * Math.sin(Math.PI * i / 48),
           })), 0x00deff, 4, true);
         }
-        const queue = applied ? `${proposal.beforeState.queue} → ${proposal.afterState.queue}` : proposal.beforeState.queue;
-        pin(node, applied ? tr('已放行', 'Green extended') : tr('拥堵', 'Congestion'),
-          queue == null ? term(node.name) : tr(`排队 ${queue} 辆`, `Queue · ${queue} cars`), 42, applied ? 'success' : 'danger');
+        const queue = applied ? proposal.afterState.queue : proposal.beforeState.queue;
+        pin(node, queue == null ? term(node.name) : tr(`排队 ${queue} 辆`, `Queue · ${queue} cars`),
+          '', 42, applied ? 'success' : 'danger');
         break;
       }
       case 'green_wave': {
@@ -2261,8 +2261,7 @@ export async function createCityScene(
         center = bounds.getCenter(new THREE.Vector2());
         distance = Math.max(460, bounds.getSize(new THREE.Vector2()).length() * 2.35);
         const vehicle = (applied ? proposal.afterState : proposal.beforeState).emergencyVehicle as { eta_minutes: number };
-        const tag = pin(ev, effect.vehicleId, (applied ? tr('绿波通行', 'Green wave') : tr('主干道拥堵', 'Traffic jam'))
-          + ` · ETA ${vehicle.eta_minutes} min`, 30, applied ? 'success' : 'danger');
+        const tag = pin(ev, effect.vehicleId, `ETA ${vehicle.eta_minutes} min`, 30, applied ? 'success' : 'danger');
         if (!applied) {
           if (ev.id === 'AMB-01') {
             const jam = line([ev, { x: ev.x, y: ev.y + 52 }], danger, 15);
@@ -2349,9 +2348,10 @@ export async function createCityScene(
         });
         ring(pump, 10, applied ? green : 0x00deff);
         if (applied) pulse(pump, 14, green);
-        const waterLabel = before == null ? '' : (applied ? `${before} → ${after}` : before) + ' cm';
-        pin(pump, applied ? `${pump.id} ${tr('强排', 'boost')} ${proposal.args.targetPowerPct}%` : pump.id,
-          tr('涵洞积水 ', 'Underpass ') + waterLabel, 37, applied ? 'success' : 'water');
+        const level = applied ? after : before;
+        const power = (applied ? proposal.afterState : proposal.beforeState).pump as { power_pct: number };
+        pin(pump, pump.id, `${power.power_pct}%` + (level == null ? '' : ` · ${level} cm`),
+          37, applied ? 'success' : 'water');
         break;
       }
       case 'guardrail_blocked': {
@@ -2366,8 +2366,8 @@ export async function createCityScene(
         pulse(center, 20, tint);
         ring(center, 16, tint);
         if (effect.roadId === 14 && !proposal.conforms) {
-          pin(center, protectedRoad ? tr('🛡 已拦截并留痕', '🛡 Block logged') : tr('⛔ 安全拦截', '⛔ Safety stop'),
-            protectedRoad ? tr('生命线保持畅通', 'ER route stays open') : tr('医院唯一通道不可封闭', 'Keep the only ER route open'),
+          pin(center, tr('SHACL 拦截', 'SHACL block'),
+            protectedRoad ? tr('急救通道开放', 'ER route open') : tr('唯一急救通道', 'Sole ER route'),
             30, protectedRoad ? 'success' : 'danger');
         } else {
           pin(center, term(road.name), applied ? tr('已封闭', 'Closed') : tr('拟封路', 'Proposed closure'), 25);

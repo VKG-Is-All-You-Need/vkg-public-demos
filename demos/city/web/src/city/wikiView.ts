@@ -126,7 +126,7 @@ function renderLedger(log: WikiLedger, open: boolean) {
   }[log.type];
   if (!open && count > 100) {
     return `<details class="wiki-ledger" data-wiki-list="${log.type}" data-total="${count}" data-deferred>
-      <summary>${escapeHtml(summary)} <small>${tr('PGlite 实查', 'PGlite')}</small></summary></details>`;
+      <summary>${escapeHtml(summary)} <small>${tr('PGlite', 'PGlite')}</small></summary></details>`;
   }
   const kinds: Record<string, string> = {
     in: tr('签到', 'In'), out: tr('签退', 'Out'), board: tr('上车', 'Board'), alight: tr('下车', 'Alight'),
@@ -136,7 +136,7 @@ function renderLedger(log: WikiLedger, open: boolean) {
     bus: tr('乘车', 'Bus'), taxi: tr('打车', 'Taxi'), ride: tr('乘车', 'Ride'),
   };
   return `<details class="wiki-ledger" data-wiki-list="${log.type}" data-total="${count}" ${open ? 'open' : ''}>
-    <summary>${escapeHtml(summary)} <small>${tr('PGlite 实查', 'PGlite')}</small></summary>
+    <summary>${escapeHtml(summary)} <small>${tr('PGlite', 'PGlite')}</small></summary>
     <div class="wiki-ledger-scroll">
       <table>
         <thead><tr><th>${tr('时间', 'Time')}</th><th>${tr('记录编号', 'Record ID')}</th><th>${tr('类型', 'Type')}</th>
@@ -260,7 +260,7 @@ export function renderWikiDossierHtml(
   const notesHtml =
     wiki.notes.length > 0
       ? `<ul class="wiki-notes" role="list">${wiki.notes.map((n) => renderNoteItem(n, options.openNoteIds)).join('')}</ul>`
-      : `<p class="wiki-empty">${escapeHtml(tr('暂无操作审计记录；运行智能体剧本或动作后将自动追加到此处。', 'No operational notes yet; Agent runs and Actions append automatically.'))}</p>`;
+      : `<p class="wiki-empty">${escapeHtml(tr('暂无审计记录', 'No audit entries'))}</p>`;
 
   const dragHint = tCity(currentLang(), 'ui.cardDragHint');
   const collapseLabel = options.collapsed
@@ -273,8 +273,8 @@ export function renderWikiDossierHtml(
       <div class="wiki-nav-left">
         <span class="card-drag-grip" aria-hidden="true">⋮⋮</span>
         <div class="wiki-nav-history">
-          <button type="button" class="wiki-nav-btn" data-wiki-back ${options.canBack ? '' : 'disabled'} title="${escapeHtml(tr('后退', 'Back'))}">← ${escapeHtml(tr('后退', 'Back'))}</button>
-          <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Forward'))} →</button>
+          <button type="button" class="wiki-nav-btn" data-wiki-back ${options.canBack ? '' : 'disabled'} title="${escapeHtml(tr('后退', 'Back'))}">${escapeHtml(tr('后退', 'Back'))}</button>
+          <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Forward'))}</button>
         </div>
       </div>
       <div class="card-actions">
@@ -295,9 +295,9 @@ export function renderWikiDossierHtml(
 
     <div class="wiki-body">
       ${!wiki.detail ? `<button type="button" class="wiki-unmask" data-wiki-detail>
-        ${tr('聚合脱敏中 · 切到明细查看具名对象', 'Privacy aggregate · Switch to Detail for named people')}</button>` : ''}
+        ${tr('聚合模式 · 显示人员明细', 'Aggregate mode · Show names')}</button>` : ''}
       <details ${privatePerson ? 'hidden' : ''} class="wiki-yaml" data-wiki-frontmatter${options.yamlOpen ? ' open' : ''}>
-        <summary>${escapeHtml(tr('本体元数据 YAML Frontmatter', 'Ontology YAML Frontmatter'))}</summary>
+        <summary>${escapeHtml(tr('本体元数据 · YAML', 'Ontology metadata · YAML'))}</summary>
         <pre class="wiki-yaml-pre"><code>${privatePerson ? '' : escapeHtml(wiki.yamlFrontmatter)}</code></pre>
       </details>
 
@@ -310,7 +310,7 @@ export function renderWikiDossierHtml(
       </section>
 
       <section class="wiki-section">
-        <p class="wiki-section-title">${escapeHtml(tr('双向 [[WikiLinks]] 关系网', 'Bidirectional [[WikiLinks]]'))}</p>
+        <p class="wiki-section-title">${escapeHtml(tr('对象关系', 'Entity links'))}</p>
         <div class="wiki-links-group">
           <span class="wiki-links-sub">${escapeHtml(tr('关联对象', 'Linked'))}</span>
           ${outgoingHtml}
@@ -325,19 +325,19 @@ export function renderWikiDossierHtml(
       ${
         quickToolsHtml
           ? `<section class="wiki-section">
-              <p class="wiki-section-title">${escapeHtml(tr('可执行本体函数与动作', 'Dynamic Ontology Tools'))}</p>
+              <p class="wiki-section-title">${escapeHtml(tr('本体工具', 'Tools'))}</p>
               <div class="wiki-tools-row">${quickToolsHtml}</div>
             </section>`
           : ''
       }
 
       <section class="wiki-section">
-        <p class="wiki-section-title">${escapeHtml(tr(`操作笔记与审计追溯 (${wiki.notes.length})`, `Operational Notes & Audit (${wiki.notes.length})`))}</p>
+        <p class="wiki-section-title">${escapeHtml(tr(`操作与审计 (${wiki.notes.length})`, `Activity and audit (${wiki.notes.length})`))}</p>
         ${notesHtml}
       </section>
 
       <p class="card-foot">
-        <button type="button" class="to-layers" data-city-to-layers>${escapeHtml(tr('在四层 VKG 架构中查看', 'Inspect in 4-Layer VKG'))}</button>
+        <button type="button" class="to-layers" data-city-to-layers>${escapeHtml(tr('分层视图', 'Layered view'))}</button>
       </p>
     </div>
   `;

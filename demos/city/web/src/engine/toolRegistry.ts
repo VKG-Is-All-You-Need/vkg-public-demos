@@ -193,8 +193,8 @@ const TOOLS: RegisteredTool[] = [
           en: [f.labelEn,f.labelLink?.labelEn,f.valueEn].filter(Boolean).join(' '),key:f.labelLink?.targetKey,
         })),
         sql: wiki.timeSeries.executedSql,
-        summaryZh: `已读取 ${wiki.titleZh}（${wiki.className}）Wiki 档案：${wiki.facts.length} 项事实，${wiki.notes.length} 条记录。`,
-        summaryEn: `Loaded Wiki for ${wiki.titleEn} (${wiki.className}): ${wiki.facts.length} facts, ${wiki.notes.length} notes.`,
+        summaryZh: `${wiki.titleZh} · ${wiki.facts.length} 项属性 · ${wiki.notes.length} 条记录`,
+        summaryEn: `${wiki.titleEn} · ${wiki.facts.length} facts · ${wiki.notes.length} notes`,
         data: {
           entityKey: wiki.entityKey,
           className: wiki.className,
@@ -297,8 +297,8 @@ const TOOLS: RegisteredTool[] = [
         toolId: 'search_entities',
         kind: 'read',
         semanticVersion: ctx.activeVersion,
-        summaryZh: `匹配到 ${matches.length} 个实体。`,
-        summaryEn: `Found ${matches.length} matching entities.`,
+        summaryZh: `${matches.length} 个匹配对象`,
+        summaryEn: `Matches · ${matches.length}`,
         data: { matches },
         impactedEntities: matches.slice(0, 3).map((m) => m.entityKey),
       };

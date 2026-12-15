@@ -238,7 +238,7 @@ export function formatProvRecordSummary(
       }
       return locale === 'en'
         ? `Activate Emergency Green-Wave Corridor for ${vehId} (ETA ${bEta}m → ${aEta}m · Corridor active)`
-        : `激活 ${vehId} 急救绿色波走廊（ETA ${bEta}m → ${aEta}m · 走廊畅通）`;
+        : `激活 ${vehId} 急救绿色通道（ETA ${bEta}m → ${aEta}m · 走廊畅通）`;
     }
 
     case 'dispatch_drainage_pump':
@@ -286,8 +286,8 @@ export function formatProvRecordSummary(
       const fromVer = String(req?.fromVersion ?? before?.activeVersion ?? 'v1.0');
       const count = Number(req?.sensorCount ?? after?.hydroSensors ?? 4);
       return locale === 'en'
-        ? `Online evolution ${fromVer} → v1.1 (hydro_ext.flood_sensors + city:FloodSensor, ${count} sensors)`
-        : `在线本体演进 ${fromVer} → v1.1（原子上线 ${count} 个 hydro_ext 内涝监测节点）`;
+        ? `${fromVer} → v1.1 · ${count} flood sensors`
+        : `${fromVer} → v1.1 · 接入 ${count} 个水位计`;
     }
 
     case 'switch_semantic_version': {

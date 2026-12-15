@@ -8,11 +8,11 @@ import { listPgQueries } from './cityQueriesPg';
 import { resolveTime } from './exploration';
 
 export const prompts = [
-  ['查一下晚高峰哪里交通最堵', 'Where are the worst evening queues?'],
-  ['追踪林晓今天一整天的行程', 'Trace Lin Xiao’s day'],
-  ['拾光咖啡今天来了多少人，都是谁？', 'Who visited Shiguang Cafe today?'],
-  ['湖滨公园有哪些树，降温效果如何？', 'How much do the trees in Lakeside Park cool the air?'],
-  ['帮市立医院优化晚高峰信号配时', 'Optimize rush-hour signals at City Hospital'],
+  ['晚高峰交通拥堵', 'Evening traffic congestion'],
+  ['林晓今日行程', 'Lin Xiao’s day'],
+  ['拾光咖啡今日客流', 'Shiguang Cafe footfall today'],
+  ['湖滨公园绿化降温', 'Tree cooling in Lakeside Park'],
+  ['医院晚高峰配时方案', 'Evening signal plan for City Hospital'],
 ] as const;
 
 // Deterministic routing only. Every answer is produced by a registry call.
@@ -42,11 +42,11 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
   };
   if (/封路|封闭|封掉|误封|拦截|clos(e|ing).*(road|route|access)|block.*(?:access|hospital|route)/i.test(q))
     return play('guardrail_block_hospital');
-  if (/急救绿波|绿波|救护车.*(?:通道|绕行|堵|放行)|green.wave|ambulance.*(?:bypass|corridor)/i.test(q))
+  if (/急救绿色通道|急救绿波|绿波|救护车.*(?:通道|绕行|堵|放行)|green.wave|ambulance.*(?:bypass|corridor)/i.test(q))
     return play('emergency_bypass');
   if (/启泵|排涝|强排|提高.*泵|泵站.*(?:功率|抽水)|boost.*pump|drain.*(?:rain|flood|underpass)/i.test(q))
     return play('stormwater_pump');
-  if (/优化.*(?:信号|医院|绿灯)|延长绿灯|缓解.*拥堵|optimi[sz]e.*(?:signal|traffic)|extend.*green/i.test(q))
+  if (/医院.*配时方案|signal plan for City Hospital|优化.*(?:信号|医院|绿灯)|延长绿灯|缓解.*拥堵|optimi[sz]e.*(?:signal|traffic)|extend.*green/i.test(q))
     return play('hospital_signal_opt');
   if (/schema|ontology|数据目录|表结构|本体结构/i.test(q)) return call('describe_city_ontology_and_schema');
   const query = listPgQueries(ctx.activeVersion).find(
@@ -80,7 +80,7 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
   if (/追踪|行程|的一天|轨迹|trace|a day in|itinerary|[’']s day|schedule/i.test(q)) {
     const who = q
       .replace(
-        /追踪|请|今天|一整天|全天|行程|轨迹|的一天|的一日|^查一下|的|trace|today|a day in|[’']s life|[’']s day|schedule|itinerary|[?？。]/gi,
+        /追踪|请|今日|今天|一整天|全天|行程|轨迹|的一天|的一日|^查一下|的|trace|today|a day in|[’']s life|[’']s day|schedule|itinerary|[?？。]/gi,
         '',
       )
       .trim();

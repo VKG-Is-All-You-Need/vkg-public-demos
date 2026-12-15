@@ -341,8 +341,8 @@ export async function runByokAgentTurn(input: {
 
     if (!finalReply) {
       finalReply = lang === 'zh'
-        ? latestProposal ? '方案已预演，请查看安全检查结果。' : '查询已结束，请查看结果。'
-        : latestProposal ? 'Review the safety check before deciding.' : 'The results are ready to review.';
+        ? latestProposal ? '推演完成' : '查询完成'
+        : latestProposal ? 'Simulation complete' : 'Query complete';
     }
 
     return {

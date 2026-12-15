@@ -333,11 +333,11 @@ export function renderCityPage(lang: Locale): string {
                 <div class="proposal-box" data-proposal-card aria-live="polite" hidden></div>
                 <div class="agent-trace" data-agent-trace hidden></div>
 
-                <button type="button" data-copilot-launch class="cp-shortcut" aria-expanded="false">
-                  ${renderIcon('sparkles', 18)}<span data-i18n="chat.launch">${escapeHtml(tCity(lang,'chat.launch'))}</span> ↗
+                <button type="button" data-copilot-launch class="cp-shortcut" aria-controls="city-model-api" aria-expanded="false">
+                  <span data-i18n="chat.model">${escapeHtml(tCity(lang,'chat.model'))}</span>
                 </button>
                 <details class="agent-drawer" data-tool-drawer>
-                  <summary data-i18n="agent.tools">${escapeHtml(tCity(lang, 'agent.tools'))}</summary>
+                  <summary><span data-i18n="agent.tools">${escapeHtml(tCity(lang, 'agent.tools'))}</span><span data-tool-count></span></summary>
                   <div class="direct-tools" data-direct-tools></div>
                 </details>
               </div>
@@ -383,18 +383,17 @@ export function renderCityPage(lang: Locale): string {
                 ${presets.map((p) => `<button type="button" data-city-preset="${p.id}">${escapeHtml(p.label)}</button>`).join('')}
               </div>
               <p class="sources-hint" data-i18n="ui.sourcesHint">${escapeHtml(tCity(lang, 'ui.sourcesHint'))}</p>
-              <button type="button" class="ontology-link" data-info-layer="ontology" data-ontology-link>${escapeHtml(tCity(lang, 'ui.ontologyLink'))} →</button>
+              <button type="button" class="ontology-link" data-info-layer="ontology" data-ontology-link>${escapeHtml(tCity(lang, 'ui.ontologyLink'))}</button>
             </aside>
 
             <aside class="copilot" data-copilot hidden data-i18n-aria="chat.title" aria-label="${escapeHtml(tCity(lang,'chat.title'))}">
               <div class="cp-head">
-                <div class="cp-logo">${renderIcon('sparkles', 18)}</div>
                 <div class="cp-title">
                   <strong data-i18n="chat.title">${escapeHtml(tCity(lang,'chat.title'))}</strong>
                   <span data-chat-model></span>
                 </div>
-                <details data-byok-dialog>
-                  <summary data-byok-config-btn><span aria-hidden="true">⚙</span> <span data-i18n="chat.model">${escapeHtml(tCity(lang,'chat.model'))}</span></summary>
+                <details id="city-model-api" data-byok-dialog>
+                  <summary data-byok-config-btn><span data-i18n="chat.model">${escapeHtml(tCity(lang,'chat.model'))}</span></summary>
                     <div class="byok-dialog-form">
                       <p class="byok-dialog-notice" data-i18n="ui.byokModalNotice">${escapeHtml(tCity(lang, 'ui.byokModalNotice'))}</p>
                       <div class="cp-presets">
@@ -430,7 +429,6 @@ export function renderCityPage(lang: Locale): string {
               <div class="cp-thread" data-chat-thread>
                 <div class="cp-intro" data-chat-intro>
                   <h3 data-i18n="chat.ask">${escapeHtml(tCity(lang,'chat.ask'))}</h3>
-                  <p data-i18n="chat.hint">${escapeHtml(tCity(lang,'chat.hint'))}</p>
                 </div>
                 <div data-chat-output aria-live="polite"></div>
                 <div data-chat-progress role="status" hidden></div>
@@ -559,7 +557,6 @@ export function renderCityPage(lang: Locale): string {
             </div>
           </div>
         </div>
-        <p class="footnote agent-footnote" data-i18n="agent.footnote">${escapeHtml(tCity(lang, 'agent.footnote'))}</p>
         <p class="footnote" data-i18n="page.footnote">${escapeHtml(tCity(lang, 'page.footnote'))}</p>
       </section>
 
@@ -757,7 +754,7 @@ export function applyPageChromeLocale(app: HTMLElement, locale: Locale): void {
 
   const ontologyLink = app.querySelector<HTMLButtonElement>('[data-ontology-link]');
   if (ontologyLink) {
-    ontologyLink.textContent = `${tCity(locale, 'ui.ontologyLink')} →`;
+    ontologyLink.textContent = `${tCity(locale, 'ui.ontologyLink')}`;
   }
 
   const pointsList = app.querySelector<HTMLElement>('[data-points-list]');

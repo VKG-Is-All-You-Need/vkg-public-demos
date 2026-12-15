@@ -320,8 +320,8 @@ function sourceCard(id: SourceId, on: ReadonlySet<SourceId>, queries: QueryRef[]
     </div>
     <button type="button" class="card-toggle${connected ? '' : ' is-off'}" data-toggle-source="${id}">${escape(
       connected
-        ? tr('已接入 · 点击断开', 'Connected · click to disconnect')
-        : tr('未接入 · 点击接入', 'Not connected · click to connect'),
+        ? tr('断开数据源', 'Disconnect source')
+        : tr('接入数据源', 'Connect source'),
     )}</button>
     ${label(tr('表', 'Tables'))}
     <div class="card-chips">${source.tables.map((t) => `<span class="card-chip is-static"><code>${source.catalog}.${t}</code></span>`).join('')}</div>
@@ -378,7 +378,7 @@ function layerCard(
           'The bottom layer holds eight independent systems, each maintained by a different team with its own structure and update rate. The VKG does not copy them together; at query time the federated query engine accesses each source directly.',
         ),
       )}</p>
-      ${label(tr(`数据源（${on.size} / ${SOURCES.length} 已接入，点击查看）`, `Sources (${on.size} / ${SOURCES.length} connected, click to inspect)`))}
+      ${label(tr(`数据源（${on.size} / ${SOURCES.length} 已接入）`, `Sources (${on.size} / ${SOURCES.length} connected)`))}
       <div class="card-chips">${SOURCES.map((s) => sourceChip(s.id, on.has(s.id))).join('')}</div>
       ${label(tr('其他层', 'Other layers'))}
       <div class="card-chips">${layerChips('data')}</div>`;
@@ -438,7 +438,7 @@ function layerCard(
         'The ontology (TBox) defines which classes exist in the district and how they relate: buses and taxis are both service vehicles, a café is a shop. Queries are written over these classes; querying a superclass also returns instances of its subclasses through reasoning. The scene shows only the classes used by the current query.',
       ),
     )}</p>
-    ${label(tr(`类（${classes.length} 个，点击查看）`, `Classes (${classes.length}, click to inspect)`))}
+    ${label(tr(`类（${classes.length} 个）`, `Classes (${classes.length})`))}
     <div class="card-chips">${classes.map(classChip).join('')}</div>
     ${label(tr(`本体（${activeVersion} Turtle）`, `Ontology (${activeVersion} Turtle)`))}
     <pre class="card-code">${escape(ontologyExcerpt)}</pre>

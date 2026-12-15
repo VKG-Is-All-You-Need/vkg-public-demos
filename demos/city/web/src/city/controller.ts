@@ -619,7 +619,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
           <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(closeLabel)}" title="${escapeHtml(closeLabel)}">×</button>
         </div>
       </div>
-      <p class="card-desc">${escapeHtml(tr('正在等待浏览器内 PGlite WASM 初始化完成以生成实时 Wiki…', 'Waiting for in-browser PGlite WASM to generate live Wiki…'))}</p>`;
+      <p class="card-desc">${escapeHtml(tr('正在加载数据…', 'Loading data…'))}</p>`;
     if (html !== lastCardHtml) {
       lastCardHtml = html;
       card.innerHTML = html;
@@ -677,8 +677,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       close_road_corridor: { roadId: 14, reason: 'Guardrail test: block hospital access' },
     };
 
+    root.querySelector<HTMLElement>('[data-tool-count]')!.textContent = tr(`（${tools.length}）`, ` (${tools.length})`);
     directToolsEl.innerHTML = `
-      <p class="panel-label">${escapeHtml(tr(`本体工具目录（${activeVersion} · 共 ${tools.length} 项函数/动作）`, `Ontology Tool Registry (${activeVersion} · ${tools.length} Tools)`))}</p>
       <div class="direct-tools-grid">
         ${tools
           .map(
@@ -735,7 +735,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     )]) btn.disabled = agentBusy || !!demo || !ready;
     if (!toast.hidden) {
       const status = activeProposalExecution?.status;
-      toast.textContent = tCity(currentLang(), status === 'rolled_back' ? 'agent.restored'
+      toast.textContent = tCity(currentLang(), status === 'rolled_back' ? 'agent.undone'
         : status === 'committed' ? 'agent.saved' : 'agent.record');
     }
   };
@@ -851,7 +851,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     auditChainBadge.classList.toggle('is-invalid', !verification.valid);
 
     if (records.length === 0) {
-      auditListEl.innerHTML = `<p class="wiki-empty">${escapeHtml(tr('暂无操作记录；批准动作或演进本体后将在此生成 SHA-256 PROV-O 链。', 'No audit entries yet; commit an action or evolve ontology to build the PROV-O chain.'))}</p>`;
+      auditListEl.innerHTML = `<p class="wiki-empty">${escapeHtml(tr('暂无审计记录', 'No audit entries'))}</p>`;
       return;
     }
 
@@ -1689,12 +1689,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
   const TOUR: TourStep[] = [
     {
-      titleZh: '街区与动态本体',
-      titleEn: 'The District & Dynamic Ontology',
-      textZh:
-        '示例在浏览器内置 PostgreSQL (PGlite WASM) 中运行八大城市数据源与实时动作引擎。点击任意 3D 对象即可查看实时实体维基 (Entity Wiki)。',
-      textEn:
-        'This twin runs 8 PostgreSQL schemas and a kinetic action engine inside PGlite WASM. Click any 3D object to open its live Entity Wiki.',
+      titleZh: '街区概览',
+      titleEn: 'District overview',
+      textZh: '八个数据源记录街区一周的变化。地图上的对象关联当日读数和历史趋势。',
+      textEn: 'Eight sources track a week in the district. Map objects link to daily readings and trends.',
       duration: 9,
       enter() {
         setView('city');
@@ -1708,12 +1706,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     {
       markerZh: '红灯前排队',
       markerEn: 'Queue at a red light',
-      titleZh: '交通时序与参数化 SQL',
-      titleEn: 'Traffic & Parameterized SQL',
-      textZh:
-        '交通信号配时与路口元数据实时存放在 PGlite 中；执行动作优化绿灯配时后，这里的排队查询会立刻更新。',
-      textEn:
-        'Signal phases and intersection data live in PGlite; adjusting signal timing immediately updates these queue results.',
+      titleZh: '信号灯与排队',
+      titleEn: 'Signals and queues',
+      textZh: '路口排队数随信号配时变化，查询结果同步更新。',
+      textEn: 'Queue lengths update as signal timing changes.',
       duration: 10,
       enter() {
         showQuery(byId('queues'));
@@ -1724,12 +1720,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       },
     },
     {
-      titleZh: '四层 VKG 架构视图',
-      titleEn: '4-Layer VKG Stack',
-      textZh:
-        '底层为八个独立 Schema（演进至 v1.1 后新增 hydro_ext），经映射汇入虚拟知识图谱与顶层本体。',
-      textEn:
-        'Bottom source schemas (plus hydro_ext in v1.1) map into the Virtual Knowledge Graph and Ontology layers above.',
+      titleZh: '图谱分层',
+      titleEn: 'Graph layers',
+      textZh: '八个数据源通过映射汇入虚拟知识图谱。顶层本体定义对象关系。',
+      textEn: 'Mappings connect eight sources to the graph. The ontology defines their relationships.',
       duration: 9,
       enter() {
         showQuery(byId('commuteCars'));
@@ -1738,12 +1732,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       },
     },
     {
-      titleZh: '开始自由探索',
-      titleEn: 'Explore Further',
-      textZh:
-        '可点击右侧“市立医院”打开 Entity Wiki，到左侧“智能体与动作”运行安全优化或触发 SHACL 护栏拦截，并在“演进与审计”一键演进至 v1.1。',
-      textEn:
-        'Click City Hospital on the right for its Entity Wiki, run Agent playbooks or SHACL guardrails on the left, and evolve v1.0 → v1.1 live.',
+      titleZh: '医院急救通道',
+      titleEn: 'Hospital access',
+      textZh: '梧桐路是市立医院唯一的急救通道。SHACL 会拦截该路段的封路提案。',
+      textEn: 'Parasol Road is the only ER route to City Hospital. SHACL blocks proposals to close it.',
       duration: 0,
       enter() {
         setAllSources();
@@ -1868,7 +1860,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
     tourMiniTitle.textContent = title;
     tourMiniTitle.title = title;
-    tourNext.textContent = last ? tr('开始探索', 'Start exploring') : tr('下一步', 'Next');
+    tourNext.textContent = last ? tCity(currentLang(), 'ui.tourDone') : tr('下一步', 'Next');
     if (step.markerZh && step.markerEn) {
       scene?.updateTourMarker(tr(step.markerZh, step.markerEn));
     }
@@ -1894,7 +1886,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     tourMiniTitle.textContent = title;
     tourMiniTitle.title = title;
     const last = index === TOUR.length - 1;
-    tourNext.textContent = last ? tr('开始探索', 'Start exploring') : tr('下一步', 'Next');
+    tourNext.textContent = last ? tCity(currentLang(), 'ui.tourDone') : tr('下一步', 'Next');
     syncTourChrome();
     step.enter();
     syncTourProgress();

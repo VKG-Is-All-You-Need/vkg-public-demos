@@ -199,7 +199,7 @@ function buildPortalCopy(demoCount) {
       githubRepo: 'GitHub 仓库',
       eyebrow: '100% 浏览器原生 WASM · 零后端依赖',
       heroTitle: '面向工业运维的虚拟知识图谱与动态本体',
-      heroLead: `直接在浏览器中体验 ${demoCount} 套交互式 3D 工业数字孪生系统：内置真实 PostgreSQL（PGlite WASM）、PostGIS 与 EPANET 物理/空间求解引擎、Ontop 预编译 OBDA SQL 改写、事务内 W3C SHACL 安全护栏、SHA-256 PROV-O 操作审计链以及 \`v1.0 → v1.1\` 在线本体演化。`,
+      heroLead: `${demoCount} 个工业场景在浏览器中运行。PGlite 执行跨源查询，SHACL 校验操作，PROV-O 记录变更。`,
       arch: [
         {
           title: '1. 零拷贝多 Schema 数据源',
@@ -207,7 +207,7 @@ function buildPortalCopy(demoCount) {
         },
         {
           title: '2. Ontop 预编译 OBDA 与 3D 分层',
-          desc: '交互式 Three.js 四层架构全景贯通 本体层 → 虚拟知识图谱 → R2RML 映射 → 源 SQL。',
+          desc: '分层视图展示本体、虚拟知识图谱、R2RML 映射与源 SQL 的关系。',
         },
         {
           title: '3. 事务内 W3C SHACL 安全护栏',
@@ -261,7 +261,7 @@ npm run build:site`,
       githubRepo: 'GitHub Repository',
       eyebrow: '100% Browser-Native WASM · Zero Backend Required',
       heroTitle: 'Virtual Knowledge Graphs & Dynamic Ontology for Industrial Operations',
-      heroLead: `Explore ${demoCount} interactive 3D industrial twins running real PostgreSQL (PGlite WASM), PostGIS & EPANET physics/spatial engines, precompiled Ontop OBDA SQL rewrites, in-transaction W3C SHACL safety guardrails, SHA-256 PROV-O audit chains, and live \`v1.0 → v1.1\` schema evolution directly in your browser.`,
+      heroLead: `${demoCount} industrial simulations run in the browser. PGlite queries multiple sources, SHACL validates actions and PROV-O tracks changes.`,
       arch: [
         {
           title: '1. Zero-Copy Multi-Schema Sources',
@@ -269,7 +269,7 @@ npm run build:site`,
         },
         {
           title: '2. Precompiled Ontop OBDA & 3D Layers',
-          desc: 'Interactive Three.js 4-layer stack traces Ontology → Virtual KG → R2RML Mapping → Source SQL.',
+          desc: 'The 3D view connects the ontology and virtual graph to R2RML mappings and source SQL.',
         },
         {
           title: '3. Transactional SHACL Guardrails',

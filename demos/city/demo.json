@@ -5,10 +5,10 @@
   "defaultMode": "static",
   "i18n": {
     "zh": {
-      "title": "动态本体 × 8 源城市数字孪生与实体维基",
-      "subtitle": "VKG × 城市数据融合 — PGlite 多源联邦 VKG、实体维基 (LLM Wiki)、SHACL 护栏与在线本体演进",
+      "title": "VKG × 城市数据融合",
+      "subtitle": "八源城市数字孪生与动态本体",
       "domain": "智慧城市与动态本体",
-      "description": "在浏览器内运行真实多 Schema PGlite WASM（8 个业务源 + ops/audit + v1.1 hydro_ext），点击任意 3D 对象即打开实时实体维基 (LLM Wiki)（YAML 本体档案、时序微折线图、双向 [[WikiLinks]] 与操作审计），支持 4 套内置智能体剧本 + BYOK、W3C SHACL 护栏防呆回滚与 v1.0 -> v1.1 单事务在线本体演进。",
+      "description": "一周的街区交通、出行与环境记录。四个调度场景涵盖信号配时、急救优先、排涝和封路校验。",
       "tags": [
         "动态本体",
         "LLM Wiki",
@@ -24,17 +24,17 @@
         "Three.js + Instanced GLB"
       ],
       "highlights": [
-        "基于 vkg-browser-runtime 的真实内存级多 Schema PostgreSQL（8 业务源 + ops + audit + v1.1 hydro_ext）",
-        "实体维基 (LLM Wiki) 档案卡：含 YAML 元数据、微折线图、双向 [[WikiLinks]] 3D 飞抵与审计笔记",
-        "统一本体工具注册表：4 套零密钥内置剧本 + 仅内存 BYOK 客户端，含人工审批门与 SHACL 回滚",
-        "单事务 v1.0 -> v1.1 在线本体演进，将 hydro_ext 防涝传感器实时接入 3D 场景、Wiki 与智能体工具"
+        "PGlite 联合查询八个业务数据源",
+        "对象百科显示当日趋势、双向关联与操作记录",
+        "内置助手和外部模型共用工具，变更需经 SHACL 校验和人工确认",
+        "v1.1 接入水位监测与泵站联动"
       ]
     },
     "en": {
-      "title": "Dynamic Ontology × 8-Source Urban Twin & LLM Wiki",
-      "subtitle": "PGlite Multi-Schema Federated VKG, Entity LLM Wiki, SHACL Guardrails & Live Evolution",
+      "title": "Urban data fusion",
+      "subtitle": "Dynamic ontology for an eight-source urban twin",
       "domain": "Smart City & Dynamic Ontology",
-      "description": "Browser-native PGlite WASM multi-schema urban twin (8 source schemas + ops + audit + v1.1 hydro_ext) with live LLM Wiki entity dossiers, 4 zero-key Agent playbooks + BYOK, transactional W3C SHACL guardrails, PROV-O SHA-256 audit chain, and atomic v1.0 -> v1.1 ontology evolution over 26 CC0 3D GLB assets.",
+      "description": "A week of traffic, travel and environmental data across one district. Four scenarios cover signal timing, ambulance priority, drainage and road closures.",
       "tags": [
         "Dynamic Ontology",
         "LLM Wiki",
@@ -50,10 +50,10 @@
         "Three.js + Instanced GLB"
       ],
       "highlights": [
-        "Real in-memory multi-schema PostgreSQL (8 source schemas + ops + audit + v1.1 hydro_ext) via vkg-browser-runtime",
-        "LLM Wiki Entity Dossiers with YAML frontmatter, sparklines, bidirectional [[WikiLinks]] 3D fly-to, and audit notes",
-        "Unified Ontology Tool Registry: 4 zero-key playbooks + memory-only BYOK client with human approve gate & SHACL rollback",
-        "Single-transaction v1.0 -> v1.1 online ontology evolution onboarding hydro_ext Flood Sensors live into 3D, Wiki & Agent tools"
+        "PGlite queries across eight sources",
+        "Entity Wiki with daily trends, linked profiles and activity records",
+        "Shared tools for built-in and external models with SHACL validation and operator approval",
+        "Flood sensors and pump control in v1.1"
       ]
     }
   }
