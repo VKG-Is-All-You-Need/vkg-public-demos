@@ -1,131 +1,143 @@
 import { isBrowserRuntime } from '../api';
-import { BROWSER_AUDIT_MODE_LABEL } from '../engine/browserClient';
-import type { AuditResponse } from '../types';
-
-const ACTION_LABEL: Record<string, string> = {
-  inject_fault: '注入告警风暴',
-  reroute_traffic_backup: '安全切流至备链',
-  isolate_network_link: '隔离故障光路',
-  rollback_change_request: '回滚误操作变更',
-  undo_operation: '一键撤回操作',
-  onboard_datasource: '接入新业务数据源',
-  evolve_apply: '热切上线新本体',
-  evolve_rollback: '无损切回基线本体',
-  demo_reset: '复位演练基线',
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  COMMITTED: '已生效',
-  REJECTED_SHACL: '红线拦截',
-  UNDONE: '已撤回',
-};
+import type { LocalizedMessage, NetOpsMessageKey } from '../i18n/dict';
+import { formatAuditChainReason, formatProvSummary } from '../i18n/domain';
+import { resolveLocalizedMessage, useLocale } from '../i18n/useLocale';
+import type { AuditResponse, OverviewData } from '../types';
 
 interface Props {
   audit: AuditResponse | null;
+  overview?: OverviewData | null;
   busyAction: string | null;
   busyUndoOpId: string | null;
-  notice: { kind: 'ok' | 'danger'; text: string } | null;
+  notice: { kind: 'ok' | 'danger'; message: LocalizedMessage } | null;
   onUndo: (opId: string) => Promise<void>;
 }
 
-export function AuditDrawer({ audit, busyAction, busyUndoOpId, notice, onUndo }: Props) {
+export function AuditDrawer({
+  audit,
+  overview = null,
+  busyAction,
+  busyUndoOpId,
+  notice,
+  onUndo,
+}: Props) {
+  const { locale, t } = useLocale();
   const firstUndoableOpId = audit?.operations.find((op) => op.can_undo)?.op_id ?? null;
+  const noticeText = notice ? resolveLocalizedMessage(notice.message, locale) : null;
 
   return (
     <div className="drawer-stack">
       <div className="drawer-section">
         <div className="section-heading">
-          <span>全程操作留痕与一键撤回</span>
+          <span>{t('audit.heading')}</span>
           {audit && (
             <span className={`pill ${audit.chain_verification.valid ? 'ok' : 'danger'}`}>
               {audit.chain_verification.valid
-                ? `防篡改校验通过 ✓ (${audit.chain_verification.checked_records})`
-                : '完整性异常 ✕'}
+                ? t('audit.chainValidPill', { count: audit.chain_verification.checked_records })
+                : t('audit.chainBrokenPill')}
             </span>
           )}
         </div>
-        <p className="muted-note">
-          每一次红线拦截、合规自愈与演练复位均永久留痕、不可篡改；支持随时「一键撤回」无损复原现场。
-        </p>
+        <p className="muted-note">{t('audit.intro')}</p>
       </div>
 
-      {notice && <div className={`toast-banner ${notice.kind}`}>{notice.text}</div>}
+      {notice && noticeText && <div className={`toast-banner ${notice.kind}`}>{noticeText}</div>}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {(audit?.operations ?? []).map((op) => (
-          <div key={op.op_id} className="audit-item">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 6,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: 12 }}>
-                  {ACTION_LABEL[op.action_type] ?? op.action_type}
-                </strong>
-                <span
-                  className={`pill ${
-                    op.status === 'REJECTED_SHACL'
-                      ? 'danger'
-                      : op.action_type === 'undo_operation'
-                        ? 'warn'
-                        : 'ok'
-                  }`}
-                >
-                  {STATUS_LABEL[op.status] ?? op.status}
-                </span>
-                {op.is_undone && <span className="pill warn">已被撤回</span>}
+        {(audit?.operations ?? []).map((op) => {
+          const actionKey = `audit.action.${op.action_type}` as NetOpsMessageKey;
+          const trAction = t(actionKey);
+          const actionLabel = trAction !== actionKey ? trAction : op.action_type;
+          const statusKey = `audit.status.${op.status}` as NetOpsMessageKey;
+          const trStatus = t(statusKey);
+          const statusLabel = trStatus !== statusKey ? trStatus : op.status;
+
+          return (
+            <div key={op.op_id} className="audit-item">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 6,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 12 }}>{actionLabel}</strong>
+                  <span
+                    className={`pill ${
+                      op.status === 'REJECTED_SHACL'
+                        ? 'danger'
+                        : op.action_type === 'undo_operation'
+                          ? 'warn'
+                          : 'ok'
+                    }`}
+                  >
+                    {statusLabel}
+                  </span>
+                  {op.is_undone && <span className="pill warn">{t('audit.undoneBadge')}</span>}
+                </div>
+
+                {op.can_undo && (
+                  <button
+                    type="button"
+                    className="btn btn-warn btn-xs"
+                    data-tour-target={
+                      op.op_id === firstUndoableOpId ? 'action-undo-latest' : undefined
+                    }
+                    disabled={busyAction !== null}
+                    onClick={() => void onUndo(op.op_id)}
+                  >
+                    {busyUndoOpId === op.op_id ? t('audit.undoingBtn') : t('audit.undoBtn')}
+                  </button>
+                )}
               </div>
 
-              {op.can_undo && (
-                <button
-                  type="button"
-                  className="btn btn-warn btn-xs"
-                  data-tour-target={
-                    op.op_id === firstUndoableOpId ? 'action-undo-latest' : undefined
-                  }
-                  disabled={busyAction !== null}
-                  onClick={() => void onUndo(op.op_id)}
-                >
-                  {busyUndoOpId === op.op_id ? '撤回中...' : '一键撤回'}
-                </button>
-              )}
-            </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>
+                {formatProvSummary(op, locale, overview)}
+              </div>
 
-            <div style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
-              对象：<code>{op.target_entity}</code> · {new Date(op.created_at).toLocaleTimeString()}
-              {op.undoes_op_id && (
-                <>
-                  {' '}
-                  · 撤回原记录 <strong>{op.undoes_op_id}</strong>
-                </>
-              )}
+              <div style={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
+                {t('audit.targetLabel')}
+                <code>{op.target_entity}</code> ·{' '}
+                {new Date(op.created_at).toLocaleTimeString(locale === 'en' ? 'en-US' : 'zh-CN')}
+                {op.undoes_op_id && (
+                  <>
+                    {' '}
+                    · {t('audit.undoesLabel')}
+                    <strong>{op.undoes_op_id}</strong>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {audit && audit.operations.length === 0 && (
-          <div className="muted-note">暂无操作记录，执行演练或处置动作后自动记录。</div>
+          <div className="muted-note">{t('audit.empty')}</div>
         )}
       </div>
 
       {/* Collapsible Hardcore Technical Evidence */}
       {audit && audit.operations.length > 0 && (
         <details className="drawer-details tech-evidence">
-          <summary>查看底层技术证据（PROV-O SHA-256 哈希链详情）</summary>
+          <summary>{t('audit.evidenceSummary')}</summary>
           <div className="tech-evidence-body">
             {isBrowserRuntime && (
               <div>
-                <span className="pill ok">{BROWSER_AUDIT_MODE_LABEL}</span>
+                <span className="pill ok">{t('runtime.auditModeBrowser')}</span>
               </div>
             )}
             <div className="hash-line">
-              链校验状态：{audit.chain_verification.reason}（共{' '}
-              {audit.chain_verification.checked_records} 条）
+              {t('audit.chainStatusLine', {
+                reason: formatAuditChainReason(
+                  audit.chain_verification.reason,
+                  audit.chain_verification.valid,
+                  locale,
+                ),
+                count: audit.chain_verification.checked_records,
+              })}
             </div>
             {audit.operations.slice(0, 12).map((op) => (
               <div key={`hash-${op.op_id}`} className="hash-line">

@@ -3,11 +3,14 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { api } from '../api';
+import { formatInspectorLayer, formatInspectorPropertyKey } from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import {
   createNetOpsPhysicalScene,
   themeToVkgMode,
@@ -17,24 +20,27 @@ import {
 import type { MetricSample, OverviewData, SelectedEntity, VkgQueryResult } from '../types';
 import {
   buildNetOpsVkgConfig,
+  buildQueryOverlayFromResult,
+  buildQueryOverlayLabelMaps,
   buildSelectionChainForEntity,
   createNetOpsTourScenarios,
   describeVkgInfoTarget,
   FLYWHEEL_STAGE_TO_SCENARIO1_STEP,
   getNetOpsStageInsets,
+  getNetOpsTourCameraMarker,
   NETOPS_TOUR_STORAGE_KEY,
   TOUR_STEP_ACTION_MAP,
   type NetOpsTourActionKey,
+  type NetOpsTourDrivers,
   type NetOpsWorkbenchTab,
-  type VkgInfoDetail,
 } from '../vkgAdapter';
 import { createStage, type Stage } from 'vkg-3d-layers/stage';
 import { createVkgLayerEngine } from 'vkg-3d-layers/vkgLayers';
 import { createTourController } from 'vkg-3d-layers/vkgTour';
 import type {
   VkgFlywheelStage,
+  VkgInfoTarget,
   VkgLayerEngine,
-  VkgQueryOverlay,
   VkgTourController,
   VkgTourEnterContext,
   VkgTourState,
@@ -45,10 +51,16 @@ import { MetricWaveform } from './MetricWaveform';
 import { VkgFlywheelCard } from './VkgFlywheelCard';
 import { VkgTourCard } from './VkgTourCard';
 
-const PHASE_STEPS = ['规则推理', '语义翻译', '跨库查询', '业务融合'] as const;
+const PHASE_STEP_KEYS = [
+  'stage.phase1',
+  'stage.phase2',
+  'stage.phase3',
+  'stage.phase4',
+] as const;
 
 const INITIAL_TOUR_STATE: VkgTourState = {
   active: false,
+  locale: 'zh',
   index: -1,
   total: 6,
   step: null,
@@ -129,7 +141,7 @@ interface Props {
   onRestoreAfterTour: (view: VkgView, drawerOpen: boolean) => void;
   onTourActiveChange?: (active: boolean, hideDrawer: boolean) => void;
   onFlywheelClickOutsideTour?: (stage: VkgFlywheelStage) => void;
-  queryOverlay: VkgQueryOverlay | null;
+  lastQuery: { result: VkgQueryResult; presetId: string | null } | null;
   querySeq: number;
   highlightIds?: Set<string>;
   drawerSlot?: ReactNode;
@@ -150,13 +162,18 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
     onRestoreAfterTour,
     onTourActiveChange,
     onFlywheelClickOutsideTour,
-    queryOverlay,
+    lastQuery,
     querySeq,
     highlightIds,
     drawerSlot,
   },
   ref,
 ) {
+  const { locale, t } = useLocale();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const prevLocaleRef = useRef(locale);
+
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pinLayerRef = useRef<HTMLDivElement | null>(null);
 
@@ -164,9 +181,12 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
   const sceneRef = useRef<NetOpsPhysicalScene | null>(null);
   const engineRef = useRef<VkgLayerEngine | null>(null);
   const tourCtrlRef = useRef<VkgTourController | null>(null);
+  const tourDriversRef = useRef<NetOpsTourDrivers | null>(null);
 
   const overviewRef = useRef<OverviewData | null>(overview);
   overviewRef.current = overview;
+  const lastQueryRef = useRef(lastQuery);
+  lastQueryRef.current = lastQuery;
   const themeRef = useRef<ThemeMode>(theme);
   themeRef.current = theme;
   const viewRef = useRef<VkgView>(view);
@@ -194,12 +214,14 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
     overview: OverviewData | null;
     highlightIds: Set<string> | undefined;
   }>({ overview: null, highlightIds: undefined });
+  const lastQueryResultRef = useRef<VkgQueryResult | null>(null);
+  const lastQuerySeqRef = useRef(-1);
 
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const selectedRef = useRef<SelectedEntity | null>(selected);
   selectedRef.current = selected;
 
-  const [vkgInfo, setVkgInfo] = useState<VkgInfoDetail | null>(null);
+  const [vkgInfoTarget, setVkgInfoTarget] = useState<VkgInfoTarget | null>(null);
   const [phase, setPhase] = useState<number>(-1);
   const [samples, setSamples] = useState<MetricSample[]>([]);
   const [autoRotate, setAutoRotate] = useState(false);
@@ -208,6 +230,22 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
 
   const tourStateRef = useRef<VkgTourState>(tourState);
   tourStateRef.current = tourState;
+
+  const queryOverlay = useMemo(
+    () =>
+      buildQueryOverlayFromResult(
+        lastQuery?.result ?? null,
+        overview,
+        lastQuery?.presetId ?? null,
+        localeRef.current,
+      ),
+    [lastQuery, overview],
+  );
+
+  const vkgInfo = useMemo(
+    () => (vkgInfoTarget ? describeVkgInfoTarget(vkgInfoTarget, overview, locale) : null),
+    [vkgInfoTarget, overview, locale],
+  );
 
   // Authoritative 3D scene + VKG layer engine synchronization helper
   const applyOverviewTo3D = useCallback(
@@ -233,8 +271,10 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
           mode: themeToVkgMode(themeRef.current),
           initialView: viewRef.current,
           drawerOpen: drawerOpenRef.current,
+          locale: localeRef.current,
         });
         engine.updateConfig({
+          locale: nextCfg.locale,
           layerLabels: nextCfg.layerLabels,
           sources: nextCfg.sources,
           classes: nextCfg.classes,
@@ -248,7 +288,9 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
         const refreshed = scene?.getEntityById(curSelected.id) ?? null;
         if (refreshed) {
           setSelected(refreshed);
-          engine?.select(buildSelectionChainForEntity(refreshed, nextOverview));
+          engine?.select(
+            buildSelectionChainForEntity(refreshed, nextOverview, localeRef.current),
+          );
         } else {
           setSelected(null);
           engine?.select(null);
@@ -267,7 +309,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
         drawerOpen: drawerOpenRef.current,
       };
     }
-    setVkgInfo(null);
+    setVkgInfoTarget(null);
     setSelected(null);
     if (scenarioId) {
       ctrl.switchScenario(scenarioId, startStep);
@@ -315,13 +357,20 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
     setReducedMotion(prefersReduced);
 
     const initialMode = themeToVkgMode(themeRef.current);
+    const initialLocale = localeRef.current;
     const stage = createStage(container, pinLayer, { reducedMotion: prefersReduced });
 
-    const scene = createNetOpsPhysicalScene(stage, (entity) => {
-      setVkgInfo(null);
-      setSelected(entity);
-      engineRef.current?.select(buildSelectionChainForEntity(entity, overviewRef.current));
-    });
+    const scene = createNetOpsPhysicalScene(
+      stage,
+      (entity) => {
+        setVkgInfoTarget(null);
+        setSelected(entity);
+        engineRef.current?.select(
+          buildSelectionChainForEntity(entity, overviewRef.current, localeRef.current),
+        );
+      },
+      { initialLocale },
+    );
     scene.setMode(initialMode);
 
     const engine = createVkgLayerEngine(
@@ -330,6 +379,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
         mode: initialMode,
         initialView: viewRef.current,
         drawerOpen: drawerOpenRef.current,
+        locale: initialLocale,
       }),
       {
         onPhase: (nextPhase) => {
@@ -337,7 +387,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
         },
         onInfo: (target) => {
           setSelected(null);
-          setVkgInfo(describeVkgInfoTarget(target, overviewRef.current));
+          setVkgInfoTarget(target);
         },
         onMixChange: (mix) => {
           scene.applyMix(mix);
@@ -345,7 +395,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
       },
     );
 
-    const scenarios = createNetOpsTourScenarios({
+    const tourDrivers: NetOpsTourDrivers = {
       setViewWithoutFly(nextView) {
         skipNextViewFlyRef.current = true;
         engine.setView(nextView, { flyCamera: false });
@@ -408,10 +458,14 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
       resetToV10Baseline(actor, signal) {
         return tourActionsRef.current.resetToV10Baseline(actor, signal);
       },
-    });
+    };
+    tourDriversRef.current = tourDrivers;
+
+    const scenarios = createNetOpsTourScenarios(tourDrivers, initialLocale);
 
     const ctrl = createTourController({
       storageKey: NETOPS_TOUR_STORAGE_KEY,
+      locale: initialLocale,
       scenarios,
       initialScenarioId: 'flywheel-loop',
       initialAutoDemo: false,
@@ -483,6 +537,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
       if (autoStartTimer !== null) clearTimeout(autoStartTimer);
       ctrl.dispose();
       tourCtrlRef.current = null;
+      tourDriversRef.current = null;
       engine.dispose();
       engineRef.current = null;
       scene.dispose();
@@ -499,6 +554,64 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
     sceneRef.current?.setMode(mode);
     engineRef.current?.setMode(mode);
   }, [theme]);
+
+  // In-place zh <-> en locale switching (zero resets on camera, PGlite, query flow, or tour autoAction)
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+
+    sceneRef.current?.setLocale(locale);
+    if (selectedRef.current && sceneRef.current) {
+      const updated = sceneRef.current.getEntityById(selectedRef.current.id);
+      if (updated) {
+        setSelected({ ...updated });
+      }
+    }
+
+    const engine = engineRef.current;
+    if (engine) {
+      const cfg = buildNetOpsVkgConfig(overviewRef.current, {
+        mode: themeToVkgMode(themeRef.current),
+        initialView: viewRef.current,
+        drawerOpen: drawerOpenRef.current,
+        locale,
+      });
+      const overlay = buildQueryOverlayFromResult(
+        lastQueryRef.current?.result ?? null,
+        overviewRef.current,
+        lastQueryRef.current?.presetId ?? null,
+        locale,
+      );
+      const labelMaps = buildQueryOverlayLabelMaps(overlay);
+      const chain = buildSelectionChainForEntity(
+        selectedRef.current,
+        overviewRef.current,
+        locale,
+      );
+      const ts = tourStateRef.current;
+      const tourMarker =
+        ts.active && ts.step?.id
+          ? getNetOpsTourCameraMarker(ts.activeScenarioId, ts.step.id, locale)
+          : undefined;
+
+      engine.refreshLabels({
+        locale,
+        layerLabels: cfg.layerLabels,
+        sources: cfg.sources,
+        classes: cfg.classes,
+        entityLabels: labelMaps.entityLabels,
+        relationLabels: labelMaps.relationLabels,
+        selectionLabel: chain?.label,
+        tourMarker,
+      });
+    }
+
+    const tourCtrl = tourCtrlRef.current;
+    const tourDrivers = tourDriversRef.current;
+    if (tourCtrl && tourDrivers) {
+      tourCtrl.setLocale(locale, createNetOpsTourScenarios(tourDrivers, locale));
+    }
+  }, [locale]);
 
   // Sync physical <-> layers view & smooth camera flight (respecting Tour flyCamera:false)
   useEffect(() => {
@@ -562,14 +675,22 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    const isNewExecution =
+      (lastQuery?.result ?? null) !== lastQueryResultRef.current ||
+      querySeq !== lastQuerySeqRef.current;
+    lastQueryResultRef.current = lastQuery?.result ?? null;
+    lastQuerySeqRef.current = querySeq;
+
     if (!queryOverlay) {
       setPhase(-1);
       engine.showQuery(null);
       return;
     }
-    setPhase(0);
-    engine.showQuery(queryOverlay, { replay: true });
-  }, [queryOverlay, querySeq]);
+    if (isNewExecution) {
+      setPhase(0);
+    }
+    engine.showQuery(queryOverlay, { replay: isNewExecution });
+  }, [queryOverlay, lastQuery, querySeq]);
 
   // Fetch OTel time-series waveform when a physical entity popover is opened
   const metricTarget = selected?.metricEntityId;
@@ -605,7 +726,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
   };
 
   const handleClosePopover = () => {
-    setVkgInfo(null);
+    setVkgInfoTarget(null);
     setSelected(null);
     engineRef.current?.select(null);
   };
@@ -633,20 +754,20 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
   const effectiveCompletedLoops = tourState.completedLoops + manualFlywheel.completedLoops;
 
   return (
-    <div className={stageClassName} aria-label="3D 智算与通信网络动态本体舞台">
+    <div className={stageClassName} aria-label={t('stage.ariaLabel')}>
       <div className="viewport" ref={viewportRef}>
         <div className="pins" ref={pinLayerRef} />
       </div>
 
       {/* Native VKG 4-Phase Query Execution Pill Bar (visible in layers view) */}
-      <ol className="steps" aria-label="跨系统语义查询四阶段">
-        {PHASE_STEPS.map((label, i) => (
+      <ol className="steps" aria-label={t('stage.phasesAria')}>
+        {PHASE_STEP_KEYS.map((key, i) => (
           <li
-            key={label}
+            key={key}
             className={i === phase ? 'is-current' : i < phase ? 'is-done' : undefined}
           >
             <span>{i + 1}</span>
-            {label}
+            {t(key)}
           </li>
         ))}
       </ol>
@@ -657,14 +778,18 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
           <div className="info-card-head">
             <div style={{ minWidth: 0 }}>
               <div className="info-card-badge">
-                {vkgInfo ? vkgInfo.badge : `资产详情 · ${selected!.layer}`}
+                {vkgInfo
+                  ? vkgInfo.badge
+                  : t('stage.assetDetailsBadge', {
+                      layer: formatInspectorLayer(selected!.layer, locale),
+                    })}
               </div>
               <div className="info-card-title">{vkgInfo ? vkgInfo.title : selected!.label}</div>
             </div>
             <button
               type="button"
               className="btn btn-xs"
-              aria-label="关闭信息浮卡"
+              aria-label={t('stage.closeInfoAria')}
               onClick={handleClosePopover}
             >
               ✕
@@ -677,7 +802,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
               <div className="inspector-kv">
                 {Object.entries(vkgInfo.properties).map(([k, v]) => (
                   <div key={k} style={{ display: 'contents' }}>
-                    <span className="inspector-k">{k}</span>
+                    <span className="inspector-k">{formatInspectorPropertyKey(k, locale)}</span>
                     <span className="inspector-v">{v}</span>
                   </div>
                 ))}
@@ -688,12 +813,14 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
               <div className="info-card-body">
                 <MetricWaveform
                   samples={samples}
-                  title={`实时遥测 · ${selected.metricEntityId ?? selected.id}`}
+                  title={t('stage.telemetryTitle', {
+                    id: selected.metricEntityId ?? selected.id,
+                  })}
                 />
                 <div className="inspector-kv">
                   {Object.entries(selected.properties).map(([k, v]) => (
                     <div key={k} style={{ display: 'contents' }}>
-                      <span className="inspector-k">{k}</span>
+                      <span className="inspector-k">{formatInspectorPropertyKey(k, locale)}</span>
                       <span className="inspector-v">{v == null ? '—' : String(v)}</span>
                     </div>
                   ))}
@@ -705,7 +832,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
                     style={{ alignSelf: 'flex-start' }}
                     onClick={() => onViewChange('layers')}
                   >
-                    在架构分层查看对应关系
+                    {t('stage.viewInLayersBtn')}
                   </button>
                 )}
               </div>
@@ -726,7 +853,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
       <div className="stage-hud-bl" data-tour-hide="" hidden={tourState.active}>
         <div className="hud-mini-actions">
           <button type="button" className="btn btn-xs" onClick={handleResetCamera}>
-            全景复位
+            {t('stage.resetCamera')}
           </button>
           <button
             type="button"
@@ -736,7 +863,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
               sceneRef.current?.focusFaultLink();
             }}
           >
-            聚焦故障光路
+            {t('stage.focusFault')}
           </button>
           {overview?.rdma_semantic_active && (
             <button
@@ -747,12 +874,12 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
                 sceneRef.current?.focusRdmaBay();
               }}
             >
-              聚焦智算 GPU
+              {t('stage.focusRdma')}
             </button>
           )}
           {view === 'layers' && queryOverlay && (
             <button type="button" className="btn btn-primary btn-xs" onClick={handleReplayQuery}>
-              重播流向
+              {t('stage.replayFlow')}
             </button>
           )}
           <button
@@ -760,7 +887,7 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
             className={`btn btn-xs ${autoRotate ? 'btn-primary' : ''}`}
             onClick={() => setAutoRotate((v) => !v)}
           >
-            {autoRotate ? '停转' : '环绕'}
+            {autoRotate ? t('stage.autoRotateOn') : t('stage.autoRotateOff')}
           </button>
         </div>
 
@@ -769,45 +896,45 @@ export const NetOpsStage = forwardRef<NetOpsStageHandle, Props>(function NetOpsS
             <>
               <span>
                 <i className="legend-dot" style={{ background: '#49bbdd' }} />
-                资产库
+                {t('stage.legendCmdb')}
               </span>
               <span>
                 <i className="legend-dot" style={{ background: '#f05a5b' }} />
-                监控库
+                {t('stage.legendTelemetry')}
               </span>
               <span>
                 <i className="legend-dot" style={{ background: '#e6c07b' }} />
-                工单 / 规则
+                {t('stage.legendItsm')}
               </span>
               {overview?.rdma_semantic_active && (
                 <span>
                   <i className="legend-dot" style={{ background: '#a78bfa' }} />
-                  智算 GPU (v1.1)
+                  {t('stage.legendRdmaV11')}
                 </span>
               )}
-              <span>◎ 跨库融合实体</span>
+              <span>{t('stage.legendFused')}</span>
             </>
           ) : (
             <>
               <span>
                 <i className="legend-dot" style={{ background: '#49bbdd' }} />
-                主用光路
+                {t('stage.legendPrimary')}
               </span>
               <span>
                 <i className="legend-dot" style={{ background: '#3ec88f' }} />
-                安全接管
+                {t('stage.legendBackupOk')}
               </span>
               <span>
                 <i className="legend-dot" style={{ background: '#e3bd73' }} />
-                高载预警
+                {t('stage.legendWarn')}
               </span>
               <span>
                 <i className="legend-dot" style={{ background: '#f05a5b' }} />
-                光衰故障
+                {t('stage.legendFault')}
               </span>
               <span>
                 <i className="legend-dot" style={{ background: '#a78bfa' }} />
-                v1.1 智算 GPU
+                {t('stage.legendRdmaPhy')}
               </span>
             </>
           )}

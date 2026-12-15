@@ -1,40 +1,16 @@
 import { useState } from 'react';
 import { isBrowserRuntime } from '../api';
+import type { NetOpsMessageKey } from '../i18n/dict';
 import {
-  BROWSER_CUSTOM_SPARQL_NOTICE,
-  BROWSER_QUERY_MODE_LABEL,
-} from '../engine/browserClient';
-import type { VkgPreset, VkgQueryResult } from '../types';
-
-const EXEC_PRESET_COPY: Record<string, { title: string; subtitle: string; schemasText: string }> = {
-  'alarm-storm-root-cause': {
-    title: '24 条告警风暴的唯一根因是什么？',
-    subtitle: '跨监控、资产、工单三库实时收敛根因光路与疑似误变更',
-    schemasText: '跨 3 库实时联查',
-  },
-  'tier1-sla-blast-radius': {
-    title: '故障光路波及了哪些核心业务？',
-    subtitle: '追踪受影响的核心业务切片、时延红线与流量占比',
-    schemasText: '业务影响面分析',
-  },
-  'backup-path-capacity': {
-    title: '哪条备用光路容量安全可切流？',
-    subtitle: '核查全部备用光路当前负载与 85% 安全红线余量',
-    schemasText: '备链容量核查',
-  },
-  'open-tickets-assets': {
-    title: '未关闭 P1 故障单关联哪些资产与值班人？',
-    subtitle: '打通故障单、受损业务、故障光路与责任值班团队',
-    schemasText: '工单资产穿透',
-  },
-  'v11-rdma-gpu-slices': {
-    title: '[新业务] 智算 RDMA GPU 训练切片保障状态',
-    subtitle: '联查新接入的 H200 训练集群与原有光路，监控零丢包红线',
-    schemasText: '智算 × 光网联查',
-  },
-};
+  formatQueryCellValue,
+  formatQueryModeBadge,
+  formatRuntimeError,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
+import type { OverviewData, VkgPreset, VkgQueryResult } from '../types';
 
 interface Props {
+  overview?: OverviewData | null;
   activeVersion: string;
   presets: VkgPreset[];
   selectedPresetId: string | null;
@@ -49,6 +25,7 @@ interface Props {
 }
 
 export function VkgQueryPanel({
+  overview = null,
   activeVersion,
   presets,
   selectedPresetId,
@@ -61,24 +38,32 @@ export function VkgQueryPanel({
   onSparqlChange,
   onRunCustom,
 }: Props) {
+  const { locale, t } = useLocale();
   const [showIqPlan, setShowIqPlan] = useState(false);
+  const displayError = formatRuntimeError(error, locale);
 
   return (
     <div className="drawer-stack">
       <div className="drawer-section">
         <div className="section-heading">
-          <span>跨系统一键业务提问</span>
+          <span>{t('vkg.heading')}</span>
           <span className={`pill ${activeVersion === 'v1.1' ? 'rdma' : 'accent'}`}>
-            本体 {activeVersion}
+            {t('vkg.ontologyPill', { version: activeVersion })}
           </span>
         </div>
-        <p className="muted-note">
-          原有资产、监控、工单系统数据不搬家——点击下方业务问题，实时跨库查询并在 3D 架构层动态还原关联链路。
-        </p>
+        <p className="muted-note">{t('vkg.intro')}</p>
 
         <div className="preset-list">
           {presets.map((p) => {
-            const copy = EXEC_PRESET_COPY[p.id];
+            const titleKey = `vkg.preset.${p.id}.title` as NetOpsMessageKey;
+            const subtitleKey = `vkg.preset.${p.id}.subtitle` as NetOpsMessageKey;
+            const schemasKey = `vkg.preset.${p.id}.schemasText` as NetOpsMessageKey;
+            const trTitle = t(titleKey);
+            const trSubtitle = t(subtitleKey);
+            const trSchemas = t(schemasKey);
+            const title = trTitle !== titleKey ? trTitle : p.title;
+            const subtitle = trSubtitle !== subtitleKey ? trSubtitle : p.subtitle;
+            const schemasText = trSchemas !== schemasKey ? trSchemas : p.schemas.join(' × ');
             return (
               <button
                 key={p.id}
@@ -89,26 +74,26 @@ export function VkgQueryPanel({
                 onClick={() => onSelectPreset(p)}
               >
                 <div className="preset-head">
-                  <strong>{copy?.title ?? p.title}</strong>
+                  <strong>{title}</strong>
                   <span className={`pill ${p.min_version === 'v1.1' ? 'rdma' : ''}`}>
-                    {p.available ? (copy?.schemasText ?? p.schemas.join(' × ')) : '需上线 v1.1'}
+                    {p.available ? schemasText : t('vkg.requiresV11')}
                   </span>
                 </div>
-                <span className="muted-note">{copy?.subtitle ?? p.subtitle}</span>
+                <span className="muted-note">{subtitle}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {error && <div className="toast-banner danger">{error}</div>}
+      {displayError && <div className="toast-banner danger">{displayError}</div>}
 
       <div className="drawer-section">
         <div className="section-heading">
-          <span>实时业务查询结论</span>
+          <span>{t('vkg.resultHeading')}</span>
           {result && (
             <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-              <span className="pill ok">{result.row_count} 条命中</span>
+              <span className="pill ok">{t('vkg.hitsCount', { count: result.row_count })}</span>
               <span className="pill accent">{result.elapsed_ms} ms</span>
             </div>
           )}
@@ -129,7 +114,7 @@ export function VkgQueryPanel({
                   {result.rows.map((row, rIdx) => (
                     <tr key={rIdx}>
                       {result.variables.map((v) => (
-                        <td key={v}>{row[v] ?? '—'}</td>
+                        <td key={v}>{formatQueryCellValue(v, row[v], locale, overview)}</td>
                       ))}
                     </tr>
                   ))}
@@ -137,27 +122,20 @@ export function VkgQueryPanel({
               </table>
             </div>
           ) : (
-            <div className="muted-note">
-              当前业务处于健康基态，暂无匹配异常记录（可点击「AI 处置与红线」注入告警风暴演练）。
-            </div>
+            <div className="muted-note">{t('vkg.emptyHealthy')}</div>
           )
         ) : (
-          <div className="muted-note">
-            {loading ? '正在跨系统实时查询…' : '点击上方任意业务问题查看跨系统实时分析结论。'}
-          </div>
+          <div className="muted-note">{loading ? t('vkg.loadingQuery') : t('vkg.idleHint')}</div>
         )}
       </div>
 
       {/* Collapsible Hardcore Technical Evidence (Default Collapsed for Executive Clarity) */}
       <details className="drawer-details tech-evidence">
-        <summary>查看底层技术证据（SPARQL → SQL / Ontop IQ 计划 / 执行口径）</summary>
+        <summary>{t('vkg.evidenceSummary')}</summary>
         <div className="tech-evidence-body">
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <span className="pill accent">
-              {result?.query_mode ??
-                (isBrowserRuntime
-                  ? BROWSER_QUERY_MODE_LABEL
-                  : '跨 Schema 虚拟查询 (Ontop 5.2.1 VKG)')}
+              {formatQueryModeBadge(result?.query_mode, isBrowserRuntime, locale)}
             </span>
           </div>
 
@@ -165,20 +143,14 @@ export function VkgQueryPanel({
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                 <span className="muted-note">
-                  {isBrowserRuntime ? (
-                    <>Ontop 预编译多 Schema SQL（实时执行于 PGlite WASM）：</>
-                  ) : (
-                    <>
-                      Ontop 5.2.1 <code>POST /ontop/reformulate</code> 原生多 Schema SQL：
-                    </>
-                  )}
+                  {isBrowserRuntime ? t('vkg.sqlLabelBrowser') : t('vkg.sqlLabelHttp')}
                 </span>
                 <button
                   type="button"
                   className="btn btn-xs"
                   onClick={() => setShowIqPlan((v) => !v)}
                 >
-                  {showIqPlan ? '看原生 SQL' : '看 IQ 计划'}
+                  {showIqPlan ? t('vkg.showSql') : t('vkg.showIq')}
                 </button>
               </div>
               <pre className="code-block">
@@ -188,10 +160,10 @@ export function VkgQueryPanel({
           )}
 
           <span className="muted-note">
-            {isBrowserRuntime ? '当前预置 SPARQL 透视（只读）：' : '只读 SELECT SPARQL 编辑器：'}
+            {isBrowserRuntime ? t('vkg.sparqlReadonly') : t('vkg.sparqlEditable')}
           </span>
           {isBrowserRuntime && (
-            <div className="runtime-info-note">{BROWSER_CUSTOM_SPARQL_NOTICE}</div>
+            <div className="runtime-info-note">{t('vkg.staticSparqlNotice')}</div>
           )}
           <textarea
             className="sparql-editor"
@@ -209,7 +181,7 @@ export function VkgQueryPanel({
               disabled={loading || !sparql.trim()}
               onClick={onRunCustom}
             >
-              {loading ? 'Ontop 改写执行中...' : '执行自定义 SPARQL'}
+              {loading ? t('vkg.runningCustomBtn') : t('vkg.runCustomBtn')}
             </button>
           )}
         </div>

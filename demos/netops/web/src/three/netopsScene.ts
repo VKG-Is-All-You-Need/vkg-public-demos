@@ -6,6 +6,8 @@
  * 4-layer VKG stack aligns seamlessly on top.
  */
 import * as THREE from 'three';
+import type { Locale } from 'vkg-i18n';
+import { formatRdmaSliceName } from '../i18n/domain';
 import type { OverviewData, SelectedEntity } from '../types';
 import {
   getDeviceRackHeight,
@@ -64,8 +66,13 @@ interface RippleItem {
   phase: number;
 }
 
+export interface NetOpsSceneOptions {
+  initialLocale?: Locale;
+}
+
 export interface NetOpsPhysicalScene {
   setMode(mode: VkgMode): void;
+  setLocale(locale: Locale): void;
   applyMix(mix: number): void;
   setAutoRotate(enabled: boolean): void;
   updateData(overview: OverviewData, highlightIds?: Set<string>): void;
@@ -101,8 +108,10 @@ function samplePath(points: THREE.Vector3[], t: number, out: THREE.Vector3): THR
 export function createNetOpsPhysicalScene(
   stage: Stage,
   onSelect: (entity: SelectedEntity | null) => void,
+  options?: NetOpsSceneOptions,
 ): NetOpsPhysicalScene {
   let mode: VkgMode = 'night';
+  let currentLocale: Locale = options?.initialLocale ?? 'zh';
   let currentOverview: OverviewData | null = null;
   let selectedId: string | null = null;
   let rdmaReveal = 0;
@@ -168,7 +177,7 @@ export function createNetOpsPhysicalScene(
     hw: number;
     hd: number;
     color: number;
-    label: string;
+    label: { zh: string; en: string };
   }> = [
     {
       x: coreCenter.x,
@@ -176,7 +185,10 @@ export function createNetOpsPhysicalScene(
       hw: 300,
       hd: 138,
       color: COLORS.cyan,
-      label: 'Core-Fabric · Border & 400G Spine',
+      label: {
+        zh: '核心汇聚区 · 边界与 400G Spine',
+        en: 'Core-Fabric · Border & 400G Spine',
+      },
     },
     {
       x: zoneACenter.x,
@@ -184,7 +196,10 @@ export function createNetOpsPhysicalScene(
       hw: 185,
       hd: 150,
       color: COLORS.amber,
-      label: 'Zone-A · Tier-1 Pay & LLM',
+      label: {
+        zh: 'Zone-A · 核心支付与推理区',
+        en: 'Zone-A · Tier-1 Pay & LLM',
+      },
     },
     {
       x: zoneBCenter.x,
@@ -192,7 +207,10 @@ export function createNetOpsPhysicalScene(
       hw: 185,
       hd: 150,
       color: COLORS.ok,
-      label: 'Zone-B · 5G UPF & Telemetry',
+      label: {
+        zh: 'Zone-B · 5G UPF 与遥测区',
+        en: 'Zone-B · 5G UPF & Telemetry',
+      },
     },
     {
       x: rdmaCenter.x,
@@ -200,7 +218,10 @@ export function createNetOpsPhysicalScene(
       hw: 66,
       hd: 218,
       color: COLORS.rdma,
-      label: 'AI-Fabric · RDMA RoCEv2 Bay',
+      label: {
+        zh: '智算专区 · RDMA RoCEv2 集群',
+        en: 'AI-Fabric · RDMA RoCEv2 Bay',
+      },
     },
   ];
 
@@ -208,14 +229,22 @@ export function createNetOpsPhysicalScene(
     const border = stage.makeLine(rectOutline(zf.hw, zf.hd), zf.color, 1.3, 0.36, true);
     border.position.set(zf.x, 0.4, zf.z);
     staticFloorGroup.add(border);
-    stage.addPin(
-      `<span>${escapeHtml(zf.label)}</span>`,
-      new THREE.Vector3(zf.x, 3, zf.z - zf.hd + 10),
-      'pin-zone',
-      'physical',
-      true,
-    );
   });
+
+  function rebuildZonePins() {
+    stage.removePins('pin-zone');
+    zoneFrames.forEach((zf) => {
+      stage.addPin(
+        `<span>${escapeHtml(zf.label[currentLocale])}</span>`,
+        new THREE.Vector3(zf.x, 3, zf.z - zf.hd + 10),
+        'pin-zone',
+        'physical',
+        true,
+      );
+    });
+  }
+
+  rebuildZonePins();
 
   // Dynamic interactive state arrays
   let pickables: THREE.Object3D[] = [];
@@ -368,6 +397,84 @@ export function createNetOpsPhysicalScene(
 
   let lastHighlightIds: Set<string> | undefined;
 
+  function rebuildDynamicPins(overview: OverviewData) {
+    stage.removePins('pin-dyn');
+
+    overview.devices.forEach((dev) => {
+      const isSel = selectedId === dev.device_id;
+      const world = toWorldXZ(dev.x_pos, dev.z_pos);
+      const height = getDeviceRackHeight(dev.device_role);
+      const pinClass =
+        dev.operational_status === 'DEGRADED'
+          ? 'pin-dyn pin-fault'
+          : isSel
+            ? 'pin-dyn pin-selected'
+            : 'pin-dyn';
+      stage.addPin(
+        `<b>${escapeHtml(dev.device_id)}</b>`,
+        new THREE.Vector3(world.x, height + 10, world.z),
+        pinClass,
+        'physical',
+        true,
+      );
+    });
+
+    overview.links.forEach((lnk) => {
+      const item = entityMap.get(lnk.link_id);
+      if (!item) return;
+      const mid = item.pos;
+      const isFault = lnk.link_status === 'DEGRADED' || lnk.link_status === 'FAILED';
+      const isIsolated = lnk.link_status === 'ISOLATED';
+      const isPromotedBackup =
+        !isFault &&
+        !isIsolated &&
+        lnk.link_id === 'LNK-SP2-LF1' &&
+        lnk.traffic_role === 'PRIMARY' &&
+        lnk.is_active_forwarding;
+
+      if (isFault) {
+        stage.addPin(
+          `<span>⚠ ${escapeHtml(lnk.link_id)} · ${escapeHtml(String(lnk.optical_rx_dbm))} dBm</span>`,
+          new THREE.Vector3(mid.x, mid.y + 18, mid.z),
+          'pin-dyn pin-fault',
+          'physical',
+          true,
+        );
+      } else if (isPromotedBackup) {
+        const suffix = currentLocale === 'en' ? 'Safe Takeover' : '安全承载';
+        stage.addPin(
+          `<span>✓ ${escapeHtml(lnk.link_id)} · ${escapeHtml(String(lnk.utilization_pct))}% ${suffix}</span>`,
+          new THREE.Vector3(mid.x, mid.y + 18, mid.z),
+          'pin-dyn pin-healthy',
+          'physical',
+          true,
+        );
+      } else if (isIsolated) {
+        const suffix = currentLocale === 'en' ? 'Safely Isolated' : '已安全隔离';
+        stage.addPin(
+          `<span>⏸ ${escapeHtml(lnk.link_id)} · ${suffix}</span>`,
+          new THREE.Vector3(mid.x, mid.y + 16, mid.z),
+          'pin-dyn pin-isolated',
+          'physical',
+          true,
+        );
+      }
+    });
+
+    if (overview.rdma_semantic_active && overview.rdma_slices.length > 0) {
+      overview.rdma_slices.forEach((sl) => {
+        const world = toWorldXZ(sl.rack_x, sl.rack_z);
+        stage.addPin(
+          `<span>⚡ ${escapeHtml(sl.slice_id)} · ${escapeHtml(String(sl.gpu_count))}×H200</span>`,
+          new THREE.Vector3(world.x, RDMA_RACK_HEIGHT + 12, world.z),
+          'pin-dyn pin-rdma',
+          'physical',
+          true,
+        );
+      });
+    }
+  }
+
   function rebuildPhysicalAssets(overview: OverviewData, highlightIds?: Set<string>) {
     currentOverview = overview;
     if (highlightIds !== undefined) lastHighlightIds = highlightIds;
@@ -422,20 +529,6 @@ export function createNetOpsPhysicalScene(
         entity,
         pos: new THREE.Vector3(world.x, height, world.z),
       });
-
-      const pinClass =
-        dev.operational_status === 'DEGRADED'
-          ? 'pin-dyn pin-fault'
-          : isSel
-            ? 'pin-dyn pin-selected'
-            : 'pin-dyn';
-      stage.addPin(
-        `<b>${escapeHtml(dev.device_id)}</b>`,
-        new THREE.Vector3(world.x, height + 10, world.z),
-        pinClass,
-        'physical',
-        true,
-      );
     });
 
     // 2. Curved 400G / 100G Optical Fiber Links + Flowing Packet Pulses
@@ -572,30 +665,6 @@ export function createNetOpsPhysicalScene(
         ring.position.set(mid.x, 4, mid.z);
         dynamicStructural.add(ring);
         faultRipples.push({ mesh: ring, phase: 0.25 });
-
-        stage.addPin(
-          `<span>⚠ ${escapeHtml(lnk.link_id)} · ${escapeHtml(String(lnk.optical_rx_dbm))} dBm</span>`,
-          new THREE.Vector3(mid.x, mid.y + 18, mid.z),
-          'pin-dyn pin-fault',
-          'physical',
-          true,
-        );
-      } else if (isPromotedBackup) {
-        stage.addPin(
-          `<span>✓ ${escapeHtml(lnk.link_id)} · ${escapeHtml(String(lnk.utilization_pct))}% 安全承载</span>`,
-          new THREE.Vector3(mid.x, mid.y + 18, mid.z),
-          'pin-dyn pin-healthy',
-          'physical',
-          true,
-        );
-      } else if (isIsolated) {
-        stage.addPin(
-          `<span>⏸ ${escapeHtml(lnk.link_id)} · 已安全隔离</span>`,
-          new THREE.Vector3(mid.x, mid.y + 16, mid.z),
-          'pin-dyn pin-isolated',
-          'physical',
-          true,
-        );
       }
     });
 
@@ -659,7 +728,7 @@ export function createNetOpsPhysicalScene(
         const entity: SelectedEntity = {
           kind: 'rdma',
           id: sl.slice_id,
-          label: sl.slice_name,
+          label: formatRdmaSliceName(sl, currentLocale),
           layer: 'Functional',
           metricEntityId: sl.uplink_link_id,
           properties: {
@@ -681,14 +750,6 @@ export function createNetOpsPhysicalScene(
           entity,
           pos: new THREE.Vector3(world.x, RDMA_RACK_HEIGHT, world.z),
         });
-
-        stage.addPin(
-          `<span>⚡ ${escapeHtml(sl.slice_id)} · ${escapeHtml(String(sl.gpu_count))}×H200</span>`,
-          new THREE.Vector3(world.x, RDMA_RACK_HEIGHT + 12, world.z),
-          'pin-dyn pin-rdma',
-          'physical',
-          true,
-        );
       });
       if (stage.reduced) {
         rdmaReveal = 1;
@@ -700,6 +761,8 @@ export function createNetOpsPhysicalScene(
       rdmaReveal = 0;
       rdmaGroup.position.y = 0;
     }
+
+    rebuildDynamicPins(overview);
   }
 
   // Click & Hover interactions on physical assets
@@ -768,6 +831,20 @@ export function createNetOpsPhysicalScene(
 
   return {
     setMode: applyMode,
+    setLocale(locale: Locale) {
+      if (locale === currentLocale) return;
+      currentLocale = locale;
+      if (currentOverview) {
+        for (const sl of currentOverview.rdma_slices) {
+          const item = entityMap.get(sl.slice_id);
+          if (item) {
+            item.entity.label = formatRdmaSliceName(sl, currentLocale);
+          }
+        }
+        rebuildDynamicPins(currentOverview);
+      }
+      rebuildZonePins();
+    },
     applyMix(mix: number) {
       const scale = 1 - (1 - VKG_FLAT_SCALE) * mix;
       physicalContentGroup.scale.y = scale;
