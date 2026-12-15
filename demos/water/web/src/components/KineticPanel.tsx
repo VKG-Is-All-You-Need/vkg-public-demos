@@ -1,4 +1,16 @@
 import React, { useState } from 'react';
+import {
+  formatActionReceiptMessage,
+  formatActionTypeLabel,
+  formatCrewName,
+  formatEntityNameFromShacl,
+  formatFacilityName,
+  formatShaclViolationMessage,
+  formatStatusLabel,
+  formatValveName,
+  formatValveRole,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { ActionResponse, Snapshot } from '../types';
 
 interface Props {
@@ -28,6 +40,7 @@ export const KineticPanel: React.FC<Props> = ({
   onRunCustomPump,
   onRunCustomCrew,
 }) => {
+  const { locale, t } = useLocale();
   const [selectedValves, setSelectedValves] = useState<string[]>(['V-ISO-21A', 'V-ISO-21B']);
   const [pumpSpeed, setPumpSpeed] = useState<number>(1.15);
   const [crewId, setCrewId] = useState<string>('CREW-01');
@@ -43,8 +56,8 @@ export const KineticPanel: React.FC<Props> = ({
       <div className="card">
         <div className="card-head">
           <div>
-            <h3>AI 应急处置与医院保压红线</h3>
-            <p className="muted-sm">先水力预演、再红线校验：违规自动拦停回滚，合规精准执行</p>
+            <h3>{t('kinetic.headTitle')}</h3>
+            <p className="muted-sm">{t('kinetic.headSubtitle')}</p>
           </div>
           <div className="btn-row">
             <button
@@ -54,7 +67,7 @@ export const KineticPanel: React.FC<Props> = ({
               disabled={busy}
               onClick={onInjectBurst}
             >
-              ⚡ 注入爆管
+              {t('kinetic.injectBurstBtn')}
             </button>
             <button
               type="button"
@@ -63,7 +76,7 @@ export const KineticPanel: React.FC<Props> = ({
               disabled={busy}
               onClick={onResetBaseline}
             >
-              ⟳ 基准工况
+              {t('kinetic.resetBaselineBtn')}
             </button>
           </div>
         </div>
@@ -72,12 +85,10 @@ export const KineticPanel: React.FC<Props> = ({
         <div className="scenario-compare">
           <div className="scenario-box scenario-danger">
             <div className="scenario-title">
-              <span className="tag tag-danger">反例 · 安全红线硬拦截</span>
-              <h4>粗暴关闭上游主干总阀 (V-TRUNK-111/112)</h4>
+              <span className="tag tag-danger">{t('kinetic.recklessTag')}</span>
+              <h4>{t('kinetic.recklessTitle')}</h4>
             </div>
-            <p className="muted-sm">
-              水力预演显示市中心三甲医院水压将骤降至 0.66 mH₂O（低于 15m 生命线红线），系统立即拦截并回滚，业务库零改动。
-            </p>
+            <p className="muted-sm">{t('kinetic.recklessDesc')}</p>
             <button
               type="button"
               className="btn btn-danger"
@@ -85,18 +96,16 @@ export const KineticPanel: React.FC<Props> = ({
               disabled={busy}
               onClick={onRunRecklessClose}
             >
-              ✕ 试执行粗暴关阀（验证红线拦截）
+              {t('kinetic.recklessBtn')}
             </button>
           </div>
 
           <div className="scenario-box scenario-ok">
             <div className="scenario-title">
-              <span className="tag tag-ok">正例 · 合规放行执行</span>
-              <h4>精准隔离漏段 + 环网增压 + 派最近车队</h4>
+              <span className="tag tag-ok">{t('kinetic.safeTag')}</span>
+              <h4>{t('kinetic.safeTitle')}</h4>
             </div>
-            <p className="muted-sm">
-              只关爆管两侧隔离阀（V-ISO-21A/B）+ 主泵 1.15x 增压 + 派最近车队 CREW-01；漏损归零，所有医院与消防栓保压 &gt; 78 mH₂O。
-            </p>
+            <p className="muted-sm">{t('kinetic.safeDesc')}</p>
             <button
               type="button"
               className="btn btn-ok"
@@ -104,17 +113,17 @@ export const KineticPanel: React.FC<Props> = ({
               disabled={busy}
               onClick={onRunSafeBundle}
             >
-              ✓ 执行安全闭环方案（止损 + 保压 + 留痕）
+              {t('kinetic.safeBtn')}
             </button>
           </div>
         </div>
 
         {/* Fine-grained manual controls tucked cleanly inside collapsible details */}
         <details className="tech-evidence">
-          <summary>高级手动调度（单阀开关 / 水泵倍率 / 指定派车）</summary>
+          <summary>{t('kinetic.manualSummary')}</summary>
           <div className="manual-controls">
             <div className="manual-block">
-              <label className="field-label">自定义阀门组合</label>
+              <label className="field-label">{t('kinetic.customValvesLabel')}</label>
               <div className="valve-chips">
                 {(snapshot?.valves ?? []).map((v) => {
                   const picked = selectedValves.includes(v.valve_id);
@@ -124,10 +133,18 @@ export const KineticPanel: React.FC<Props> = ({
                       type="button"
                       className={`chip ${picked ? 'is-picked' : ''} ${v.status === 'CLOSED' ? 'is-closed' : ''}`}
                       onClick={() => toggleValve(v.valve_id)}
-                      title={`${v.name} (${v.valve_role})`}
+                      title={`${formatValveName(v, locale)} (${formatValveRole(v.valve_role, locale)})`}
                     >
                       {v.valve_id}
-                      <small>{v.status === 'CLOSED' ? '已关' : v.valve_role === 'trunk_main' ? '总阀' : '隔离'}</small>
+                      <small>
+                        {v.status === 'CLOSED'
+                          ? t('kinetic.valveClosed')
+                          : v.valve_role === 'trunk_main'
+                            ? t('kinetic.valveTrunk')
+                            : v.valve_role === 'bypass'
+                              ? t('kinetic.valveBypass')
+                              : t('kinetic.valveIso')}
+                      </small>
                     </button>
                   );
                 })}
@@ -139,7 +156,7 @@ export const KineticPanel: React.FC<Props> = ({
                   disabled={busy || selectedValves.length === 0}
                   onClick={() => onRunCustomValves(selectedValves, 'CLOSED')}
                 >
-                  关闭所选 ({selectedValves.length})
+                  {t('kinetic.closeSelected', { count: selectedValves.length })}
                 </button>
                 <button
                   type="button"
@@ -147,17 +164,19 @@ export const KineticPanel: React.FC<Props> = ({
                   disabled={busy || selectedValves.length === 0}
                   onClick={() => onRunCustomValves(selectedValves, 'OPEN')}
                 >
-                  开启所选
+                  {t('kinetic.openSelected')}
                 </button>
               </div>
             </div>
 
             <div className="manual-block">
               <label className="field-label">
-                主泵增压倍率（安全上限 1.35x）：<strong>{pumpSpeed.toFixed(2)}x</strong>
+                {t('kinetic.pumpLabel')}
+                <strong>{pumpSpeed.toFixed(2)}x</strong>
               </label>
               <input
                 type="range"
+                aria-label={t('kinetic.pumpSliderAria')}
                 min={0.8}
                 max={1.6}
                 step={0.05}
@@ -170,17 +189,22 @@ export const KineticPanel: React.FC<Props> = ({
                 disabled={busy}
                 onClick={() => onRunCustomPump(pumpSpeed)}
               >
-                应用泵速 {pumpSpeed.toFixed(2)}x {pumpSpeed > 1.35 ? '(超限将触发红线拦截)' : ''}
+                {t('kinetic.pumpApply', { speed: pumpSpeed.toFixed(2) })}
+                {pumpSpeed > 1.35 ? t('kinetic.pumpOverLimitSuffix') : ''}
               </button>
             </div>
 
             <div className="manual-block">
-              <label className="field-label">单独派发抢修车队</label>
+              <label className="field-label">{t('kinetic.crewLabel')}</label>
               <div className="btn-row">
-                <select value={crewId} onChange={(e) => setCrewId(e.target.value)}>
+                <select
+                  aria-label={t('kinetic.crewSelectAria')}
+                  value={crewId}
+                  onChange={(e) => setCrewId(e.target.value)}
+                >
                   {(snapshot?.crews ?? []).map((c) => (
                     <option key={c.crew_id} value={c.crew_id}>
-                      {c.crew_id} · {c.name} [{c.status}]
+                      {c.crew_id} · {formatCrewName(c, locale)} [{formatStatusLabel(c.status, locale)}]
                     </option>
                   ))}
                 </select>
@@ -190,7 +214,7 @@ export const KineticPanel: React.FC<Props> = ({
                   disabled={busy}
                   onClick={() => onRunCustomCrew(crewId)}
                 >
-                  派发车队
+                  {t('kinetic.crewBtn')}
                 </button>
               </div>
             </div>
@@ -202,45 +226,62 @@ export const KineticPanel: React.FC<Props> = ({
       <div className="card">
         <div className="card-head">
           <div>
-            <h3>红线校验与医院保压预演</h3>
+            <h3>{t('kinetic.verdictTitle')}</h3>
             <p className="muted-sm">
               {lastAction
-                ? `本次动作：${lastAction.action_type} · 漏损 ${lastAction.simulated_leak_flow_lps.toFixed(1)} L/s`
-                : '执行上方任意方案后，此处展示医院与消防栓保压结果'}
+                ? t('kinetic.verdictMeta', {
+                    action: formatActionTypeLabel(lastAction.action_type, locale),
+                    leak: lastAction.simulated_leak_flow_lps.toFixed(1),
+                  })
+                : t('kinetic.verdictIdle')}
             </p>
           </div>
           {lastAction && (
             <span className={`tag ${lastAction.accepted ? 'tag-ok' : 'tag-danger'}`}>
-              {lastAction.accepted ? '合规放行 · 已生效' : '红线拦截 · 已回滚'}
+              {lastAction.accepted ? t('kinetic.tagAccepted') : t('kinetic.tagBlocked')}
             </span>
           )}
         </div>
 
         {!lastAction ? (
-          <div className="empty-state">
-            建议先点「✕ 试执行粗暴关阀」看医院跌破 15m 红线被拦截，再点「✓ 执行安全闭环方案」验证精准止损。
-          </div>
+          <div className="empty-state">{t('kinetic.emptyGuide')}</div>
         ) : (
           <div className="shacl-report-body">
             <div className={`alert-box ${lastAction.accepted ? 'alert-ok' : 'alert-danger'}`}>
-              <strong>{lastAction.message}</strong>
+              <strong>{formatActionReceiptMessage(lastAction, locale, isStaticMode ? 'browser' : 'http')}</strong>
               <div className="meta-strip">
-                <span>仿真漏损：{lastAction.simulated_leak_flow_lps.toFixed(1)} L/s</span>
-                <span>全网最低水压：{lastAction.simulated_min_junction_pressure_m.toFixed(1)} mH₂O</span>
-                {lastAction.op_id && <span>留痕编号：<code>{lastAction.op_id}</code></span>}
+                <span>
+                  {t('kinetic.simLeak', { leak: lastAction.simulated_leak_flow_lps.toFixed(1) })}
+                </span>
+                <span>
+                  {t('kinetic.simMinP', {
+                    pressure: lastAction.simulated_min_junction_pressure_m.toFixed(1),
+                  })}
+                </span>
+                {lastAction.op_id && (
+                  <span>
+                    {t('kinetic.opIdLabel')}
+                    <code>{lastAction.op_id}</code>
+                  </span>
+                )}
               </div>
             </div>
 
             <div className="critical-bars">
-              <h4>关键保压设施水压（不断水红线 ≥ 15.0 mH₂O）</h4>
+              <h4>{t('kinetic.criticalBarsTitle')}</h4>
               {lastAction.critical_facilities.map((cf) => {
                 const pct = Math.min(100, Math.max(2, (cf.simulated_pressure_m / 95) * 100));
+                const displayName = formatFacilityName(
+                  { facility_id: cf.facility_id, name: cf.name },
+                  locale,
+                );
                 return (
                   <div key={cf.facility_id} className="pressure-row">
                     <div className="pressure-label">
-                      <span>{cf.name}</span>
+                      <span>{displayName}</span>
                       <strong className={cf.compliant ? 'text-ok' : 'text-danger'}>
-                        {cf.simulated_pressure_m.toFixed(2)} mH₂O {cf.compliant ? '✓' : '✕ 失压'}
+                        {cf.simulated_pressure_m.toFixed(2)} mH₂O{' '}
+                        {cf.compliant ? '✓' : t('kinetic.pressureViolation')}
                       </strong>
                     </div>
                     <div className="pressure-track">
@@ -251,7 +292,7 @@ export const KineticPanel: React.FC<Props> = ({
                       <div
                         className="pressure-threshold"
                         style={{ left: `${(15 / 95) * 100}%` }}
-                        title="15.0 mH2O 生命线红线"
+                        title={t('kinetic.thresholdTitle')}
                       />
                     </div>
                   </div>
@@ -262,33 +303,40 @@ export const KineticPanel: React.FC<Props> = ({
             {/* Dual-layer technical evidence: SHACL raw violations & shapes */}
             <details className="tech-evidence">
               <summary>
-                查看底层技术证据（
                 {isStaticMode
-                  ? `EPANET 2.2 WASM 实时水力仿真 + W3C SHACL 报告 · ${lastAction.shacl_report.violations.length} 条 sh:Violation`
-                  : `PySHACL 校验原始报告 · ${lastAction.shacl_report.violations.length} 条 sh:Violation`}
-                ）
+                  ? t('kinetic.evidenceBrowser', {
+                      count: lastAction.shacl_report.violations.length,
+                    })
+                  : t('kinetic.evidenceHttp', {
+                      count: lastAction.shacl_report.violations.length,
+                    })}
               </summary>
               <div className="tech-evidence-body">
                 <p className="muted-sm">
-                  临时校验图 {lastAction.shacl_report.graph_triples} 三元组 · 规则集{' '}
+                  {t('kinetic.evidenceBodyMeta', {
+                    triples: lastAction.shacl_report.graph_triples,
+                  })}
                   <code>{lastAction.shacl_report.shapes_file}</code>
                   {isStaticMode
-                    ? '（EPANET 2.2 WASM 实时水力仿真 + 本地 shacl-engine W3C SHACL，PGlite 事务内原子判定，违例即 tx.rollback()）'
-                    : '（本地 rdflib + pyshacl，事务内原子判定）'}
+                    ? t('kinetic.evidenceBodyNoteBrowser')
+                    : t('kinetic.evidenceBodyNoteHttp')}
                 </p>
                 {lastAction.shacl_report.violations.length === 0 ? (
-                  <p className="muted-sm text-ok">sh:conforms = true（零违例，事务安全提交）。</p>
+                  <p className="muted-sm text-ok">{t('kinetic.conformsTrue')}</p>
                 ) : (
                   <div className="violations-list">
                     {lastAction.shacl_report.violations.map((v, idx) => (
                       <div key={idx} className="violation-item">
                         <div className="violation-top">
-                          <strong>{v.entity_name} ({v.entity_id})</strong>
+                          <strong>
+                            {formatEntityNameFromShacl(v, locale, snapshot)} (
+                            {v.entity_id})
+                          </strong>
                           <span className="tag tag-danger">
                             {v.result_path} = {String(v.value)}
                           </span>
                         </div>
-                        <p>{v.message}</p>
+                        <p>{formatShaclViolationMessage(v, locale)}</p>
                         <small className="mono-faint">
                           Shape: water:{v.source_shape} · Focus: {v.focus_node}
                         </small>

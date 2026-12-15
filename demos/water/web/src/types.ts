@@ -235,6 +235,7 @@ export interface ShaclViolation {
   severity: string;
   message: string;
   source_shape: string;
+  rule_code?: string;
 }
 
 export interface ShaclReport {
@@ -264,6 +265,8 @@ export interface ActionResponse {
     compliant: boolean;
   }>;
   message: string;
+  receipt_code?: string;
+  receipt_params?: Record<string, string | number | boolean>;
   prov?: {
     op_id: string;
     seq_no: number;

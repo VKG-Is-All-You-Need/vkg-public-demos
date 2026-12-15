@@ -8,8 +8,135 @@ import type {
   QueryExecutionResult,
   RuntimeInitProgress,
   RuntimeMode,
+  ShaclReport,
+  ShaclViolation,
   Snapshot,
 } from './types';
+
+function stripQualifier(raw: string): string {
+  const s = String(raw ?? '').trim();
+  const hashIdx = s.lastIndexOf('#');
+  if (hashIdx >= 0) return s.slice(hashIdx + 1);
+  const slashIdx = s.lastIndexOf('/');
+  if (slashIdx >= 0) return s.slice(slashIdx + 1);
+  const colonIdx = s.lastIndexOf(':');
+  if (colonIdx >= 0) return s.slice(colonIdx + 1);
+  return s;
+}
+
+const CANONICAL_SHAPE_TO_RULE_CODE: Readonly<Record<string, string>> = {
+  CriticalFacilityMinPressureProp: 'CriticalFacilityMinPressureProp.simulatedPressureM',
+  CriticalFacilityPressureShape: 'CriticalFacilityMinPressureProp.simulatedPressureM',
+  PumpMaxSpeedProp: 'PumpMaxSpeedProp.speedMultiplier',
+  PumpSpeedSafetyShape: 'PumpMaxSpeedProp.speedMultiplier',
+  RepairCrewIdleProp: 'RepairCrewIdleProp.priorStatus',
+  RepairCrewDispatchShape: 'RepairCrewIdleProp.priorStatus',
+  JunctionMinPressureProp: 'JunctionMinPressureProp.simulatedPressureM',
+  NodeHydraulicStabilityShape: 'JunctionMinPressureProp.simulatedPressureM',
+  StormwaterMaxLevelProp: 'StormwaterMaxLevelProp.waterLevelCm',
+  StormwaterDrainFloodGuardShape: 'StormwaterMaxLevelProp.waterLevelCm',
+};
+
+export function normalizeShaclViolation(v: ShaclViolation): ShaclViolation {
+  const cleanShape = stripQualifier(v.source_shape);
+  const cleanPath = stripQualifier(v.result_path);
+  const mappedCode = CANONICAL_SHAPE_TO_RULE_CODE[cleanShape];
+  return {
+    ...v,
+    rule_code: v.rule_code ?? mappedCode ?? `${cleanShape}.${cleanPath}`,
+  };
+}
+
+export function normalizeShaclReport(report: ShaclReport): ShaclReport {
+  return {
+    ...report,
+    violations: (report.violations ?? []).map(normalizeShaclViolation),
+  };
+}
+
+export function normalizeActionResponse(
+  res: ActionResponse,
+  mode: RuntimeMode = 'browser',
+): ActionResponse {
+  const normalizedReport = normalizeShaclReport(res.shacl_report);
+  const statusToken = res.accepted ? 'ACCEPTED' : 'REJECTED_SHACL';
+  const receiptParams: Record<string, string | number | boolean> = {
+    accepted: res.accepted,
+    violation_count: normalizedReport.violations.length,
+    leak_flow_lps: res.simulated_leak_flow_lps,
+    min_pressure_m: res.simulated_min_junction_pressure_m,
+    mode,
+    ...(res.op_id ? { op_id: res.op_id } : {}),
+    ...(res.receipt_params ?? {}),
+  };
+
+  return {
+    ...res,
+    shacl_report: normalizedReport,
+    receipt_code: res.receipt_code ?? `${res.action_type}.${statusToken}`,
+    receipt_params: receiptParams,
+  };
+}
+
+export function normalizeQueryExecutionResult(
+  res: QueryExecutionResult,
+  _mode: RuntimeMode = 'browser',
+): QueryExecutionResult {
+  const stableId =
+    typeof res.query_id === 'string' && res.query_id.trim().length > 0
+      ? res.query_id.trim()
+      : 'custom';
+  return {
+    ...res,
+    query_id: stableId,
+    schemas_touched: Array.isArray(res.schemas_touched) ? res.schemas_touched : [],
+    postgis_functions: Array.isArray(res.postgis_functions) ? res.postgis_functions : [],
+  };
+}
+
+export function wrapWithNormalization(inner: DemoApiClient): DemoApiClient {
+  return {
+    mode: inner.mode,
+    supportsCustomSparql: inner.supportsCustomSparql,
+    getInitProgress: () => inner.getInitProgress(),
+    onInitProgress: (listener) => inner.onInitProgress(listener),
+    health: (signal) => inner.health(signal),
+    snapshot: (signal) => inner.snapshot(signal),
+    demoReset: (target_version, signal) => inner.demoReset(target_version, signal),
+    resetBaseline: (signal) => inner.resetBaseline(signal),
+    injectBurst: (pipe_id, leak_emitter, signal) =>
+      inner.injectBurst(pipe_id, leak_emitter, signal),
+    presets: (signal) => inner.presets(signal),
+    executeQuery: async (query_id, sparql, signal) =>
+      normalizeQueryExecutionResult(
+        await inner.executeQuery(query_id, sparql, signal),
+        inner.mode,
+      ),
+    closeValves: async (valve_ids, target_status, signal) =>
+      normalizeActionResponse(
+        await inner.closeValves(valve_ids, target_status, signal),
+        inner.mode,
+      ),
+    adjustPump: async (pump_id, speed_multiplier, signal) =>
+      normalizeActionResponse(
+        await inner.adjustPump(pump_id, speed_multiplier, signal),
+        inner.mode,
+      ),
+    dispatchCrew: async (crew_id, summary, signal) =>
+      normalizeActionResponse(await inner.dispatchCrew(crew_id, summary, signal), inner.mode),
+    emergencyBundle: async (payload, signal) =>
+      normalizeActionResponse(await inner.emergencyBundle(payload, signal), inner.mode),
+    // PROV-O audit records are immutable signed entries; never mutate them.
+    auditOperations: (signal) => inner.auditOperations(signal),
+    rollbackOp: (op_id, signal) => inner.rollbackOp(op_id, signal),
+    evolutionStatus: (signal) => inner.evolutionStatus(signal),
+    evolutionProvision: (signal) => inner.evolutionProvision(signal),
+    evolutionDiscover: (signal) => inner.evolutionDiscover(signal),
+    evolutionValidateApprove: (signal) => inner.evolutionValidateApprove(signal),
+    evolutionApply: (version, signal) => inner.evolutionApply(version, signal),
+    evolutionRollback: (version, signal) => inner.evolutionRollback(version, signal),
+  };
+}
 
 export interface DemoApiClient {
   readonly mode: RuntimeMode;
@@ -284,7 +411,8 @@ export const RUNTIME_MODE: RuntimeMode =
 export const IS_STATIC_MODE: boolean = RUNTIME_MODE === 'browser';
 
 export function createDemoClient(mode: RuntimeMode = RUNTIME_MODE): DemoApiClient {
-  return mode === 'http' ? new HttpDemoClient() : new BrowserDemoClient();
+  const inner = mode === 'http' ? new HttpDemoClient() : new BrowserDemoClient();
+  return wrapWithNormalization(inner);
 }
 
 export const api: DemoApiClient = createDemoClient(RUNTIME_MODE);

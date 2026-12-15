@@ -5,6 +5,8 @@ import type {
   VkgTourGuideOverlay,
   VkgTourState,
 } from 'vkg-3d-layers/vkgTypes';
+import { formatRuntimeError } from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 
 export function VkgTourCard({
   ctrl,
@@ -17,6 +19,7 @@ export function VkgTourCard({
   reducedMotion?: boolean;
   guideSyncKey?: string;
 }) {
+  const { locale, t } = useLocale();
   const barRef = useRef<HTMLSpanElement>(null);
   const guideRef = useRef<VkgTourGuideOverlay | null>(null);
 
@@ -114,14 +117,14 @@ export function VkgTourCard({
 
   const isLast = state.index === state.total - 1;
   const hasCta = Boolean(state.step.ctaLabel || state.step.autoAction);
-  const baseCtaLabel = state.step.ctaLabel ?? '执行本步操作';
+  const baseCtaLabel = state.step.ctaLabel ?? t('tour.ctaFallback');
   const ctaText =
     state.actionState === 'running'
-      ? `正在执行：${baseCtaLabel}…`
+      ? t('tour.ctaRunning', { label: baseCtaLabel })
       : state.actionState === 'done'
-        ? `✓ 已完成 · ${baseCtaLabel}`
+        ? t('tour.ctaDone', { label: baseCtaLabel })
         : state.actionState === 'error'
-          ? `重试：${baseCtaLabel}`
+          ? t('tour.ctaRetry', { label: baseCtaLabel })
           : baseCtaLabel;
 
   const canPause =
@@ -142,7 +145,7 @@ export function VkgTourCard({
         <span ref={barRef} />
       </div>
       {state.scenarios.length > 1 && (
-        <div className="tour-scenarios">
+        <div className="tour-scenarios" aria-label={t('tour.scenariosAria')}>
           {state.scenarios.map((sc) => (
             <button
               key={sc.id}
@@ -168,7 +171,7 @@ export function VkgTourCard({
           aria-pressed={state.autoDemo}
           onClick={() => ctrl.toggleAutoDemo()}
         >
-          {state.autoDemo ? '🎬 自动模拟' : '👆 手动引导'}
+          {state.autoDemo ? t('tour.modeAuto') : t('tour.modeManual')}
         </button>
       </div>
       <h3 className="tour-title">{state.step.title}</h3>
@@ -190,26 +193,26 @@ export function VkgTourCard({
       )}
       {state.status === 'loading' && (
         <div className="tour-status" data-state="loading">
-          {state.loadingText ?? '正在执行实时请求…'}
+          {state.loadingText ?? t('tour.loadingFallback')}
         </div>
       )}
       {state.status === 'error' && (
         <div className="tour-status" data-state="error">
-          <span>{state.errorMessage}</span>
+          <span>{state.errorMessage ? formatRuntimeError(state.errorMessage, locale) : ''}</span>
           <button type="button" className="tour-retry" onClick={() => ctrl.retry()}>
-            重试
+            {t('tour.retry')}
           </button>
         </div>
       )}
       {state.status === 'ready' && state.actionState === 'error' && (
         <div className="tour-status" data-state="error">
-          <span>{state.actionError}</span>
+          <span>{state.actionError ? formatRuntimeError(state.actionError, locale) : ''}</span>
           <button
             type="button"
             className="tour-retry"
             onClick={() => void ctrl.triggerStepAction()}
           >
-            重试动作
+            {t('tour.retryAction')}
           </button>
         </div>
       )}
@@ -230,7 +233,7 @@ export function VkgTourCard({
       )}
       <div className="tour-actions">
         <button type="button" className="tour-skip" onClick={() => ctrl.skip()}>
-          跳过 (Esc)
+          {t('tour.skip')}
         </button>
         <button
           type="button"
@@ -238,7 +241,7 @@ export function VkgTourCard({
           disabled={state.index === 0}
           onClick={() => ctrl.prev()}
         >
-          上一步
+          {t('tour.prev')}
         </button>
         <button
           type="button"
@@ -247,10 +250,10 @@ export function VkgTourCard({
           aria-pressed={state.paused}
           onClick={() => ctrl.togglePause()}
         >
-          {state.paused ? '继续' : '暂停'}
+          {state.paused ? t('tour.resume') : t('tour.pause')}
         </button>
         <button type="button" className="tour-next" onClick={() => ctrl.next()}>
-          {isLast ? '开始探索' : '下一步'}
+          {isLast ? t('tour.finish') : t('tour.next')}
         </button>
       </div>
     </section>

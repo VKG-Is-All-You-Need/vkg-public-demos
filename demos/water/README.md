@@ -4,6 +4,11 @@
 
 同时完整保留 **`VITE_RUNTIME_MODE=http`** 后端直连模式（`Ontop 5.2.1 + PostGIS 16 + WNTR + FastAPI + pySHACL`），按需切换。
 
+### 0. 中英双语与零重载切换（`zh` 默认 / `en`）
+
+- 界面默认使用简体中文（`<html lang="zh-CN">`），顶栏提供 **`中文 · EN`** 切换按钮，并在 URL 同步 `?lang=zh|en`（`history.replaceState`）与门户返回链接（`../?lang=...`）。
+- 语言切换通过 `vkg-i18n` 在 React + Three.js + `vkg-3d-layers` 内 **原地实时生效（Zero Reload）**：不中断 PGlite PostGIS WASM / EPANET WASM 运行时、3D 相机视角、导览进度及 `autoAction` 状态；PROV-O 审计链中的签名载荷保持严格不可变，仅在界面层进行只读双语投影展示。
+
 ---
 
 ## 1. 运行模式、隔离边界与访问入口

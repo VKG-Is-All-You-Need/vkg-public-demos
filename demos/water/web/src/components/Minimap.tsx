@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useLocale } from '../i18n/useLocale';
 import type { PlanView, QueryExecutionResult, Snapshot } from '../types';
 
 interface Props {
@@ -16,6 +17,7 @@ export const Minimap: React.FC<Props> = ({
   theme,
   onFocusPoint,
 }) => {
+  const { t } = useLocale();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -160,18 +162,18 @@ export const Minimap: React.FC<Props> = ({
   };
 
   return (
-    <figure className="planbox">
+    <figure className="planbox" aria-label={t('minimap.aria')}>
       <canvas
         ref={canvasRef}
         data-geo-plan=""
         width={260}
         height={196}
         onClick={handleClick}
-        title="点击平面图联动聚焦 3D 视角"
+        title={t('minimap.title')}
       />
       <figcaption>
-        <span>2D 管网平面联动</span>
-        <span>EPSG:4326 · 点击聚焦</span>
+        <span>{t('minimap.captionLeft')}</span>
+        <span>{t('minimap.captionRight')}</span>
       </figcaption>
     </figure>
   );
