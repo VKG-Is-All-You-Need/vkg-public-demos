@@ -1582,4 +1582,65 @@ describe('createTourController', () => {
 
     ctrl.dispose();
   });
+
+  it('keeps manual guided step actionable when autoAction returns keepActionable=true, while autoDemo still completes', async () => {
+    let calls = 0;
+    const ctrl = createTourController({
+      storageKey: 'keep-actionable-tour',
+      initialAutoDemo: false,
+      reducedMotion: true,
+      listenEscape: false,
+      steps: [
+        {
+          id: 'step-undo',
+          title: 'Undo Step',
+          text: 'Needs prerequisite',
+          duration: 0,
+          targetSelector: '[data-tour-target="undo"]',
+          postActionHoldMs: 500,
+          autoAction: async () => {
+            calls += 1;
+            if (calls === 1) {
+              return {
+                keepActionable: true,
+                agentBanner: { status: 'info', text: 'Prerequisite missing' },
+              };
+            }
+            return {
+              agentBanner: { status: 'executed', text: 'Rollback completed' },
+            };
+          },
+        },
+        { id: 'step-end', title: 'Done', text: 'Done', duration: 0 },
+      ],
+    });
+
+    ctrl.start(0);
+    expect(ctrl.getState().actionState).toBe('guiding');
+
+    // First manual trigger returns keepActionable=true -> stays 'guiding'
+    await ctrl.triggerStepAction();
+    expect(calls).toBe(1);
+    expect(ctrl.getState().actionState).toBe('guiding');
+    expect(ctrl.getState().runtimeBanner?.text).toBe('Prerequisite missing');
+
+    // Second manual trigger completes normally -> moves to 'done'
+    await ctrl.triggerStepAction();
+    expect(calls).toBe(2);
+    expect(ctrl.getState().actionState).toBe('done');
+    expect(ctrl.getState().runtimeBanner?.text).toBe('Rollback completed');
+
+    // In autoDemo mode, keepActionable still marks 'done' and schedules postActionHoldMs advance
+    calls = 0;
+    ctrl.goTo(0);
+    ctrl.setAutoDemo(true);
+    await vi.advanceTimersByTimeAsync(1800);
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    expect(ctrl.getState().actionState).toBe('done');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ctrl.getState().index).toBe(1);
+
+    ctrl.dispose();
+  });
 });

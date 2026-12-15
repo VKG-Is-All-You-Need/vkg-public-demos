@@ -43,6 +43,7 @@ import type {
   NetworkDevice,
   NetworkLink,
   OverviewData,
+  NetOpsUndoState,
   ProvOperation,
   RdmaGpuSlice,
   ShaclReport as NetOpsShaclReport,
@@ -115,6 +116,107 @@ const TABLE_RESTORE_COLS: Record<string, readonly string[]> = {
   'itsm.trouble_tickets': ['status', 'updated_at'],
   'telemetry.event_records': ['status', 'cleared_at'],
 };
+
+const NETOPS_UNDOABLE_TYPES = new Set([
+  'reroute_traffic_backup',
+  'isolate_network_link',
+  'rollback_change_request',
+]);
+
+const NETOPS_BARRIER_TYPES = new Set(['demo_reset', 'inject_fault']);
+
+const NETOPS_TIMESTAMP_COLS = new Set(['updated_at', 'cleared_at']);
+const NETOPS_NUMERIC_COLS = new Set([
+  'utilization_pct',
+  'optical_rx_dbm',
+  'packet_loss_pct',
+  'latency_ms',
+  'traffic_share_pct',
+]);
+
+function collectTrackedEntityKeys(row: RawProvRow): Set<string> {
+  const keys = new Set<string>();
+  const versions = row.entity_versions_after ?? {};
+  for (const [tableName, items] of Object.entries(versions)) {
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      if (item && item.pk !== undefined) {
+        keys.add(`${tableName}:${String(item.pk)}`);
+      }
+    }
+  }
+  const afterSnap = (row.after_snapshot ?? {}) as Record<string, unknown>;
+  for (const [tableName, snapRows] of Object.entries(afterSnap)) {
+    const pkCol = TABLE_PK_MAP[tableName];
+    if (!pkCol || !Array.isArray(snapRows)) continue;
+    for (const r of snapRows) {
+      if (r && typeof r === 'object' && pkCol in r) {
+        keys.add(`${tableName}:${String((r as Record<string, unknown>)[pkCol])}`);
+      }
+    }
+  }
+  return keys;
+}
+
+function colValueMatches(col: string, liveVal: unknown, expectedVal: unknown): boolean {
+  if (
+    (liveVal === null || liveVal === undefined) &&
+    (expectedVal === null || expectedVal === undefined)
+  ) {
+    return true;
+  }
+  if (liveVal === null || liveVal === undefined || expectedVal === null || expectedVal === undefined) {
+    return false;
+  }
+  if (NETOPS_TIMESTAMP_COLS.has(col)) {
+    const liveIso = liveVal instanceof Date ? liveVal.toISOString() : String(liveVal);
+    const liveMs = Date.parse(liveIso);
+    const expMs = Date.parse(String(expectedVal));
+    if (!Number.isNaN(liveMs) && !Number.isNaN(expMs)) {
+      return liveMs === expMs;
+    }
+    return String(liveVal) === String(expectedVal);
+  }
+  if (typeof expectedVal === 'boolean') {
+    return Boolean(liveVal) === expectedVal;
+  }
+  if (NETOPS_NUMERIC_COLS.has(col) || typeof expectedVal === 'number') {
+    const a = Number(liveVal);
+    const b = Number(expectedVal);
+    if (!Number.isNaN(a) && !Number.isNaN(b)) {
+      return Math.abs(a - b) < 1e-6;
+    }
+  }
+  return String(liveVal) === String(expectedVal);
+}
+
+function rowMatchesAfterSnapshot(
+  tableName: string,
+  liveRow: Record<string, unknown>,
+  afterSnapRow: Record<string, unknown> | undefined,
+): boolean {
+  if (!afterSnapRow) return false;
+  const cols = TABLE_RESTORE_COLS[tableName];
+  if (!cols || cols.length === 0) return false;
+  for (const col of cols) {
+    if (!colValueMatches(col, liveRow[col], afterSnapRow[col])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findAfterSnapshotRow(
+  row: RawProvRow,
+  tableName: string,
+  pkVal: string,
+): Record<string, unknown> | undefined {
+  const pkCol = TABLE_PK_MAP[tableName];
+  if (!pkCol) return undefined;
+  const snapRows = (row.after_snapshot?.[tableName] ?? []) as Array<Record<string, unknown>>;
+  if (!Array.isArray(snapRows)) return undefined;
+  return snapRows.find((r) => String(r[pkCol]) === String(pkVal));
+}
 
 const PGLITE_STAGE_LABELS: Record<string, string> = {
   'pglite:creating': '正在启动浏览器内 PostgreSQL (PGlite WASM)…',
@@ -242,7 +344,7 @@ function rowToProvAuditEntry(row: RawProvRow): ProvAuditEntry {
 
 function rowToProvOperation(
   row: RawProvRow,
-  extra?: { is_undone?: boolean; can_undo?: boolean },
+  extra?: { is_undone?: boolean; can_undo?: boolean; undo_state?: NetOpsUndoState },
 ): ProvOperation {
   return {
     seq_id: Number(row.seq_id),
@@ -2627,26 +2729,89 @@ export function createBrowserDemoClient(
         );
       }
 
-      // Verify optimistic row_version consistency across all modified entities
+      const allAuditRes = await tx.query<RawProvRow>(
+        `SELECT seq_id, op_id, action_type, status, undoes_op_id, entity_versions_after, after_snapshot
+         FROM audit.prov_operations
+         ORDER BY seq_id ASC`,
+      );
+      let lastBarrierSeq = 0;
+      const undoneTargetsTx = new Set<string>();
+      for (const r of allAuditRes.rows) {
+        const seq = Number(r.seq_id);
+        if (r.status === 'COMMITTED' && NETOPS_BARRIER_TYPES.has(r.action_type) && seq > lastBarrierSeq) {
+          lastBarrierSeq = seq;
+        }
+        if (r.status === 'COMMITTED' && r.undoes_op_id) {
+          undoneTargetsTx.add(r.undoes_op_id);
+        }
+      }
+      const origSeq = Number(orig.seq_id);
+      if (origSeq <= lastBarrierSeq) {
+        await tx.rollback();
+        throw new Error(
+          `行版本冲突：操作 ${opId} 发生在上一次故障注入或演练复位之前，已被归档，无法直接撤回。`,
+        );
+      }
+      const origKeys = collectTrackedEntityKeys(orig);
+      for (const r of allAuditRes.rows) {
+        const seq = Number(r.seq_id);
+        if (
+          seq > origSeq &&
+          seq > lastBarrierSeq &&
+          r.status === 'COMMITTED' &&
+          NETOPS_UNDOABLE_TYPES.has(r.action_type) &&
+          !undoneTargetsTx.has(r.op_id)
+        ) {
+          const otherKeys = collectTrackedEntityKeys(r);
+          for (const k of origKeys) {
+            if (otherKeys.has(k)) {
+              const [tbl, pk] = k.split(':');
+              await tx.rollback();
+              throw new Error(
+                `行版本冲突：${tbl}(${pk}) 存在更新的未撤回操作 ${r.op_id}，请先撤回更新的后续操作。`,
+              );
+            }
+          }
+        }
+      }
+      const hasNewerUndoOp = allAuditRes.rows.some(
+        (r) =>
+          Number(r.seq_id) > origSeq &&
+          Number(r.seq_id) > lastBarrierSeq &&
+          r.status === 'COMMITTED' &&
+          r.action_type === 'undo_operation',
+      );
+
+      // Verify optimistic row_version consistency (or LIFO post-undo restored state match) across all modified entities
       const versionsExpected = orig.entity_versions_after ?? {};
       for (const [tableName, items] of Object.entries(versionsExpected)) {
         const pkCol = TABLE_PK_MAP[tableName];
         if (!pkCol || !Array.isArray(items)) continue;
         for (const item of items) {
-          const curRes = await tx.query<{ row_version: number | string }>(
-            `SELECT row_version FROM ${tableName} WHERE ${pkCol} = $1 FOR UPDATE`,
+          const curRes = await tx.query<Record<string, unknown>>(
+            `SELECT * FROM ${tableName} WHERE ${pkCol} = $1 FOR UPDATE`,
             [item.pk],
           );
           if (curRes.rows.length === 0) {
             await tx.rollback();
             throw new Error(`Entity ${tableName}(${item.pk}) missing during undo`);
           }
-          const actualVer = Number(curRes.rows[0].row_version);
+          const curRow = curRes.rows[0];
+          const actualVer = Number(curRow.row_version);
           if (actualVer !== Number(item.row_version)) {
-            await tx.rollback();
-            throw new Error(
-              `行版本冲突：${tableName}(${item.pk}) 当前版本 v${actualVer} 与操作提交后版本 v${item.row_version} 不一致，请先撤回更新的后续操作。`,
-            );
+            const chainedOk =
+              hasNewerUndoOp &&
+              rowMatchesAfterSnapshot(
+                tableName,
+                curRow,
+                findAfterSnapshotRow(orig, tableName, item.pk),
+              );
+            if (!chainedOk) {
+              await tx.rollback();
+              throw new Error(
+                `行版本冲突：${tableName}(${item.pk}) 当前版本 v${actualVer} 与操作提交后版本 v${item.row_version} 不一致，请先撤回更新的后续操作。`,
+              );
+            }
           }
         }
       }
@@ -2701,6 +2866,151 @@ export function createBrowserDemoClient(
     });
   }
 
+  async function evaluateUndoEligibilityForRows(
+    rawRows: ReadonlyArray<RawProvRow>,
+  ): Promise<Map<string, { is_undone: boolean; can_undo: boolean; undo_state: NetOpsUndoState }>> {
+    const result = new Map<
+      string,
+      { is_undone: boolean; can_undo: boolean; undo_state: NetOpsUndoState }
+    >();
+    if (rawRows.length === 0) return result;
+
+    let lastBarrierSeq = 0;
+    let latestUndoSeq = 0;
+    const undoneTargets = new Set<string>();
+
+    for (const row of rawRows) {
+      const seq = Number(row.seq_id);
+      if (row.status === 'COMMITTED' && row.undoes_op_id) {
+        undoneTargets.add(row.undoes_op_id);
+      }
+      if (row.status === 'COMMITTED' && NETOPS_BARRIER_TYPES.has(row.action_type) && seq > lastBarrierSeq) {
+        lastBarrierSeq = seq;
+      }
+    }
+    for (const row of rawRows) {
+      const seq = Number(row.seq_id);
+      if (
+        seq > lastBarrierSeq &&
+        row.status === 'COMMITTED' &&
+        row.action_type === 'undo_operation' &&
+        seq > latestUndoSeq
+      ) {
+        latestUndoSeq = seq;
+      }
+    }
+
+    const activeUndoables = rawRows
+      .filter(
+        (r) =>
+          Number(r.seq_id) > lastBarrierSeq &&
+          r.status === 'COMMITTED' &&
+          NETOPS_UNDOABLE_TYPES.has(r.action_type) &&
+          !undoneTargets.has(r.op_id),
+      )
+      .map((r) => ({ row: r, seq: Number(r.seq_id), keys: collectTrackedEntityKeys(r) }));
+
+    const liveTables = new Map<string, Map<string, Record<string, unknown>>>();
+    const tablesToFetch = new Set<string>();
+    for (const item of activeUndoables) {
+      const hasNewerOverlap = activeUndoables.some((other) => {
+        if (other.seq <= item.seq) return false;
+        for (const k of item.keys) {
+          if (other.keys.has(k)) return true;
+        }
+        return false;
+      });
+      if (!hasNewerOverlap) {
+        for (const tableName of Object.keys(item.row.entity_versions_after ?? {})) {
+          if (TABLE_PK_MAP[tableName]) tablesToFetch.add(tableName);
+        }
+      }
+    }
+
+    await Promise.all(
+      Array.from(tablesToFetch).map(async (tableName) => {
+        const pkCol = TABLE_PK_MAP[tableName];
+        if (!pkCol) return;
+        const res = await pg.query<Record<string, unknown>>(`SELECT * FROM ${tableName}`);
+        const byPk = new Map<string, Record<string, unknown>>();
+        for (const r of res.rows) {
+          byPk.set(String(r[pkCol]), r);
+        }
+        liveTables.set(tableName, byPk);
+      }),
+    );
+
+    for (const row of rawRows) {
+      const isUndone = undoneTargets.has(row.op_id);
+      if (row.status !== 'COMMITTED' || !NETOPS_UNDOABLE_TYPES.has(row.action_type)) {
+        result.set(row.op_id, { is_undone: isUndone, can_undo: false, undo_state: 'not_undoable' });
+        continue;
+      }
+      if (isUndone) {
+        result.set(row.op_id, { is_undone: true, can_undo: false, undo_state: 'undone' });
+        continue;
+      }
+      const seq = Number(row.seq_id);
+      if (seq <= lastBarrierSeq) {
+        result.set(row.op_id, { is_undone: false, can_undo: false, undo_state: 'superseded' });
+        continue;
+      }
+
+      const myKeys = collectTrackedEntityKeys(row);
+      const blockedByNewer = activeUndoables.some((other) => {
+        if (other.seq <= seq) return false;
+        for (const k of myKeys) {
+          if (other.keys.has(k)) return true;
+        }
+        return false;
+      });
+      if (blockedByNewer) {
+        result.set(row.op_id, {
+          is_undone: false,
+          can_undo: false,
+          undo_state: 'blocked_by_newer',
+        });
+        continue;
+      }
+
+      const hasNewerUndoOp = latestUndoSeq > seq;
+      let allMatch = true;
+      for (const [tableName, items] of Object.entries(row.entity_versions_after ?? {})) {
+        if (!Array.isArray(items) || !TABLE_PK_MAP[tableName]) continue;
+        const tableMap = liveTables.get(tableName);
+        for (const item of items) {
+          const liveRow = tableMap?.get(String(item.pk));
+          if (!liveRow) {
+            allMatch = false;
+            break;
+          }
+          const exactRv = Number(liveRow.row_version) === Number(item.row_version);
+          const chainedMatch =
+            !exactRv &&
+            hasNewerUndoOp &&
+            rowMatchesAfterSnapshot(
+              tableName,
+              liveRow,
+              findAfterSnapshotRow(row, tableName, item.pk),
+            );
+          if (!exactRv && !chainedMatch) {
+            allMatch = false;
+            break;
+          }
+        }
+        if (!allMatch) break;
+      }
+
+      result.set(row.op_id, {
+        is_undone: false,
+        can_undo: allMatch,
+        undo_state: allMatch ? 'ready' : 'superseded',
+      });
+    }
+
+    return result;
+  }
+
   // ---------------------------------------------------------------------------
   // PROV-O Audit Chain Query
   // ---------------------------------------------------------------------------
@@ -2709,25 +3019,19 @@ export function createBrowserDemoClient(
     const chain = await verifyProvChainFromDb();
     throwIfAborted(signal);
 
-    const undoneTargets = new Set<string>();
-    for (const row of chain.rawRows) {
-      if (row.undoes_op_id && row.status === 'COMMITTED') {
-        undoneTargets.add(row.undoes_op_id);
-      }
-    }
+    const eligibility = await evaluateUndoEligibilityForRows(chain.rawRows);
+    throwIfAborted(signal);
 
     const operations: ProvOperation[] = [...chain.rawRows]
       .reverse()
       .slice(0, 100)
       .map((row) => {
-        const isUndone = undoneTargets.has(row.op_id);
-        const canUndo =
-          row.status === 'COMMITTED' &&
-          !isUndone &&
-          (row.action_type === 'reroute_traffic_backup' ||
-            row.action_type === 'isolate_network_link' ||
-            row.action_type === 'rollback_change_request');
-        return rowToProvOperation(row, { is_undone: isUndone, can_undo: canUndo });
+        const meta = eligibility.get(row.op_id) ?? {
+          is_undone: false,
+          can_undo: false,
+          undo_state: 'not_undoable' as NetOpsUndoState,
+        };
+        return rowToProvOperation(row, meta);
       });
 
     return {

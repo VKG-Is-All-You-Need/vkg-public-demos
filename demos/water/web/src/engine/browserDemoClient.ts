@@ -58,6 +58,7 @@ import type {
   Valve,
   WaterNode,
   WaterPipe,
+  WaterRollbackState,
   WorkOrder,
 } from '../types';
 import {
@@ -420,6 +421,34 @@ const STORMWATER_DRAIN_SEEDS = [
   ['DRAIN-05', '城东科创河岸排水井 #05', 'ZONE-EAST', 85.4, 120.0, 'WARNING', 44.1, 1060.0, 470.0],
   ['DRAIN-06', '城北妇幼院门前排水井 #06', 'ZONE-NORTH', 58.6, 120.0, 'NORMAL', 29.0, 825.0, 815.0],
 ] as const;
+
+const WATER_REVERSIBLE_TYPES = new Set([
+  'close_valves',
+  'adjust_pump_boost',
+  'dispatch_repair_crew',
+  'emergency_bundle',
+]);
+
+const WATER_BARRIER_TYPES = new Set(['demo_reset', 'inject_burst', 'seed_baseline']);
+
+interface WaterAfterStateShape {
+  valves?: Record<string, { status: string; row_version: number }>;
+  pumps?: Record<string, { status: string; speed_multiplier: number; row_version: number }>;
+  crews?: Record<string, { status: string; assigned_order_id: string | null; row_version: number }>;
+  work_orders?: Array<{ order_id: string; row_version: number }>;
+}
+
+function collectWaterEntityKeys(afterState: Record<string, unknown> | undefined): Set<string> {
+  const keys = new Set<string>();
+  const s = (afterState ?? {}) as WaterAfterStateShape;
+  for (const vid of Object.keys(s.valves ?? {})) keys.add(`valve:${vid}`);
+  for (const pid of Object.keys(s.pumps ?? {})) keys.add(`pump:${pid}`);
+  for (const cid of Object.keys(s.crews ?? {})) keys.add(`crew:${cid}`);
+  for (const wo of s.work_orders ?? []) {
+    if (wo?.order_id) keys.add(`wo:${wo.order_id}`);
+  }
+  return keys;
+}
 
 type SqlExecutor = Pick<PgRuntime, 'query'> | Pick<PgTransaction, 'query'>;
 
@@ -2342,6 +2371,198 @@ export class BrowserDemoClient {
       signal,
     });
 
+  private computeWaterRollbackStates = async (
+    exec: SqlExecutor,
+    rowsAsc: ReadonlyArray<{
+      seq_no: number | string;
+      op_id: string;
+      action_type: string;
+      after_state: Record<string, unknown>;
+      shacl_conforms: boolean;
+      is_rolled_back: boolean;
+    }>,
+  ): Promise<Map<string, { reversible: boolean; rollback_state: WaterRollbackState }>> => {
+    const result = new Map<string, { reversible: boolean; rollback_state: WaterRollbackState }>();
+    if (rowsAsc.length === 0) return result;
+
+    let lastBarrierSeq = 0;
+    for (const r of rowsAsc) {
+      const seq = Number(r.seq_no);
+      if (WATER_BARRIER_TYPES.has(r.action_type) && seq > lastBarrierSeq) {
+        lastBarrierSeq = seq;
+      }
+    }
+
+    let latestRollbackSeq = 0;
+    for (const r of rowsAsc) {
+      const seq = Number(r.seq_no);
+      if (seq > lastBarrierSeq && r.action_type === 'rollback' && seq > latestRollbackSeq) {
+        latestRollbackSeq = seq;
+      }
+    }
+
+    const activeOps = rowsAsc
+      .filter(
+        (r) =>
+          Number(r.seq_no) > lastBarrierSeq &&
+          WATER_REVERSIBLE_TYPES.has(r.action_type) &&
+          Boolean(r.shacl_conforms) &&
+          !Boolean(r.is_rolled_back),
+      )
+      .map((r) => ({
+        seq: Number(r.seq_no),
+        op_id: r.op_id,
+        keys: collectWaterEntityKeys(r.after_state),
+      }));
+
+    const [valveRes, pumpRes, crewRes, woRes] = await Promise.all([
+      exec.query<{ valve_id: string; status: string; row_version: number }>(
+        `SELECT valve_id, status, row_version FROM gis.valves`,
+      ),
+      exec.query<{
+        pump_id: string;
+        status: string;
+        speed_multiplier: number;
+        row_version: number;
+      }>(`SELECT pump_id, status, speed_multiplier, row_version FROM gis.pumps`),
+      exec.query<{
+        crew_id: string;
+        status: string;
+        assigned_order_id: string | null;
+        row_version: number;
+      }>(`SELECT crew_id, status, assigned_order_id, row_version FROM ops.repair_crews`),
+      exec.query<{ order_id: string; status: string }>(
+        `SELECT order_id, status FROM ops.work_orders`,
+      ),
+    ]);
+
+    const valveMap = new Map(
+      valveRes.rows.map((v) => [
+        v.valve_id,
+        { status: v.status, row_version: Number(v.row_version) },
+      ]),
+    );
+    const pumpMap = new Map(
+      pumpRes.rows.map((p) => [
+        p.pump_id,
+        {
+          status: p.status,
+          speed_multiplier: Number(p.speed_multiplier),
+          row_version: Number(p.row_version),
+        },
+      ]),
+    );
+    const crewMap = new Map(
+      crewRes.rows.map((c) => [
+        c.crew_id,
+        {
+          status: c.status,
+          assigned_order_id: c.assigned_order_id ?? null,
+          row_version: Number(c.row_version),
+        },
+      ]),
+    );
+    const woMap = new Map(woRes.rows.map((w) => [w.order_id, w.status]));
+
+    for (const r of rowsAsc) {
+      if (!WATER_REVERSIBLE_TYPES.has(r.action_type) || !Boolean(r.shacl_conforms)) {
+        result.set(r.op_id, { reversible: false, rollback_state: 'not_rollbackable' });
+        continue;
+      }
+      if (Boolean(r.is_rolled_back)) {
+        result.set(r.op_id, { reversible: false, rollback_state: 'rolled_back' });
+        continue;
+      }
+      const seq = Number(r.seq_no);
+      if (seq <= lastBarrierSeq) {
+        result.set(r.op_id, { reversible: false, rollback_state: 'superseded' });
+        continue;
+      }
+
+      const myKeys = collectWaterEntityKeys(r.after_state);
+      const hasNewerOverlap = activeOps.some((other) => {
+        if (other.seq <= seq) return false;
+        for (const k of myKeys) {
+          if (other.keys.has(k)) return true;
+        }
+        return false;
+      });
+      if (hasNewerOverlap) {
+        result.set(r.op_id, { reversible: false, rollback_state: 'blocked_by_newer' });
+        continue;
+      }
+
+      const hasNewerRb = latestRollbackSeq > seq;
+      const afterState = (r.after_state ?? {}) as WaterAfterStateShape;
+      let ok = true;
+
+      for (const [vid, exp] of Object.entries(afterState.valves ?? {})) {
+        const cur = valveMap.get(vid);
+        if (
+          !cur ||
+          (cur.row_version !== Number(exp.row_version) &&
+            !(hasNewerRb && cur.status === exp.status))
+        ) {
+          ok = false;
+          break;
+        }
+      }
+
+      if (ok) {
+        for (const [pid, exp] of Object.entries(afterState.pumps ?? {})) {
+          const cur = pumpMap.get(pid);
+          if (
+            !cur ||
+            (cur.row_version !== Number(exp.row_version) &&
+              !(
+                hasNewerRb &&
+                cur.status === exp.status &&
+                Math.abs(cur.speed_multiplier - Number(exp.speed_multiplier)) < 1e-6
+              ))
+          ) {
+            ok = false;
+            break;
+          }
+        }
+      }
+
+      if (ok) {
+        for (const [cid, exp] of Object.entries(afterState.crews ?? {})) {
+          const cur = crewMap.get(cid);
+          if (
+            !cur ||
+            (cur.row_version !== Number(exp.row_version) &&
+              !(
+                hasNewerRb &&
+                cur.status === exp.status &&
+                cur.assigned_order_id === (exp.assigned_order_id ?? null)
+              ))
+          ) {
+            ok = false;
+            break;
+          }
+        }
+      }
+
+      if (ok) {
+        for (const wo of afterState.work_orders ?? []) {
+          const status = woMap.get(wo.order_id);
+          if (!status || status === 'CANCELLED') {
+            ok = false;
+            break;
+          }
+        }
+      }
+
+      result.set(r.op_id, {
+        reversible: ok,
+        rollback_state: ok ? 'ready' : 'superseded',
+      });
+    }
+
+    return result;
+  };
+
   auditOperations = async (signal?: AbortSignal): Promise<AuditResponse> => {
     await this.ensureInitialized();
     throwIfAborted(signal);
@@ -2354,35 +2575,36 @@ export class BrowserDemoClient {
                 prov_status, prov_summary, semantic_version, prov_timestamp,
                 prov_shacl_report, prov_metadata
          FROM audit.prov_operations
-         ORDER BY seq_no DESC
-         LIMIT 50`,
+         ORDER BY seq_no ASC`,
       );
-      const reversibleTypes = new Set([
-        'close_valves',
-        'adjust_pump_boost',
-        'dispatch_repair_crew',
-        'emergency_bundle',
-      ]);
-      const operations: ProvOperation[] = res.rows.map((r) => ({
-        op_id: r.op_id,
-        seq_no: Number(r.seq_no),
-        action_type: r.action_type,
-        actor: r.actor,
-        target_entities: r.target_entities ?? {},
-        before_state: r.before_state ?? {},
-        after_state: r.after_state ?? {},
-        shacl_conforms: Boolean(r.shacl_conforms),
-        shacl_report: r.shacl_report ?? {},
-        rolled_back_of: r.rolled_back_of,
-        is_rolled_back: Boolean(r.is_rolled_back),
-        prev_hash: r.prev_hash,
-        op_hash: r.op_hash,
-        created_at: r.prov_timestamp || toIsoString(r.created_at),
-        reversible:
-          reversibleTypes.has(r.action_type) &&
-          Boolean(r.shacl_conforms) &&
-          !Boolean(r.is_rolled_back),
-      }));
+      const rbStates = await this.computeWaterRollbackStates(this.pg, res.rows);
+      const operations: ProvOperation[] = [...res.rows]
+        .reverse()
+        .slice(0, 50)
+        .map((r) => {
+          const meta = rbStates.get(r.op_id) ?? {
+            reversible: false,
+            rollback_state: 'not_rollbackable' as WaterRollbackState,
+          };
+          return {
+            op_id: r.op_id,
+            seq_no: Number(r.seq_no),
+            action_type: r.action_type,
+            actor: r.actor,
+            target_entities: r.target_entities ?? {},
+            before_state: r.before_state ?? {},
+            after_state: r.after_state ?? {},
+            shacl_conforms: Boolean(r.shacl_conforms),
+            shacl_report: r.shacl_report ?? {},
+            rolled_back_of: r.rolled_back_of,
+            is_rolled_back: Boolean(r.is_rolled_back),
+            prev_hash: r.prev_hash,
+            op_hash: r.op_hash,
+            created_at: r.prov_timestamp || toIsoString(r.created_at),
+            reversible: meta.reversible,
+            rollback_state: meta.rollback_state,
+          };
+        });
       return { chain, operations };
     });
   };
@@ -2397,6 +2619,7 @@ export class BrowserDemoClient {
 
     return this.pg.runTransaction(async (tx) => {
       const origRes = await tx.query<{
+        seq_no: number | string;
         op_id: string;
         action_type: string;
         before_state: {
@@ -2406,16 +2629,11 @@ export class BrowserDemoClient {
           pipe_status?: Record<string, { status: string; row_version: number }>;
           leak_status?: Record<string, string>;
         };
-        after_state: {
-          valves?: Record<string, { status: string; row_version: number }>;
-          pumps?: Record<string, { status: string; speed_multiplier: number; row_version: number }>;
-          crews?: Record<string, { status: string; assigned_order_id: string | null; row_version: number }>;
-          work_orders?: Array<{ order_id: string; row_version: number }>;
-        };
+        after_state: WaterAfterStateShape;
         shacl_conforms: boolean;
         is_rolled_back: boolean;
       }>(
-        `SELECT op_id, action_type, before_state, after_state, shacl_conforms, is_rolled_back
+        `SELECT seq_no, op_id, action_type, before_state, after_state, shacl_conforms, is_rolled_back
          FROM audit.prov_operations
          WHERE op_id = $1
          FOR UPDATE`,
@@ -2431,16 +2649,65 @@ export class BrowserDemoClient {
       if (!orig.shacl_conforms) {
         throw new Error(`Operation ${op_id} was rejected and never committed`);
       }
-      if (
-        !['close_valves', 'adjust_pump_boost', 'dispatch_repair_crew', 'emergency_bundle'].includes(
-          orig.action_type,
-        )
-      ) {
+      if (!WATER_REVERSIBLE_TYPES.has(orig.action_type)) {
         throw new Error(`Operation type ${orig.action_type} does not support rollback`);
+      }
+
+      const allAuditRes = await tx.query<{
+        seq_no: number | string;
+        op_id: string;
+        action_type: string;
+        after_state: Record<string, unknown>;
+        shacl_conforms: boolean;
+        is_rolled_back: boolean;
+      }>(
+        `SELECT seq_no, op_id, action_type, after_state, shacl_conforms, is_rolled_back
+         FROM audit.prov_operations
+         ORDER BY seq_no ASC`,
+      );
+      let lastBarrierSeq = 0;
+      for (const r of allAuditRes.rows) {
+        const seq = Number(r.seq_no);
+        if (WATER_BARRIER_TYPES.has(r.action_type) && seq > lastBarrierSeq) {
+          lastBarrierSeq = seq;
+        }
+      }
+      const origSeq = Number(orig.seq_no);
+      if (origSeq <= lastBarrierSeq) {
+        throw new Error(
+          `Row version conflict: operation ${op_id} was superseded by a subsequent reset or burst injection`,
+        );
       }
 
       const beforeState = orig.before_state ?? {};
       const afterState = orig.after_state ?? {};
+      const origKeys = collectWaterEntityKeys(afterState as Record<string, unknown>);
+      for (const r of allAuditRes.rows) {
+        const seq = Number(r.seq_no);
+        if (
+          seq > origSeq &&
+          seq > lastBarrierSeq &&
+          WATER_REVERSIBLE_TYPES.has(r.action_type) &&
+          Boolean(r.shacl_conforms) &&
+          !Boolean(r.is_rolled_back)
+        ) {
+          const otherKeys = collectWaterEntityKeys(r.after_state);
+          for (const k of origKeys) {
+            if (otherKeys.has(k)) {
+              throw new Error(
+                `Row version conflict: newer operation ${r.op_id} modified ${k}; roll back newer operations first`,
+              );
+            }
+          }
+        }
+      }
+      const hasNewerRb = allAuditRes.rows.some(
+        (r) =>
+          Number(r.seq_no) > origSeq &&
+          Number(r.seq_no) > lastBarrierSeq &&
+          r.action_type === 'rollback',
+      );
+
       const restoredSummary: {
         valves: Record<string, { status: string; row_version: number }>;
         pumps: Record<string, { status: string; speed_multiplier: number; row_version: number }>;
@@ -2450,14 +2717,16 @@ export class BrowserDemoClient {
         min_junction_pressure_m?: number;
       } = { valves: {}, pumps: {}, crews: {}, work_orders: [] };
 
-      // 1. Restore valves with strict row_version check
+      // 1. Restore valves with optimistic row_version check (or LIFO post-rollback state match)
       for (const [vid, expectedAfter] of Object.entries(afterState.valves ?? {})) {
         const curVRes = await tx.query<{ status: string; row_version: number }>(
           `SELECT status, row_version FROM gis.valves WHERE valve_id = $1 FOR UPDATE`,
           [vid],
         );
         const curV = curVRes.rows[0];
-        if (!curV || Number(curV.row_version) !== Number(expectedAfter.row_version)) {
+        const exactRv = curV && Number(curV.row_version) === Number(expectedAfter.row_version);
+        const chainedOk = Boolean(curV && hasNewerRb && curV.status === expectedAfter.status);
+        if (!exactRv && !chainedOk) {
           throw new Error(
             `Row version conflict on valve ${vid}: expected v${expectedAfter.row_version}, found v${curV?.row_version}`,
           );
@@ -2481,7 +2750,7 @@ export class BrowserDemoClient {
         );
       }
 
-      // 2. Restore pumps with strict row_version check
+      // 2. Restore pumps with optimistic row_version check (or LIFO post-rollback state match)
       for (const [pid, expectedAfter] of Object.entries(afterState.pumps ?? {})) {
         const curPRes = await tx.query<{
           status: string;
@@ -2492,7 +2761,14 @@ export class BrowserDemoClient {
           [pid],
         );
         const curP = curPRes.rows[0];
-        if (!curP || Number(curP.row_version) !== Number(expectedAfter.row_version)) {
+        const exactRv = curP && Number(curP.row_version) === Number(expectedAfter.row_version);
+        const chainedOk = Boolean(
+          curP &&
+            hasNewerRb &&
+            curP.status === expectedAfter.status &&
+            Math.abs(Number(curP.speed_multiplier) - Number(expectedAfter.speed_multiplier)) < 1e-6,
+        );
+        if (!exactRv && !chainedOk) {
           throw new Error(
             `Row version conflict on pump ${pid}: expected v${expectedAfter.row_version}, found v${curP?.row_version}`,
           );
@@ -2516,7 +2792,7 @@ export class BrowserDemoClient {
         };
       }
 
-      // 3. Restore crews & cancel work orders with strict row_version check
+      // 3. Restore crews & cancel work orders with optimistic row_version check (or LIFO match)
       for (const [cid, expectedAfter] of Object.entries(afterState.crews ?? {})) {
         const curCRes = await tx.query<{
           status: string;
@@ -2527,7 +2803,14 @@ export class BrowserDemoClient {
           [cid],
         );
         const curC = curCRes.rows[0];
-        if (!curC || Number(curC.row_version) !== Number(expectedAfter.row_version)) {
+        const exactRv = curC && Number(curC.row_version) === Number(expectedAfter.row_version);
+        const chainedOk = Boolean(
+          curC &&
+            hasNewerRb &&
+            curC.status === expectedAfter.status &&
+            (curC.assigned_order_id ?? null) === (expectedAfter.assigned_order_id ?? null),
+        );
+        if (!exactRv && !chainedOk) {
           throw new Error(
             `Row version conflict on crew ${cid}: expected v${expectedAfter.row_version}, found v${curC?.row_version}`,
           );

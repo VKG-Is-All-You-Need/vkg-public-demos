@@ -1,9 +1,10 @@
+import { useEffect, useRef } from 'react';
 import { CheckCircle2, ChevronRight, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react';
 import type { RuntimeMode } from '../api';
 import type { GridMessageKey } from '../i18n/dict';
 import { formatProvSummary, formatRuntimeError } from '../i18n/domain';
 import { useLocale } from '../i18n/useLocale';
-import type { AuditResponse, GridSnapshot } from '../types';
+import type { AuditResponse, GridSnapshot, ProvRecord } from '../types';
 
 interface Props {
   audit: AuditResponse | null;
@@ -34,9 +35,28 @@ export function AuditDrawer({
   const isBrowserMode = runtimeMode === 'browser';
   const chain = audit?.chain;
   const ops = audit?.operations ?? [];
+  const lastResetSeq = ops.reduce(
+    (max, op) =>
+      (op.status === 'RESET' || op.action_type === 'demo_reset') && op.seq_id > max ? op.seq_id : max,
+    0,
+  );
+  const isOpRollbackable = (op: ProvRecord): boolean => {
+    if (typeof op.can_rollback === 'boolean') return op.can_rollback;
+    return op.status === 'COMMITTED' && !op.rolled_back && op.seq_id > lastResetSeq;
+  };
+  const primaryOp = primaryRollbackOpId ? ops.find((op) => op.op_id === primaryRollbackOpId) : undefined;
   const fallbackRollbackOpId =
-    primaryRollbackOpId ?? ops.find((op) => op.status === 'COMMITTED' && !op.rolled_back)?.op_id ?? null;
+    (primaryOp && isOpRollbackable(primaryOp) ? primaryOp.op_id : null) ??
+    ops.find(isOpRollbackable)?.op_id ??
+    null;
   const displayError = formatRuntimeError(error, locale);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (displayError) {
+      errorBannerRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [displayError]);
 
   return (
     <div className="drawer-pane">
@@ -76,14 +96,23 @@ export function AuditDrawer({
         </div>
       )}
 
-      {displayError && <div className="alert-banner alert-danger">{displayError}</div>}
+      {displayError && (
+        <div ref={errorBannerRef} className="alert-banner alert-danger">
+          {displayError}
+        </div>
+      )}
 
       <div className="prov-list">
         {ops.length === 0 ? (
           <div className="empty-state">{t('audit.empty')}</div>
         ) : (
           ops.map((op) => {
-            const canRollback = op.status === 'COMMITTED' && !op.rolled_back;
+            const canRollback = isOpRollbackable(op);
+            const isBlockedByNewer = !canRollback && op.rollback_state === 'blocked_by_newer';
+            const isSuperseded =
+              !canRollback &&
+              (op.rollback_state === 'superseded' ||
+                (op.status === 'COMMITTED' && !op.rolled_back && op.seq_id <= lastResetSeq));
             const actionKey = `audit.action.${op.action_type}` as GridMessageKey;
             const translatedAction = t(actionKey);
             const actionTitle = translatedAction !== actionKey ? translatedAction : op.action_type;
@@ -107,7 +136,7 @@ export function AuditDrawer({
                     className={`status-pill ${
                       op.status === 'ROLLED_BACK'
                         ? 'pill-amber'
-                        : op.status === 'RESET' || op.rolled_back
+                        : op.status === 'RESET' || op.rolled_back || isSuperseded || isBlockedByNewer
                           ? 'pill-neutral'
                           : 'pill-emerald'
                     }`}
@@ -120,7 +149,11 @@ export function AuditDrawer({
                           ? t('audit.statusReset')
                           : op.rolled_back
                             ? t('audit.statusReverted')
-                            : t('audit.statusCommitted')}
+                            : isBlockedByNewer
+                              ? t('audit.statusBlockedByNewer')
+                              : isSuperseded
+                                ? t('audit.statusSuperseded')
+                                : t('audit.statusCommitted')}
                   </span>
                 </div>
 

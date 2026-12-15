@@ -222,6 +222,13 @@ export interface ActionResponse {
   receipt_params?: Record<string, string | number | boolean>;
 }
 
+export type NetOpsUndoState =
+  | 'ready'
+  | 'blocked_by_newer'
+  | 'superseded'
+  | 'undone'
+  | 'not_undoable';
+
 export interface ProvOperation {
   seq_id: number;
   op_id: string;
@@ -241,6 +248,7 @@ export interface ProvOperation {
   created_at: string;
   is_undone?: boolean;
   can_undo?: boolean;
+  undo_state?: NetOpsUndoState;
 }
 
 export interface AuditResponse {

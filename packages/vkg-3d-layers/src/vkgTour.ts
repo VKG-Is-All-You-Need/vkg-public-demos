@@ -500,16 +500,23 @@ export function createTourController(options: VkgTourOptions): VkgTourController
           return;
         }
 
+        let keepActionable = false;
         if (patch && typeof patch === 'object') {
           runtimePatches = [...runtimePatches, patch];
           const resolved = resolveEffectiveRuntimePatch();
           measuredMs = resolved?.measuredMs ?? patch.measuredMs ?? Date.now() - actionStartMs;
+          keepActionable = Boolean(patch.keepActionable);
         } else {
           measuredMs = Date.now() - actionStartMs;
         }
 
-        actionState = 'done';
-        actionError = null;
+        if (keepActionable && !autoDemo) {
+          actionState = isGuidedStep(step) ? 'guiding' : 'idle';
+          actionError = null;
+        } else {
+          actionState = 'done';
+          actionError = null;
+        }
 
         if (autoDemo) {
           beginPostActionHold(step, actionEpoch);

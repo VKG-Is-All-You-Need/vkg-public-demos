@@ -436,4 +436,71 @@ fact:WarnOnlyShape
     ac.abort();
     await expect(client.overview(ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
   });
+
+  it('supports LIFO chained rollback on overlapping spare-part ops and marks post-reset/shock ops superseded', async () => {
+    const engine = await makeEngine();
+    const client = new BrowserDemoClient(engine);
+    await client.injectShock('CNC-02');
+
+    const reroute1 = await client.runKineticAction('reroute-order', {
+      order_id: 'ORD-2026-8801',
+      target_asset_id: 'WELD-01',
+    });
+    const op1 = await client.runKineticAction('reserve-part', { part_sku: 'BRG-7014C-P4', qty: 1 });
+    const op2 = await client.runKineticAction('schedule-maintenance', {
+      asset_id: 'CNC-02',
+      technician_id: 'TECH-01',
+      part_sku: 'BRG-7014C-P4',
+      part_qty: 1,
+    });
+    expect(reroute1.ok && op1.ok && op2.ok).toBe(true);
+
+    const findOp = (ops: Awaited<ReturnType<typeof client.auditOperations>>['operations'], id: string) =>
+      ops.find((o) => o.op_id === id);
+
+    const audit0 = await client.auditOperations();
+    expect(findOp(audit0.operations, op1.op_id!)?.can_rollback).toBe(false);
+    expect(findOp(audit0.operations, op1.op_id!)?.rollback_state).toBe('blocked_by_newer');
+    expect(findOp(audit0.operations, op2.op_id!)?.can_rollback).toBe(true);
+    expect(findOp(audit0.operations, op2.op_id!)?.rollback_state).toBe('ready');
+
+    // Out-of-order rollback fails with 409
+    await expect(client.rollbackOperation(op1.op_id!)).rejects.toMatchObject({ status: 409 });
+
+    // LIFO rollback of op2 -> unlocks op1 on BRG-7014C-P4
+    await client.rollbackOperation(op2.op_id!);
+    const audit1 = await client.auditOperations();
+    expect(findOp(audit1.operations, op1.op_id!)?.can_rollback).toBe(true);
+    expect(findOp(audit1.operations, op1.op_id!)?.rollback_state).toBe('ready');
+
+    await client.rollbackOperation(op1.op_id!);
+    const ov = await client.overview();
+    expect(ov.spare_parts.find((p) => p.part_sku === 'BRG-7014C-P4')?.reserved_qty).toBe(0);
+
+    // demoReset supersedes prior committed operations
+    const op3 = await client.runKineticAction('reserve-part', { part_sku: 'BRG-7014C-P4', qty: 1 });
+    await client.demoReset('v1.0');
+    const auditReset = await client.auditOperations();
+    expect(findOp(auditReset.operations, op3.op_id!)?.can_rollback).toBe(false);
+    expect(findOp(auditReset.operations, op3.op_id!)?.rollback_state).toBe('superseded');
+    await expect(client.rollbackOperation(op3.op_id!)).rejects.toMatchObject({ status: 409 });
+
+    // injectShock mutates asset & health row_version and supersedes un-rolled-back maintenance op
+    await client.injectShock('CNC-02');
+    const reroute2 = await client.runKineticAction('reroute-order', {
+      order_id: 'ORD-2026-8801',
+      target_asset_id: 'WELD-01',
+    });
+    const op4 = await client.runKineticAction('schedule-maintenance', {
+      asset_id: 'CNC-02',
+      technician_id: 'TECH-01',
+      part_sku: 'BRG-7014C-P4',
+      part_qty: 1,
+    });
+    expect(reroute2.ok && op4.ok).toBe(true);
+    await client.injectShock('CNC-02');
+    const auditShock = await client.auditOperations();
+    expect(findOp(auditShock.operations, op4.op_id!)?.can_rollback).toBe(false);
+    expect(findOp(auditShock.operations, op4.op_id!)?.rollback_state).toBe('superseded');
+  });
 });

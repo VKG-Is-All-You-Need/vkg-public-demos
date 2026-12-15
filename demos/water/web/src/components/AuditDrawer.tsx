@@ -70,6 +70,12 @@ export const AuditDrawer: React.FC<Props> = ({
                   {op.is_rolled_back && (
                     <span className="tag tag-warn">{t('audit.rolledBackTag')}</span>
                   )}
+                  {!op.reversible && !op.is_rolled_back && op.rollback_state === 'blocked_by_newer' && (
+                    <span className="tag">{t('audit.blockedByNewerTag')}</span>
+                  )}
+                  {!op.reversible && !op.is_rolled_back && op.rollback_state === 'superseded' && (
+                    <span className="tag">{t('audit.supersededTag')}</span>
+                  )}
                   {op.rolled_back_of && (
                     <span className="tag tag-storm">
                       {t('audit.rollbackOfTag', { opId: op.rolled_back_of })}

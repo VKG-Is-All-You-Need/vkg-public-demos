@@ -42,6 +42,7 @@ import type {
   EvolutionStatus,
   EvolutionSwitchResponse,
   FactoryAsset,
+  FactoryRollbackState,
   KineticActionResult,
   MaintenanceWorkOrder,
   OverviewResponse,
@@ -87,6 +88,19 @@ export const ROLLBACKABLE_OP_TYPES = new Set([
   'REROUTE_PRODUCTION_ORDER',
   'RESERVE_SPARE_PART',
 ]);
+
+function collectFactoryEntityKeys(afterSnap: Record<string, any> | undefined): Set<string> {
+  const keys = new Set<string>();
+  if (!afterSnap) return keys;
+  if (afterSnap.order?.order_id) keys.add(`order:${String(afterSnap.order.order_id)}`);
+  if (afterSnap.spare_part?.part_sku) keys.add(`part:${String(afterSnap.spare_part.part_sku)}`);
+  if (afterSnap.asset?.asset_id) keys.add(`asset:${String(afterSnap.asset.asset_id)}`);
+  if (afterSnap.health?.asset_id) keys.add(`health:${String(afterSnap.health.asset_id)}`);
+  if (afterSnap.maintenance_window_created) {
+    keys.add(`wo:${String(afterSnap.maintenance_window_created)}`);
+  }
+  return keys;
+}
 
 const KNOWN_ASSET_IDS = ['CNC-02', 'PRESS-01', 'TURB-01', 'WELD-01', 'FURN-01', 'AGV-01'] as const;
 const ALLOWED_VERSIONS = new Set(['v1.0', 'v1.1']);
@@ -1171,6 +1185,204 @@ export function createFactoryBrowserEngine(
     };
   }
 
+  async function computeFactoryRollbackStates(
+    rowsAsc: ReadonlyArray<{
+      op_id: string;
+      seq_no: number;
+      op_type: string;
+      shacl_conforms: boolean;
+      rolled_back: boolean;
+      after_snapshot: Record<string, any>;
+    }>,
+  ): Promise<Map<string, { can_rollback: boolean; rollback_state: FactoryRollbackState }>> {
+    const result = new Map<string, { can_rollback: boolean; rollback_state: FactoryRollbackState }>();
+    if (rowsAsc.length === 0) return result;
+
+    let lastResetSeq = 0;
+    for (const r of rowsAsc) {
+      if (r.op_type === 'DEMO_RESET' && r.seq_no > lastResetSeq) {
+        lastResetSeq = r.seq_no;
+      }
+    }
+
+    let latestRollbackSeq = 0;
+    for (const r of rowsAsc) {
+      if (r.seq_no > lastResetSeq && r.op_type === 'ROLLBACK' && r.seq_no > latestRollbackSeq) {
+        latestRollbackSeq = r.seq_no;
+      }
+    }
+
+    const activeOps = rowsAsc
+      .filter(
+        (r) =>
+          r.seq_no > lastResetSeq &&
+          ROLLBACKABLE_OP_TYPES.has(r.op_type) &&
+          r.shacl_conforms &&
+          !r.rolled_back,
+      )
+      .map((r) => ({
+        op_id: r.op_id,
+        seq_no: r.seq_no,
+        keys: collectFactoryEntityKeys(r.after_snapshot),
+      }));
+
+    const [orderRes, partRes, assetRes, healthRes, mwRes] = await Promise.all([
+      pg.query<{
+        order_id: string;
+        assigned_asset_id: string;
+        line_id: string;
+        status: string;
+        row_version: number;
+      }>(`SELECT order_id, assigned_asset_id, line_id, status, row_version FROM mes.production_orders`),
+      pg.query<{
+        part_sku: string;
+        stock_qty: number;
+        reserved_qty: number;
+        row_version: number;
+      }>(`SELECT part_sku, stock_qty, reserved_qty, row_version FROM erp.spare_parts`),
+      pg.query<{ asset_id: string; status: string; row_version: number }>(
+        `SELECT asset_id, status, row_version FROM aas.asset_shells`,
+      ),
+      pg.query<{
+        asset_id: string;
+        risk_level: string;
+        shock_active: boolean;
+        row_version: number;
+      }>(`SELECT asset_id, risk_level, shock_active, row_version FROM telemetry.asset_health_latest`),
+      pg.query<{ work_order_id: string }>(`SELECT work_order_id FROM mes.maintenance_windows`),
+    ]);
+
+    const orderMap = new Map(
+      orderRes.rows.map((o) => [
+        o.order_id,
+        {
+          assigned_asset_id: o.assigned_asset_id,
+          line_id: o.line_id,
+          status: o.status,
+          row_version: Number(o.row_version),
+        },
+      ]),
+    );
+    const partMap = new Map(
+      partRes.rows.map((p) => [
+        p.part_sku,
+        {
+          stock_qty: Number(p.stock_qty),
+          reserved_qty: Number(p.reserved_qty),
+          row_version: Number(p.row_version),
+        },
+      ]),
+    );
+    const assetMap = new Map(
+      assetRes.rows.map((a) => [
+        a.asset_id,
+        { status: a.status, row_version: Number(a.row_version) },
+      ]),
+    );
+    const healthMap = new Map(
+      healthRes.rows.map((h) => [
+        h.asset_id,
+        {
+          risk_level: h.risk_level,
+          shock_active: Boolean(h.shock_active),
+          row_version: Number(h.row_version),
+        },
+      ]),
+    );
+    const mwSet = new Set(mwRes.rows.map((m) => m.work_order_id));
+
+    for (const r of rowsAsc) {
+      if (!ROLLBACKABLE_OP_TYPES.has(r.op_type) || !r.shacl_conforms) {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'not_rollbackable' });
+        continue;
+      }
+      if (r.rolled_back) {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'rolled_back' });
+        continue;
+      }
+      if (r.seq_no <= lastResetSeq) {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'superseded' });
+        continue;
+      }
+
+      const myKeys = collectFactoryEntityKeys(r.after_snapshot);
+      const blockedByNewer = activeOps.some((other) => {
+        if (other.seq_no <= r.seq_no) return false;
+        for (const k of myKeys) {
+          if (other.keys.has(k)) return true;
+        }
+        return false;
+      });
+      if (blockedByNewer) {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'blocked_by_newer' });
+        continue;
+      }
+
+      const hasNewerRb = latestRollbackSeq > r.seq_no;
+      const snap = r.after_snapshot ?? {};
+      let ok = true;
+
+      if (ok && snap.order) {
+        const oAfter = snap.order;
+        const cur = orderMap.get(String(oAfter.order_id));
+        const exactRv = cur && cur.row_version === Number(oAfter.row_version);
+        const chainedOk = Boolean(
+          cur &&
+            hasNewerRb &&
+            cur.assigned_asset_id === String(oAfter.assigned_asset_id) &&
+            cur.line_id === String(oAfter.line_id) &&
+            cur.status === String(oAfter.status),
+        );
+        if (!exactRv && !chainedOk) ok = false;
+      }
+
+      if (ok && snap.spare_part) {
+        const pAfter = snap.spare_part;
+        const cur = partMap.get(String(pAfter.part_sku));
+        const exactRv = cur && cur.row_version === Number(pAfter.row_version);
+        const chainedOk = Boolean(
+          cur &&
+            hasNewerRb &&
+            cur.stock_qty === Number(pAfter.stock_qty) &&
+            cur.reserved_qty === Number(pAfter.reserved_qty),
+        );
+        if (!exactRv && !chainedOk) ok = false;
+      }
+
+      if (ok && snap.asset) {
+        const aAfter = snap.asset;
+        const cur = assetMap.get(String(aAfter.asset_id));
+        const exactRv = cur && cur.row_version === Number(aAfter.row_version);
+        const chainedOk = Boolean(cur && hasNewerRb && cur.status === String(aAfter.status));
+        if (!exactRv && !chainedOk) ok = false;
+      }
+
+      if (ok && snap.health) {
+        const hAfter = snap.health;
+        const cur = healthMap.get(String(hAfter.asset_id));
+        const exactRv = cur && cur.row_version === Number(hAfter.row_version);
+        const chainedOk = Boolean(
+          cur &&
+            hasNewerRb &&
+            cur.risk_level === String(hAfter.risk_level) &&
+            cur.shock_active === Boolean(hAfter.shock_active),
+        );
+        if (!exactRv && !chainedOk) ok = false;
+      }
+
+      if (ok && snap.maintenance_window_created) {
+        if (!mwSet.has(String(snap.maintenance_window_created))) ok = false;
+      }
+
+      result.set(r.op_id, {
+        can_rollback: ok,
+        rollback_state: ok ? 'ready' : 'superseded',
+      });
+    }
+
+    return result;
+  }
+
   async function listAuditOperationsInternal(limit = 50): Promise<ProvOperation[]> {
     const res = await pg.query<RawProvRow>(
       `
@@ -1179,13 +1391,11 @@ export function createFactoryBrowserEngine(
              shacl_conforms, shacl_report_json, rolled_back, rollback_of_op_id,
              created_at, prev_hash, op_hash
       FROM audit.prov_operations
-      ORDER BY seq_no DESC
-      LIMIT $1
+      ORDER BY seq_no ASC
       `,
-      [limit],
     );
 
-    return res.rows.map((row) => ({
+    const parsedAsc = res.rows.map((row) => ({
       op_id: String(row.op_id),
       seq_no: Number(row.seq_no),
       op_type: String(row.op_type),
@@ -1203,6 +1413,23 @@ export function createFactoryBrowserEngine(
       prev_hash: String(row.prev_hash),
       op_hash: String(row.op_hash),
     }));
+
+    const states = await computeFactoryRollbackStates(parsedAsc);
+
+    return parsedAsc
+      .reverse()
+      .slice(0, limit)
+      .map((op) => {
+        const meta = states.get(op.op_id) ?? {
+          can_rollback: false,
+          rollback_state: 'not_rollbackable' as FactoryRollbackState,
+        };
+        return {
+          ...op,
+          can_rollback: meta.can_rollback,
+          rollback_state: meta.rollback_state,
+        };
+      });
   }
 
   // ─── Kinetic Actions (Transactional SHACL with failOnWarning: false) ────────
@@ -2277,6 +2504,63 @@ export function createFactoryBrowserEngine(
 
         const beforeSnap = JSON.parse(opRow.before_snapshot_json) as Record<string, any>;
         const afterSnap = JSON.parse(opRow.after_snapshot_json) as Record<string, any>;
+        const allAuditRes = await tx.query<{
+          op_id: string;
+          seq_no: number | string;
+          op_type: string;
+          after_snapshot_json: string;
+          shacl_conforms: boolean;
+          rolled_back: boolean;
+        }>(
+          `SELECT op_id, seq_no, op_type, after_snapshot_json, shacl_conforms, rolled_back
+           FROM audit.prov_operations
+           ORDER BY seq_no ASC`,
+        );
+        let lastResetSeq = 0;
+        for (const r of allAuditRes.rows) {
+          const seq = Number(r.seq_no);
+          if (String(r.op_type) === 'DEMO_RESET' && seq > lastResetSeq) {
+            lastResetSeq = seq;
+          }
+        }
+        const origSeq = Number(opRow.seq_no);
+        if (origSeq <= lastResetSeq) {
+          await tx.rollback();
+          throw makeHttpLikeError(
+            `操作 ${opId} 发生在上一次演练复位之前，已被归档，无法直接撤回`,
+            409,
+          );
+        }
+        const origKeys = collectFactoryEntityKeys(afterSnap);
+        for (const r of allAuditRes.rows) {
+          const seq = Number(r.seq_no);
+          if (
+            seq > origSeq &&
+            seq > lastResetSeq &&
+            ROLLBACKABLE_OP_TYPES.has(String(r.op_type)) &&
+            Boolean(r.shacl_conforms) &&
+            !Boolean(r.rolled_back)
+          ) {
+            const otherAfter = JSON.parse(r.after_snapshot_json) as Record<string, any>;
+            const otherKeys = collectFactoryEntityKeys(otherAfter);
+            for (const k of origKeys) {
+              if (otherKeys.has(k)) {
+                await tx.rollback();
+                throw makeHttpLikeError(
+                  `行版本冲突：存在更新的未撤回操作 ${r.op_id} 修改了 ${k}，请先按倒序撤回`,
+                  409,
+                );
+              }
+            }
+          }
+        }
+        const hasNewerRollback = allAuditRes.rows.some(
+          (r) =>
+            Number(r.seq_no) > origSeq &&
+            Number(r.seq_no) > lastResetSeq &&
+            String(r.op_type) === 'ROLLBACK',
+        );
+
         const restoredState: Record<string, unknown> = {};
 
         if (afterSnap.order) {
@@ -2287,7 +2571,15 @@ export function createFactoryBrowserEngine(
             [oAfter.order_id],
           );
           const current = curRes.rows[0];
-          if (!current || Number(current.row_version) !== Number(oAfter.row_version)) {
+          const exactRv = current && Number(current.row_version) === Number(oAfter.row_version);
+          const chainedOk = Boolean(
+            current &&
+              hasNewerRollback &&
+              String(current.assigned_asset_id) === String(oAfter.assigned_asset_id) &&
+              String(current.line_id) === String(oAfter.line_id) &&
+              String(current.status) === String(oAfter.status),
+          );
+          if (!exactRv && !chainedOk) {
             await tx.rollback();
             throw makeHttpLikeError(
               `订单 ${oAfter.order_id} 行版本冲突（期望 v${oAfter.row_version}，当前 v${current ? current.row_version : 'N/A'}），请先撤回后续依赖操作`,
@@ -2317,7 +2609,14 @@ export function createFactoryBrowserEngine(
             [pAfter.part_sku],
           );
           const current = curRes.rows[0];
-          if (!current || Number(current.row_version) !== Number(pAfter.row_version)) {
+          const exactRv = current && Number(current.row_version) === Number(pAfter.row_version);
+          const chainedOk = Boolean(
+            current &&
+              hasNewerRollback &&
+              Number(current.stock_qty) === Number(pAfter.stock_qty) &&
+              Number(current.reserved_qty) === Number(pAfter.reserved_qty),
+          );
+          if (!exactRv && !chainedOk) {
             await tx.rollback();
             throw makeHttpLikeError(
               `备件 ${pAfter.part_sku} 行版本冲突（期望 v${pAfter.row_version}，当前 v${current ? current.row_version : 'N/A'}），请按倒序撤回`,
@@ -2346,7 +2645,11 @@ export function createFactoryBrowserEngine(
             [aAfter.asset_id],
           );
           const current = curRes.rows[0];
-          if (!current || Number(current.row_version) !== Number(aAfter.row_version)) {
+          const exactRv = current && Number(current.row_version) === Number(aAfter.row_version);
+          const chainedOk = Boolean(
+            current && hasNewerRollback && String(current.status) === String(aAfter.status),
+          );
+          if (!exactRv && !chainedOk) {
             await tx.rollback();
             throw makeHttpLikeError(
               `设备 ${aAfter.asset_id} 行版本冲突（期望 v${aAfter.row_version}，当前 v${current ? current.row_version : 'N/A'}）`,
@@ -2374,7 +2677,14 @@ export function createFactoryBrowserEngine(
             [hAfter.asset_id],
           );
           const current = curRes.rows[0];
-          if (!current || Number(current.row_version) !== Number(hAfter.row_version)) {
+          const exactRv = current && Number(current.row_version) === Number(hAfter.row_version);
+          const chainedOk = Boolean(
+            current &&
+              hasNewerRollback &&
+              String(current.risk_level) === String(hAfter.risk_level) &&
+              Boolean(current.shock_active) === Boolean(hAfter.shock_active),
+          );
+          if (!exactRv && !chainedOk) {
             await tx.rollback();
             throw makeHttpLikeError(
               `遥测状态 ${hAfter.asset_id} 行版本冲突（期望 v${hAfter.row_version}，当前 v${current ? current.row_version : 'N/A'}）`,

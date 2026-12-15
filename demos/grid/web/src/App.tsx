@@ -77,10 +77,27 @@ function findPrimaryRollbackOp(
   snapshot: GridSnapshot | null,
 ): ProvRecord | null {
   const ops = audit?.operations ?? [];
+  if (ops.some((op) => typeof op.can_rollback === 'boolean')) {
+    return ops.find((op) => op.can_rollback === true) ?? null;
+  }
+  let lastResetSeq = 0;
+  for (const op of ops) {
+    if ((op.status === 'RESET' || op.action_type === 'demo_reset') && op.seq_id > lastResetSeq) {
+      lastResetSeq = op.seq_id;
+    }
+  }
   const curSimRv = snapshot?.sim_state?.row_version ?? null;
   for (const op of ops) {
+    if (op.seq_id <= lastResetSeq) continue;
     if (op.status !== 'COMMITTED' || op.rolled_back) continue;
-    if (op.action_type === 'dispatch_maintenance_order') return op;
+    if (op.action_type === 'dispatch_maintenance_order') {
+      const orderId = (op.after_state as { order_id?: string } | undefined)?.order_id;
+      const liveWo = orderId
+        ? snapshot?.work_orders.find((w) => w.order_id === orderId)
+        : undefined;
+      if (liveWo && liveWo.status === 'DISPATCHED') return op;
+      continue;
+    }
     const afterRv = (
       op.after_state as { row_versions?: { sim_state?: number } } | undefined
     )?.row_versions?.sim_state;

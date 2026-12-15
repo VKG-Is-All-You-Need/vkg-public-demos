@@ -34,6 +34,27 @@ FACT = Namespace("https://vkg-demo.industrial/factory#")
 SH = Namespace("http://www.w3.org/ns/shacl#")
 GENESIS_HASH = "0" * 64
 AUDIT_ADVISORY_LOCK_KEY = 19401001
+ROLLBACKABLE_OP_TYPES = {
+    "SCHEDULE_PREVENTIVE_MAINTENANCE",
+    "REROUTE_PRODUCTION_ORDER",
+    "RESERVE_SPARE_PART",
+}
+
+
+def _collect_factory_entity_keys(after_snap: dict[str, Any] | None) -> set[str]:
+    keys: set[str] = set()
+    s = after_snap or {}
+    if isinstance(s.get("order"), dict) and s["order"].get("order_id"):
+        keys.add(f"order:{s['order']['order_id']}")
+    if isinstance(s.get("spare_part"), dict) and s["spare_part"].get("part_sku"):
+        keys.add(f"part:{s['spare_part']['part_sku']}")
+    if isinstance(s.get("asset"), dict) and s["asset"].get("asset_id"):
+        keys.add(f"asset:{s['asset']['asset_id']}")
+    if isinstance(s.get("health"), dict) and s["health"].get("asset_id"):
+        keys.add(f"health:{s['health']['asset_id']}")
+    if s.get("maintenance_window_created"):
+        keys.add(f"wo:{s['maintenance_window_created']}")
+    return keys
 
 
 # ─── Strongly Typed Kinetic Action Schemas ────────────────────────────────────
@@ -763,9 +784,47 @@ def rollback_operation(op_id: str, actor: str = "plant-ops-director") -> dict[st
 
                 before_snap = json.loads(op_row["before_snapshot_json"])
                 after_snap = json.loads(op_row["after_snapshot_json"])
+                cur.execute(
+                    """
+                    SELECT op_id, seq_no, op_type, after_snapshot_json, shacl_conforms, rolled_back
+                    FROM audit.prov_operations
+                    ORDER BY seq_no ASC
+                    """
+                )
+                all_rows = [dict(r) for r in cur.fetchall()]
+                last_reset_seq = 0
+                for r in all_rows:
+                    seq = int(r["seq_no"])
+                    if r["op_type"] == "DEMO_RESET" and seq > last_reset_seq:
+                        last_reset_seq = seq
+                orig_seq = int(op_row["seq_no"])
+                if orig_seq <= last_reset_seq:
+                    conn.rollback()
+                    raise ValueError(f"操作 {op_id} 发生在上一次演练复位之前，已被归档，无法直接撤回")
+                orig_keys = _collect_factory_entity_keys(after_snap)
+                for r in all_rows:
+                    seq = int(r["seq_no"])
+                    if (
+                        seq > orig_seq
+                        and seq > last_reset_seq
+                        and r["op_type"] in ROLLBACKABLE_OP_TYPES
+                        and r["shacl_conforms"]
+                        and not r["rolled_back"]
+                    ):
+                        other_after = json.loads(r["after_snapshot_json"])
+                        overlap = orig_keys & _collect_factory_entity_keys(other_after)
+                        if overlap:
+                            conn.rollback()
+                            raise ValueError(
+                                f"行版本冲突：存在更新的未撤回操作 {r['op_id']} 修改了 {next(iter(overlap))}，请先按倒序撤回"
+                            )
+                has_newer_rollback = any(
+                    int(r["seq_no"]) > orig_seq and int(r["seq_no"]) > last_reset_seq and r["op_type"] == "ROLLBACK"
+                    for r in all_rows
+                )
                 restored_state: dict[str, Any] = {}
 
-                # Check row_version for every touched entity and restore pre-image
+                # Check row_version (or LIFO post-rollback match) for every touched entity and restore pre-image
                 if "order" in after_snap and after_snap["order"]:
                     o_after = after_snap["order"]
                     o_before = before_snap["order"]
@@ -774,7 +833,15 @@ def rollback_operation(op_id: str, actor: str = "plant-ops-director") -> dict[st
                         (o_after["order_id"],),
                     )
                     current = cur.fetchone()
-                    if not current or int(current["row_version"]) != int(o_after["row_version"]):
+                    exact_rv = current and int(current["row_version"]) == int(o_after["row_version"])
+                    chained_ok = bool(
+                        current
+                        and has_newer_rollback
+                        and str(current["assigned_asset_id"]) == str(o_after["assigned_asset_id"])
+                        and str(current["line_id"]) == str(o_after["line_id"])
+                        and str(current["status"]) == str(o_after["status"])
+                    )
+                    if not exact_rv and not chained_ok:
                         conn.rollback()
                         raise ValueError(
                             f"订单 {o_after['order_id']} 行版本冲突（期望 v{o_after['row_version']}，当前 v{current['row_version'] if current else 'N/A'}），请先撤回后续依赖操作"
@@ -806,7 +873,14 @@ def rollback_operation(op_id: str, actor: str = "plant-ops-director") -> dict[st
                         (p_after["part_sku"],),
                     )
                     current = cur.fetchone()
-                    if not current or int(current["row_version"]) != int(p_after["row_version"]):
+                    exact_rv = current and int(current["row_version"]) == int(p_after["row_version"])
+                    chained_ok = bool(
+                        current
+                        and has_newer_rollback
+                        and int(current["stock_qty"]) == int(p_after["stock_qty"])
+                        and int(current["reserved_qty"]) == int(p_after["reserved_qty"])
+                    )
+                    if not exact_rv and not chained_ok:
                         conn.rollback()
                         raise ValueError(
                             f"备件 {p_after['part_sku']} 行版本冲突（期望 v{p_after['row_version']}，当前 v{current['row_version'] if current else 'N/A'}），请按倒序撤回"
@@ -832,7 +906,11 @@ def rollback_operation(op_id: str, actor: str = "plant-ops-director") -> dict[st
                         (a_after["asset_id"],),
                     )
                     current = cur.fetchone()
-                    if not current or int(current["row_version"]) != int(a_after["row_version"]):
+                    exact_rv = current and int(current["row_version"]) == int(a_after["row_version"])
+                    chained_ok = bool(
+                        current and has_newer_rollback and str(current["status"]) == str(a_after["status"])
+                    )
+                    if not exact_rv and not chained_ok:
                         conn.rollback()
                         raise ValueError(
                             f"设备 {a_after['asset_id']} 行版本冲突（期望 v{a_after['row_version']}，当前 v{current['row_version'] if current else 'N/A'}）"
@@ -857,7 +935,14 @@ def rollback_operation(op_id: str, actor: str = "plant-ops-director") -> dict[st
                         (h_after["asset_id"],),
                     )
                     current = cur.fetchone()
-                    if not current or int(current["row_version"]) != int(h_after["row_version"]):
+                    exact_rv = current and int(current["row_version"]) == int(h_after["row_version"])
+                    chained_ok = bool(
+                        current
+                        and has_newer_rollback
+                        and str(current["risk_level"]) == str(h_after["risk_level"])
+                        and bool(current["shock_active"]) == bool(h_after["shock_active"])
+                    )
+                    if not exact_rv and not chained_ok:
                         conn.rollback()
                         raise ValueError(
                             f"遥测状态 {h_after['asset_id']} 行版本冲突（期望 v{h_after['row_version']}，当前 v{current['row_version'] if current else 'N/A'}）"
@@ -920,6 +1005,121 @@ def rollback_operation(op_id: str, actor: str = "plant-ops-director") -> dict[st
             raise
 
 
+def _compute_factory_rollback_states(
+    conn: Any, parsed_asc: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    if not parsed_asc:
+        return result
+
+    last_reset_seq = 0
+    latest_rollback_seq = 0
+    for r in parsed_asc:
+        seq = int(r["seq_no"])
+        if r["op_type"] == "DEMO_RESET" and seq > last_reset_seq:
+            last_reset_seq = seq
+    for r in parsed_asc:
+        seq = int(r["seq_no"])
+        if seq > last_reset_seq and r["op_type"] == "ROLLBACK" and seq > latest_rollback_seq:
+            latest_rollback_seq = seq
+
+    active_ops = [
+        {
+            "seq_no": int(r["seq_no"]),
+            "op_id": r["op_id"],
+            "keys": _collect_factory_entity_keys(r.get("after_snapshot")),
+        }
+        for r in parsed_asc
+        if int(r["seq_no"]) > last_reset_seq
+        and r["op_type"] in ROLLBACKABLE_OP_TYPES
+        and r["shacl_conforms"]
+        and not r["rolled_back"]
+    ]
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT order_id, assigned_asset_id, line_id, status, row_version FROM mes.production_orders")
+        order_map = {r["order_id"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT part_sku, stock_qty, reserved_qty, row_version FROM erp.spare_parts")
+        part_map = {r["part_sku"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT asset_id, status, row_version FROM aas.asset_shells")
+        asset_map = {r["asset_id"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT asset_id, risk_level, shock_active, row_version FROM telemetry.asset_health_latest")
+        health_map = {r["asset_id"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT work_order_id FROM mes.maintenance_windows")
+        mw_set = {r["work_order_id"] for r in cur.fetchall()}
+
+    for r in parsed_asc:
+        op_id = str(r["op_id"])
+        if r["op_type"] not in ROLLBACKABLE_OP_TYPES or not r["shacl_conforms"]:
+            result[op_id] = {"can_rollback": False, "rollback_state": "not_rollbackable"}
+            continue
+        if r["rolled_back"]:
+            result[op_id] = {"can_rollback": False, "rollback_state": "rolled_back"}
+            continue
+        seq = int(r["seq_no"])
+        if seq <= last_reset_seq:
+            result[op_id] = {"can_rollback": False, "rollback_state": "superseded"}
+            continue
+        my_keys = _collect_factory_entity_keys(r.get("after_snapshot"))
+        if any(other["seq_no"] > seq and bool(my_keys & other["keys"]) for other in active_ops):
+            result[op_id] = {"can_rollback": False, "rollback_state": "blocked_by_newer"}
+            continue
+
+        has_newer_rb = latest_rollback_seq > seq
+        snap = r.get("after_snapshot") or {}
+        ok = True
+        if ok and snap.get("order"):
+            oa = snap["order"]
+            cur_o = order_map.get(oa["order_id"])
+            exact_rv = cur_o and int(cur_o["row_version"]) == int(oa["row_version"])
+            chained_ok = bool(
+                cur_o
+                and has_newer_rb
+                and str(cur_o["assigned_asset_id"]) == str(oa["assigned_asset_id"])
+                and str(cur_o["line_id"]) == str(oa["line_id"])
+                and str(cur_o["status"]) == str(oa["status"])
+            )
+            if not exact_rv and not chained_ok:
+                ok = False
+        if ok and snap.get("spare_part"):
+            pa = snap["spare_part"]
+            cur_p = part_map.get(pa["part_sku"])
+            exact_rv = cur_p and int(cur_p["row_version"]) == int(pa["row_version"])
+            chained_ok = bool(
+                cur_p
+                and has_newer_rb
+                and int(cur_p["stock_qty"]) == int(pa["stock_qty"])
+                and int(cur_p["reserved_qty"]) == int(pa["reserved_qty"])
+            )
+            if not exact_rv and not chained_ok:
+                ok = False
+        if ok and snap.get("asset"):
+            aa = snap["asset"]
+            cur_a = asset_map.get(aa["asset_id"])
+            exact_rv = cur_a and int(cur_a["row_version"]) == int(aa["row_version"])
+            chained_ok = bool(cur_a and has_newer_rb and str(cur_a["status"]) == str(aa["status"]))
+            if not exact_rv and not chained_ok:
+                ok = False
+        if ok and snap.get("health"):
+            ha = snap["health"]
+            cur_h = health_map.get(ha["asset_id"])
+            exact_rv = cur_h and int(cur_h["row_version"]) == int(ha["row_version"])
+            chained_ok = bool(
+                cur_h
+                and has_newer_rb
+                and str(cur_h["risk_level"]) == str(ha["risk_level"])
+                and bool(cur_h["shock_active"]) == bool(ha["shock_active"])
+            )
+            if not exact_rv and not chained_ok:
+                ok = False
+        if ok and snap.get("maintenance_window_created"):
+            if snap["maintenance_window_created"] not in mw_set:
+                ok = False
+
+        result[op_id] = {"can_rollback": ok, "rollback_state": "ready" if ok else "superseded"}
+    return result
+
+
 def list_prov_operations(limit: int = 50) -> list[dict[str, Any]]:
     with get_rw_conn(autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -930,21 +1130,26 @@ def list_prov_operations(limit: int = 50) -> list[dict[str, Any]]:
                        shacl_conforms, shacl_report_json, rolled_back, rollback_of_op_id,
                        created_at, prev_hash, op_hash
                 FROM audit.prov_operations
-                ORDER BY seq_no DESC
-                LIMIT %s
-                """,
-                (limit,),
+                ORDER BY seq_no ASC
+                """
             )
             rows = cur.fetchall()
+        parsed_asc = []
+        for row in rows:
+            item = dict(row)
+            item["request_payload"] = json.loads(item.pop("request_payload_json"))
+            item["before_snapshot"] = json.loads(item.pop("before_snapshot_json"))
+            item["after_snapshot"] = json.loads(item.pop("after_snapshot_json"))
+            item["shacl_report"] = json.loads(item.pop("shacl_report_json"))
+            if isinstance(item["created_at"], datetime):
+                item["created_at"] = item["created_at"].astimezone(timezone.utc).isoformat()
+            parsed_asc.append(item)
+        states = _compute_factory_rollback_states(conn, parsed_asc)
     result = []
-    for row in rows:
-        item = dict(row)
-        item["request_payload"] = json.loads(item.pop("request_payload_json"))
-        item["before_snapshot"] = json.loads(item.pop("before_snapshot_json"))
-        item["after_snapshot"] = json.loads(item.pop("after_snapshot_json"))
-        item["shacl_report"] = json.loads(item.pop("shacl_report_json"))
-        if isinstance(item["created_at"], datetime):
-            item["created_at"] = item["created_at"].astimezone(timezone.utc).isoformat()
+    for item in list(reversed(parsed_asc))[:limit]:
+        meta = states.get(str(item["op_id"]), {"can_rollback": False, "rollback_state": "not_rollbackable"})
+        item["can_rollback"] = meta["can_rollback"]
+        item["rollback_state"] = meta["rollback_state"]
         result.append(item)
     return result
 

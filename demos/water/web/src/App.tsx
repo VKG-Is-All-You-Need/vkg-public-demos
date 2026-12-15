@@ -647,7 +647,11 @@ export const App: React.FC = () => {
                 ],
               };
             };
-            return { ...project(localeRef.current), projectForLocale: project };
+            return {
+              ...project(localeRef.current),
+              keepActionable: true,
+              projectForLocale: project,
+            };
           }
 
           const wasAct = manualStageRef.current === 'act';

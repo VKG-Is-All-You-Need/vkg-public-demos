@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { isBrowserRuntime } from '../api';
 import type { LocalizedMessage, NetOpsMessageKey } from '../i18n/dict';
 import { formatAuditChainReason, formatProvSummary } from '../i18n/domain';
@@ -24,6 +25,13 @@ export function AuditDrawer({
   const { locale, t } = useLocale();
   const firstUndoableOpId = audit?.operations.find((op) => op.can_undo)?.op_id ?? null;
   const noticeText = notice ? resolveLocalizedMessage(notice.message, locale) : null;
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (notice?.kind === 'danger' && noticeText) {
+      noticeRef.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [notice?.kind, noticeText]);
 
   return (
     <div className="drawer-stack">
@@ -41,7 +49,11 @@ export function AuditDrawer({
         <p className="muted-note">{t('audit.intro')}</p>
       </div>
 
-      {notice && noticeText && <div className={`toast-banner ${notice.kind}`}>{noticeText}</div>}
+      {notice && noticeText && (
+        <div ref={noticeRef} className={`toast-banner ${notice.kind}`}>
+          {noticeText}
+        </div>
+      )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {(audit?.operations ?? []).map((op) => {
@@ -77,6 +89,12 @@ export function AuditDrawer({
                     {statusLabel}
                   </span>
                   {op.is_undone && <span className="pill warn">{t('audit.undoneBadge')}</span>}
+                  {!op.can_undo && !op.is_undone && op.undo_state === 'blocked_by_newer' && (
+                    <span className="pill">{t('audit.blockedByNewerBadge')}</span>
+                  )}
+                  {!op.can_undo && !op.is_undone && op.undo_state === 'superseded' && (
+                    <span className="pill">{t('audit.supersededBadge')}</span>
+                  )}
                 </div>
 
                 {op.can_undo && (

@@ -232,6 +232,13 @@ export interface KineticActionResult {
   receipt_params?: Record<string, string | number | boolean>;
 }
 
+export type FactoryRollbackState =
+  | 'ready'
+  | 'blocked_by_newer'
+  | 'superseded'
+  | 'rolled_back'
+  | 'not_rollbackable';
+
 export interface ProvOperation {
   op_id: string;
   seq_no: number;
@@ -249,6 +256,8 @@ export interface ProvOperation {
   created_at: string;
   prev_hash: string;
   op_hash: string;
+  can_rollback?: boolean;
+  rollback_state?: FactoryRollbackState;
 }
 
 export interface AuditChainStatus {

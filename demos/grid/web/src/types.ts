@@ -203,6 +203,13 @@ export interface ShaclReport {
   report_text: string;
 }
 
+export type GridRollbackState =
+  | 'ready'
+  | 'blocked_by_newer'
+  | 'superseded'
+  | 'rolled_back'
+  | 'not_rollbackable';
+
 export interface ProvRecord {
   seq_id: number;
   op_id: string;
@@ -214,6 +221,8 @@ export interface ProvRecord {
   semantic_version: string;
   parent_op_id: string | null;
   rolled_back?: boolean;
+  can_rollback?: boolean;
+  rollback_state?: GridRollbackState;
   payload?: Record<string, unknown>;
   before_state?: Record<string, unknown>;
   after_state?: Record<string, unknown>;

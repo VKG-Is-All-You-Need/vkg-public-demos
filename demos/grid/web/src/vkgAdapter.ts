@@ -1877,7 +1877,11 @@ export function buildGridTourScenarios(
                 ],
               };
             };
-            return { ...project(locale), projectForLocale: project };
+            return {
+              ...project(locale),
+              projectForLocale: project,
+              ...(rb.rolledBack ? {} : { keepActionable: true }),
+            };
           },
         },
         {
@@ -2567,7 +2571,11 @@ export function buildGridTourScenarios(
                 ],
               };
             };
-            return { ...project(locale), projectForLocale: project };
+            return {
+              ...project(locale),
+              projectForLocale: project,
+              ...(rb.rolledBack ? {} : { keepActionable: true }),
+            };
           },
         },
       ],

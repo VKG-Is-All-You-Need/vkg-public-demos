@@ -241,6 +241,8 @@ export interface VkgTourStepRuntimePatch {
   metrics?: readonly VkgTourMetric[];
   text?: string;
   measuredMs?: number;
+  /** When true in manual mode, keeps guided step in `'guiding'` instead of falsely marking `'done'` when a prerequisite wasn't met. */
+  keepActionable?: boolean;
   projectForLocale?: (locale: VkgLocale) => Omit<VkgTourStepRuntimePatch, 'projectForLocale'>;
 }
 

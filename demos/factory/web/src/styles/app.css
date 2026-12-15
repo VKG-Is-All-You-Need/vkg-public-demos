@@ -1540,12 +1540,68 @@ pre {
   color: var(--ink);
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1080px) and (min-width: 768px) {
   .topbar-kpis {
     display: none;
   }
   .workbench-drawer {
-    width: min(360px, calc(100% - 20px));
+    width: 350px;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+  .vkg-xp.factory-xp .stage .tour {
+    position: absolute;
+    left: 50%;
+    top: auto;
+    bottom: 16px;
+    width: min(500px, calc(100% - 32px));
+    margin: 0;
+    translate: -50% 0;
+  }
+  .vkg-xp.factory-xp .stage.has-drawer .tour {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: auto;
+    bottom: auto;
+    width: min(460px, calc(100% - 386px));
+    margin: 0;
+    translate: none;
+  }
+  .vkg-xp.factory-xp .stage.has-drawer .steps {
+    left: calc((100% - 362px) / 2);
+  }
+  .stage-hud-bottom {
+    left: 222px;
+    max-width: calc(100% - 234px);
+  }
+}
+
+@media (max-width: 767px) {
+  .topbar-kpis {
+    display: none;
+  }
+  .workbench-drawer {
+    width: auto;
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 10px;
+    height: 54%;
+  }
+  .vkg-xp.factory-xp .stage .tour,
+  .vkg-xp.factory-xp .stage.has-drawer .tour {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    bottom: auto;
+    width: auto;
+    max-height: 40%;
+    overflow-y: auto;
+    margin: 0;
+    translate: none;
   }
   .stage-hud-bottom {
     left: 222px;

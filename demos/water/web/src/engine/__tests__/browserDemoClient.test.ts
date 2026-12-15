@@ -290,4 +290,57 @@ describe('BrowserDemoClient full zero-backend VKG closed loop', () => {
     expect(finalAudit.chain.broken_at).toBeNull();
     expect(finalAudit.chain.length).toBe(lenBefore + 2);
   });
+
+  it('supports LIFO chained rollback across overlapping hydraulic ops and enforces burst/reset barriers', async () => {
+    const isolated = new BrowserDemoClient({ initialBurst: true });
+    await isolated.ensureInitialized();
+    try {
+      const p1 = await isolated.adjustPump('PUMP-9', 1.15);
+      const p2 = await isolated.emergencyBundle({
+        valve_ids: ['V-ISO-21A', 'V-ISO-21B'],
+        valve_target_status: 'CLOSED',
+        pump_id: 'PUMP-9',
+        pump_speed_multiplier: 1.25,
+        crew_id: 'CREW-01',
+        work_order_summary: 'LIFO overlapping bundle',
+      });
+      expect(p1.accepted && p2.accepted).toBe(true);
+
+      const getOp = (ops: Awaited<ReturnType<typeof isolated.auditOperations>>['operations'], id: string) =>
+        ops.find((o) => o.op_id === id);
+
+      const audit0 = await isolated.auditOperations();
+      expect(getOp(audit0.operations, p1.op_id!)?.reversible).toBe(false);
+      expect(getOp(audit0.operations, p1.op_id!)?.rollback_state).toBe('blocked_by_newer');
+      expect(getOp(audit0.operations, p2.op_id!)?.reversible).toBe(true);
+      expect(getOp(audit0.operations, p2.op_id!)?.rollback_state).toBe('ready');
+
+      await expect(isolated.rollbackOp(p1.op_id!)).rejects.toThrow(/Row version conflict/);
+
+      // Roll back newer p2 -> unlocks older p1 on PUMP-9
+      await isolated.rollbackOp(p2.op_id!);
+      const audit1 = await isolated.auditOperations();
+      expect(getOp(audit1.operations, p1.op_id!)?.reversible).toBe(true);
+      expect(getOp(audit1.operations, p1.op_id!)?.rollback_state).toBe('ready');
+
+      await isolated.rollbackOp(p1.op_id!);
+      const snap = await isolated.snapshot();
+      expect(snap.kpis.pump_speed_multiplier).toBeCloseTo(1.0, 2);
+
+      // injectBurst and demoReset both mark prior active ops superseded
+      const p3 = await isolated.adjustPump('PUMP-9', 1.18);
+      await isolated.injectBurst('P-21', 0.04);
+      const auditAfterBurst = await isolated.auditOperations();
+      expect(getOp(auditAfterBurst.operations, p3.op_id!)?.reversible).toBe(false);
+      expect(getOp(auditAfterBurst.operations, p3.op_id!)?.rollback_state).toBe('superseded');
+
+      const p4 = await isolated.adjustPump('PUMP-9', 1.12);
+      await isolated.demoReset('v1.0');
+      const auditAfterReset = await isolated.auditOperations();
+      expect(getOp(auditAfterReset.operations, p4.op_id!)?.reversible).toBe(false);
+      expect(getOp(auditAfterReset.operations, p4.op_id!)?.rollback_state).toBe('superseded');
+    } finally {
+      await isolated.close();
+    }
+  }, 30_000);
 });

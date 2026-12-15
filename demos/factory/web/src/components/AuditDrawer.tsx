@@ -22,9 +22,20 @@ export function AuditDrawer({
 }: Props) {
   const { locale, t } = useLocale();
   const auditModeLabel = formatAuditModeLabel(RUNTIME_MODE, locale);
-  const latestRollbackableId =
-    operations.find((op) => !op.rolled_back && ROLLBACKABLE_OP_TYPES.has(op.op_type))?.op_id ??
-    null;
+  const lastResetSeq = operations.reduce(
+    (max, op) => (op.op_type === 'DEMO_RESET' && op.seq_no > max ? op.seq_no : max),
+    0,
+  );
+  const isRollbackable = (op: ProvOperation): boolean => {
+    if (typeof op.can_rollback === 'boolean') return op.can_rollback;
+    return (
+      !op.rolled_back &&
+      op.shacl_conforms &&
+      op.seq_no > lastResetSeq &&
+      ROLLBACKABLE_OP_TYPES.has(op.op_type)
+    );
+  };
+  const latestRollbackableId = operations.find(isRollbackable)?.op_id ?? null;
 
   return (
     <div className="audit-panel">
@@ -68,7 +79,13 @@ export function AuditDrawer({
           <div className="empty-hint">{t('audit.emptyHint')}</div>
         ) : (
           operations.map((op) => {
-            const canRollback = !op.rolled_back && ROLLBACKABLE_OP_TYPES.has(op.op_type);
+            const canRollback = isRollbackable(op);
+            const isBlockedByNewer = !canRollback && !op.rolled_back && op.rollback_state === 'blocked_by_newer';
+            const isSuperseded =
+              !canRollback &&
+              !op.rolled_back &&
+              (op.rollback_state === 'superseded' ||
+                (ROLLBACKABLE_OP_TYPES.has(op.op_type) && op.shacl_conforms && op.seq_no <= lastResetSeq));
             const opKey = `audit.op.${op.op_type}` as FactoryMessageKey;
             const translatedOp = t(opKey);
             const opLabel = translatedOp !== opKey ? translatedOp : op.op_type;
@@ -82,6 +99,12 @@ export function AuditDrawer({
                   <span className="prov-id">{op.target_entity}</span>
                   {op.rolled_back && (
                     <span className="prov-tag-reverted">{t('audit.tagReverted')}</span>
+                  )}
+                  {isBlockedByNewer && (
+                    <span className="prov-type">{t('audit.tagBlockedByNewer')}</span>
+                  )}
+                  {isSuperseded && (
+                    <span className="prov-type">{t('audit.tagSuperseded')}</span>
                   )}
                   {op.rollback_of_op_id && (
                     <span className="prov-tag-rbk">

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.actions import (
     ActionError,
+    evaluate_undo_eligibility,
     execute_isolate_network_link,
     execute_reroute_traffic_backup,
     execute_rollback_change_request,
@@ -409,27 +410,24 @@ def api_audit_operations() -> dict[str, Any]:
                 """
                 SELECT seq_id, op_id, action_type, actor, semantic_version, target_entity,
                        request_payload, before_snapshot, after_snapshot,
-                       shacl_conforms, shacl_report, status, undoes_op_id,
+                       entity_versions_after, shacl_conforms, shacl_report, status, undoes_op_id,
                        prev_hash, op_hash, created_at
                 FROM audit.prov_operations
-                ORDER BY seq_id DESC
-                LIMIT 100
+                ORDER BY seq_id ASC
                 """
             )
-            ops = [dict(r) for r in cur.fetchall()]
-            undone_targets = {
-                o["undoes_op_id"]
-                for o in ops
-                if o["undoes_op_id"] and o["status"] == "COMMITTED"
-            }
-            for o in ops:
-                o["is_undone"] = o["op_id"] in undone_targets
-                o["can_undo"] = (
-                    o["status"] == "COMMITTED"
-                    and not o["is_undone"]
-                    and o["action_type"]
-                    in ("reroute_traffic_backup", "isolate_network_link", "rollback_change_request")
-                )
+            all_rows = [dict(r) for r in cur.fetchall()]
+            eligibility = evaluate_undo_eligibility(conn, all_rows)
+            ops = []
+            for o in reversed(all_rows):
+                meta = eligibility.get(str(o["op_id"]), {"is_undone": False, "can_undo": False, "undo_state": "not_undoable"})
+                o_clean = {k: v for k, v in o.items() if k != "entity_versions_after"}
+                o_clean["is_undone"] = meta["is_undone"]
+                o_clean["can_undo"] = meta["can_undo"]
+                o_clean["undo_state"] = meta["undo_state"]
+                ops.append(o_clean)
+                if len(ops) >= 100:
+                    break
         chain = verify_prov_hash_chain(conn)
 
     return {"chain_verification": chain, "operations": ops}

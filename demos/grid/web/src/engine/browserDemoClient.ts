@@ -47,6 +47,7 @@ import type {
   LineData,
   PresetQuery,
   ProvRecord,
+  GridRollbackState,
   SemanticVersionState,
   ShaclReport,
   ShaclViolation,
@@ -657,6 +658,41 @@ function toStringKeyRecord(map: Record<number, number>): Record<string, number> 
     out[String(k)] = Number(v);
   }
   return out;
+}
+
+const GRID_SIM_ACTION_TYPES = new Set([
+  'switch_tie_line',
+  'shed_noncritical_load',
+  'dispatch_v2g_discharge',
+]);
+
+function simStateMatchesExpected(
+  simNow: Pick<
+    InternalSimState,
+    'load_multiplier' | 'tripped_lines' | 'closed_ties' | 'shed_loads' | 'v2g_dispatch'
+  >,
+  expectedSimState:
+    | {
+        load_multiplier?: number;
+        tripped_lines?: number[];
+        closed_ties?: number[];
+        shed_loads?: Record<string, number>;
+        v2g_dispatch?: Record<string, number>;
+      }
+    | undefined,
+): boolean {
+  if (!expectedSimState) return false;
+  return (
+    Math.abs(simNow.load_multiplier - Number(expectedSimState.load_multiplier ?? -1)) < 1e-9 &&
+    canonicalizeJson([...simNow.tripped_lines].sort((a, b) => a - b)) ===
+      canonicalizeJson([...(expectedSimState.tripped_lines ?? [])].map(Number).sort((a, b) => a - b)) &&
+    canonicalizeJson([...simNow.closed_ties].sort((a, b) => a - b)) ===
+      canonicalizeJson([...(expectedSimState.closed_ties ?? [])].map(Number).sort((a, b) => a - b)) &&
+    canonicalizeJson(toStringKeyRecord(simNow.shed_loads)) ===
+      canonicalizeJson(toStringKeyRecord(toNumberRecord(expectedSimState.shed_loads))) &&
+    canonicalizeJson(toStringKeyRecord(simNow.v2g_dispatch)) ===
+      canonicalizeJson(toStringKeyRecord(toNumberRecord(expectedSimState.v2g_dispatch)))
+  );
 }
 
 export interface BrowserDemoClientOptions {
@@ -1394,30 +1430,292 @@ export class BrowserDemoClient implements DemoApiClient {
       };
     }
 
-    const operations: ProvRecord[] = [...allRes.rows]
-      .reverse()
-      .slice(0, limit)
-      .map((r) => ({
+    const rollbackStates = await this.computeGridAuditRollbackStates(
+      exec,
+      allRes.rows.map((r) => ({
         seq_id: Number(r.seq_id),
         op_id: r.op_id,
-        activity_uri: r.activity_uri,
-        agent_uri: r.agent_uri,
-        entity_uri: r.entity_uri,
         action_type: r.action_type,
         status: r.status,
-        semantic_version: r.semantic_version,
-        parent_op_id: r.parent_op_id,
         rolled_back: Boolean(r.rolled_back),
         payload: parseJsonValue<Record<string, unknown>>(r.payload_json, {}),
         before_state: parseJsonValue<Record<string, unknown>>(r.before_state_json, {}),
         after_state: parseJsonValue<Record<string, unknown>>(r.after_state_json, {}),
-        shacl_report: parseJsonValue<Record<string, unknown>>(r.shacl_report_json, {}),
-        prev_hash: r.prev_hash,
-        op_hash: r.op_hash,
-        created_at: toIsoString(r.created_at),
-      }));
+      })),
+    );
+
+    const operations: ProvRecord[] = [...allRes.rows]
+      .reverse()
+      .slice(0, limit)
+      .map((r) => {
+        const rbMeta = rollbackStates.get(r.op_id) ?? {
+          can_rollback: false,
+          rollback_state: 'not_rollbackable' as GridRollbackState,
+        };
+        return {
+          seq_id: Number(r.seq_id),
+          op_id: r.op_id,
+          activity_uri: r.activity_uri,
+          agent_uri: r.agent_uri,
+          entity_uri: r.entity_uri,
+          action_type: r.action_type,
+          status: r.status,
+          semantic_version: r.semantic_version,
+          parent_op_id: r.parent_op_id,
+          rolled_back: Boolean(r.rolled_back),
+          can_rollback: rbMeta.can_rollback,
+          rollback_state: rbMeta.rollback_state,
+          payload: parseJsonValue<Record<string, unknown>>(r.payload_json, {}),
+          before_state: parseJsonValue<Record<string, unknown>>(r.before_state_json, {}),
+          after_state: parseJsonValue<Record<string, unknown>>(r.after_state_json, {}),
+          shacl_report: parseJsonValue<Record<string, unknown>>(r.shacl_report_json, {}),
+          prev_hash: r.prev_hash,
+          op_hash: r.op_hash,
+          created_at: toIsoString(r.created_at),
+        };
+      });
 
     return { chain, operations };
+  }
+
+  private async computeGridAuditRollbackStates(
+    exec: SqlExecutor,
+    rows: ReadonlyArray<{
+      seq_id: number;
+      op_id: string;
+      action_type: string;
+      status: string;
+      rolled_back: boolean;
+      payload: Record<string, unknown>;
+      before_state: Record<string, unknown>;
+      after_state: Record<string, unknown>;
+    }>,
+  ): Promise<Map<string, { can_rollback: boolean; rollback_state: GridRollbackState }>> {
+    const result = new Map<string, { can_rollback: boolean; rollback_state: GridRollbackState }>();
+    if (rows.length === 0) return result;
+
+    let lastResetSeq = 0;
+    for (const r of rows) {
+      if ((r.status === 'RESET' || r.action_type === 'demo_reset') && r.seq_id > lastResetSeq) {
+        lastResetSeq = r.seq_id;
+      }
+    }
+
+    const simRes = await exec.query<{
+      scenario_name: string;
+      load_multiplier: number;
+      tripped_lines_json: unknown;
+      closed_ties_json: unknown;
+      shed_loads_json: unknown;
+      v2g_dispatch_json: unknown;
+      row_version: number;
+    }>(
+      `
+      SELECT scenario_name, load_multiplier, tripped_lines_json, closed_ties_json,
+             shed_loads_json, v2g_dispatch_json, row_version
+      FROM scada.sim_state
+      WHERE state_id = 1
+      `,
+    );
+    const simRow = simRes.rows[0];
+    const simNow: InternalSimState | null = simRow
+      ? {
+          scenario_name: simRow.scenario_name,
+          load_multiplier: Number(simRow.load_multiplier),
+          tripped_lines: parseJsonValue<number[]>(simRow.tripped_lines_json, []).map(Number),
+          closed_ties: parseJsonValue<number[]>(simRow.closed_ties_json, []).map(Number),
+          shed_loads: toNumberRecord(simRow.shed_loads_json),
+          v2g_dispatch: toNumberRecord(simRow.v2g_dispatch_json),
+          total_load_mw: 0,
+          total_loss_mw: 0,
+          min_vm_pu: 1,
+          max_loading_percent: 0,
+          converged: true,
+          row_version: Number(simRow.row_version),
+        }
+      : null;
+
+    const [lineRvRes, busRvRes, woRes, crewRes, partRes] = await Promise.all([
+      exec.query<{ line_id: number; row_version: number }>(`SELECT line_id, row_version FROM scada.line_telemetry`),
+      exec.query<{ bus_id: number; row_version: number }>(`SELECT bus_id, row_version FROM scada.bus_telemetry`),
+      exec.query<{ order_id: string; status: string; row_version: number }>(
+        `SELECT order_id, status, row_version FROM erp.work_orders`,
+      ),
+      exec.query<{ crew_id: string; available: boolean; row_version: number }>(
+        `SELECT crew_id, available, row_version FROM erp.crews`,
+      ),
+      exec.query<{ part_id: string; stock_qty: number; row_version: number }>(
+        `SELECT part_id, stock_qty, row_version FROM erp.spare_parts`,
+      ),
+    ]);
+
+    const lineRvMap = new Map<number, number>(lineRvRes.rows.map((x) => [Number(x.line_id), Number(x.row_version)]));
+    const busRvMap = new Map<number, number>(busRvRes.rows.map((x) => [Number(x.bus_id), Number(x.row_version)]));
+    const woMap = new Map(woRes.rows.map((x) => [x.order_id, { status: x.status, row_version: Number(x.row_version) }]));
+    const crewMap = new Map(
+      crewRes.rows.map((x) => [x.crew_id, { available: Boolean(x.available), row_version: Number(x.row_version) }]),
+    );
+    const partMap = new Map(
+      partRes.rows.map((x) => [x.part_id, { stock_qty: Number(x.stock_qty), row_version: Number(x.row_version) }]),
+    );
+
+    const v2gMap = new Map<string, { current_discharge_mw: number; row_version: number }>();
+    if (await this.tableExists(exec, 'der', 'v2g_charging_hubs')) {
+      const v2gRes = await exec.query<{ hub_id: string; current_discharge_mw: number; row_version: number }>(
+        `SELECT hub_id, current_discharge_mw, row_version FROM der.v2g_charging_hubs`,
+      );
+      for (const h of v2gRes.rows) {
+        v2gMap.set(h.hub_id, {
+          current_discharge_mw: Number(h.current_discharge_mw),
+          row_version: Number(h.row_version),
+        });
+      }
+    }
+
+    const activeGridSimSeqs: number[] = [];
+    const activeWorkOrders: Array<{ seq_id: number; crew_id: string; part_id: string | null }> = [];
+    let latestSimRollbackRv: { seq_id: number; sim_state_rv: number } | null = null;
+
+    for (const r of rows) {
+      if (r.seq_id <= lastResetSeq) continue;
+      if (r.status === 'COMMITTED' && !r.rolled_back) {
+        if (GRID_SIM_ACTION_TYPES.has(r.action_type)) {
+          activeGridSimSeqs.push(r.seq_id);
+        } else if (r.action_type === 'dispatch_maintenance_order') {
+          activeWorkOrders.push({
+            seq_id: r.seq_id,
+            crew_id: String(r.before_state.crew_id ?? ''),
+            part_id: r.before_state.part_id ? String(r.before_state.part_id) : null,
+          });
+        }
+      } else if (
+        r.status === 'ROLLED_BACK' &&
+        r.action_type === 'rollback' &&
+        GRID_SIM_ACTION_TYPES.has(String(r.payload.original_action_type ?? ''))
+      ) {
+        const rbSimRv = (r.after_state.row_versions as { sim_state?: number } | undefined)?.sim_state;
+        if (typeof rbSimRv === 'number') {
+          latestSimRollbackRv = { seq_id: r.seq_id, sim_state_rv: rbSimRv };
+        }
+      }
+    }
+
+    for (const r of rows) {
+      if (r.status !== 'COMMITTED') {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'not_rollbackable' });
+        continue;
+      }
+      if (r.rolled_back) {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'rolled_back' });
+        continue;
+      }
+      if (r.seq_id <= lastResetSeq) {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'superseded' });
+        continue;
+      }
+
+      const expectedRv = (r.after_state.row_versions ?? {}) as Record<string, number>;
+
+      if (GRID_SIM_ACTION_TYPES.has(r.action_type)) {
+        const hasNewerGridSim = activeGridSimSeqs.some((seq) => seq > r.seq_id);
+        if (hasNewerGridSim) {
+          result.set(r.op_id, { can_rollback: false, rollback_state: 'blocked_by_newer' });
+          continue;
+        }
+        if (!simNow) {
+          result.set(r.op_id, { can_rollback: false, rollback_state: 'superseded' });
+          continue;
+        }
+
+        const expectedSimState = r.after_state.sim_state as
+          | {
+              load_multiplier?: number;
+              tripped_lines?: number[];
+              closed_ties?: number[];
+              shed_loads?: Record<string, number>;
+              v2g_dispatch?: Record<string, number>;
+            }
+          | undefined;
+
+        let secondaryOk = true;
+        let v2gHubOk = true;
+        if (r.action_type === 'switch_tie_line') {
+          const lineId = Number(r.before_state.line_id);
+          secondaryOk = lineRvMap.get(lineId) === expectedRv[`line_telemetry_${lineId}`];
+        } else if (r.action_type === 'shed_noncritical_load') {
+          const busId = Number(r.before_state.bus_id);
+          secondaryOk = busRvMap.get(busId) === expectedRv[`bus_telemetry_${busId}`];
+        } else if (r.action_type === 'dispatch_v2g_discharge') {
+          const hubId = String(r.before_state.hub_id ?? '');
+          const hubRow = v2gMap.get(hubId);
+          secondaryOk = Boolean(hubRow && hubRow.row_version === expectedRv.v2g_hub);
+          v2gHubOk = Boolean(
+            hubRow &&
+              Math.abs(hubRow.current_discharge_mw - Number(r.after_state.current_discharge_mw ?? 0)) < 1e-6,
+          );
+        }
+
+        const exactMatch = simNow.row_version === expectedRv.sim_state && secondaryOk;
+        const chainedMatch =
+          latestSimRollbackRv !== null &&
+          latestSimRollbackRv.seq_id > r.seq_id &&
+          simNow.row_version === latestSimRollbackRv.sim_state_rv &&
+          simStateMatchesExpected(simNow, expectedSimState) &&
+          v2gHubOk;
+
+        if (exactMatch || chainedMatch) {
+          result.set(r.op_id, { can_rollback: true, rollback_state: 'ready' });
+        } else {
+          result.set(r.op_id, { can_rollback: false, rollback_state: 'superseded' });
+        }
+      } else if (r.action_type === 'dispatch_maintenance_order') {
+        const orderId = String(r.before_state.order_id ?? '');
+        const crewId = String(r.before_state.crew_id ?? '');
+        const partId = r.before_state.part_id ? String(r.before_state.part_id) : null;
+        const partQty = Number(r.before_state.part_qty ?? 0);
+
+        const newerWoOverlap = activeWorkOrders.some(
+          (w) =>
+            w.seq_id > r.seq_id &&
+            (w.crew_id === crewId || (partId !== null && partQty > 0 && w.part_id === partId)),
+        );
+        if (newerWoOverlap) {
+          result.set(r.op_id, { can_rollback: false, rollback_state: 'blocked_by_newer' });
+          continue;
+        }
+
+        const woRow = woMap.get(orderId);
+        const crewRow = crewMap.get(crewId);
+        if (
+          !woRow ||
+          woRow.status !== 'DISPATCHED' ||
+          woRow.row_version !== expectedRv.work_order ||
+          !crewRow
+        ) {
+          result.set(r.op_id, { can_rollback: false, rollback_state: 'superseded' });
+          continue;
+        }
+        const crewOk =
+          crewRow.row_version === expectedRv.crew || crewRow.available === false;
+        let partOk = true;
+        if (partId && partQty > 0) {
+          const partRow = partMap.get(partId);
+          partOk = Boolean(
+            partRow &&
+              (partRow.row_version === expectedRv.part ||
+                partRow.stock_qty === Number(r.after_state.stock_qty ?? -1)),
+          );
+        }
+        result.set(r.op_id, {
+          can_rollback: crewOk && partOk,
+          rollback_state: crewOk && partOk ? 'ready' : 'superseded',
+        });
+      } else {
+        result.set(r.op_id, { can_rollback: false, rollback_state: 'not_rollbackable' });
+      }
+    }
+
+    return result;
   }
 
   private async readEvolutionStatusFrom(exec: SqlExecutor): Promise<EvolutionStatus> {
@@ -2603,6 +2901,15 @@ export class BrowserDemoClient implements DemoApiClient {
         throw new Error(`操作 ${opId} 已经被撤回过，无法重复撤回。`);
       }
 
+      const resetRes = await tx.query<{ max_seq: number | string | null }>(
+        `SELECT MAX(seq_id) AS max_seq FROM audit.prov_operations WHERE status = 'RESET' OR action_type = 'demo_reset'`,
+      );
+      const lastResetSeq = Number(resetRes.rows[0]?.max_seq ?? 0);
+      if (Number(opRow.seq_id) <= lastResetSeq) {
+        await tx.rollback();
+        throw new Error(`操作 ${opId} 发生在演练复位之前，已被复位基线覆盖，无法撤回。`);
+      }
+
       const beforeState = parseJsonValue<Record<string, unknown>>(opRow.before_state_json, {});
       const afterState = parseJsonValue<Record<string, unknown>>(opRow.after_state_json, {});
       const expectedRv = (afterState.row_versions ?? {}) as Record<string, number>;
@@ -2625,32 +2932,46 @@ export class BrowserDemoClient implements DemoApiClient {
           | undefined;
 
         let versionMatches = simNow.row_version === expectedRv.sim_state;
+        let matchedByChainedRollback = false;
         if (!versionMatches && expectedSimState) {
           // Allow strict reverse-order chained rollback if no newer active grid op remains
-          // and live sim_state topology/loads still match this op's committed after_state.
+          // and live sim_state still matches both the latest sim rollback version and this op's after_state.
           const newerActive = await tx.query<{ cnt: number | string }>(
             `
             SELECT COUNT(*) AS cnt
             FROM audit.prov_operations
             WHERE seq_id > $1
+              AND seq_id > $2
               AND status = 'COMMITTED'
               AND rolled_back = FALSE
               AND action_type IN ('switch_tie_line', 'shed_noncritical_load', 'dispatch_v2g_discharge')
             `,
+            [Number(opRow.seq_id), lastResetSeq],
+          );
+          const rbRes = await tx.query<{ after_state_json: unknown }>(
+            `
+            SELECT after_state_json
+            FROM audit.prov_operations
+            WHERE seq_id > $1
+              AND status = 'ROLLED_BACK'
+              AND action_type = 'rollback'
+              AND payload_json->>'original_action_type' IN ('switch_tie_line', 'shed_noncritical_load', 'dispatch_v2g_discharge')
+            ORDER BY seq_id DESC
+            LIMIT 1
+            `,
             [Number(opRow.seq_id)],
           );
-          const sameState =
-            Math.abs(simNow.load_multiplier - Number(expectedSimState.load_multiplier ?? -1)) < 1e-9 &&
-            canonicalizeJson([...simNow.tripped_lines].sort((a, b) => a - b)) ===
-              canonicalizeJson([...(expectedSimState.tripped_lines ?? [])].map(Number).sort((a, b) => a - b)) &&
-            canonicalizeJson([...simNow.closed_ties].sort((a, b) => a - b)) ===
-              canonicalizeJson([...(expectedSimState.closed_ties ?? [])].map(Number).sort((a, b) => a - b)) &&
-            canonicalizeJson(toStringKeyRecord(simNow.shed_loads)) ===
-              canonicalizeJson(toStringKeyRecord(toNumberRecord(expectedSimState.shed_loads))) &&
-            canonicalizeJson(toStringKeyRecord(simNow.v2g_dispatch)) ===
-              canonicalizeJson(toStringKeyRecord(toNumberRecord(expectedSimState.v2g_dispatch)));
-          if (Number(newerActive.rows[0]?.cnt ?? 1) === 0 && sameState) {
+          const rbAfter = parseJsonValue<Record<string, unknown>>(rbRes.rows[0]?.after_state_json, {});
+          const rbSimRv = (rbAfter.row_versions as { sim_state?: number } | undefined)?.sim_state;
+          const sameState = simStateMatchesExpected(simNow, expectedSimState);
+          if (
+            Number(newerActive.rows[0]?.cnt ?? 1) === 0 &&
+            typeof rbSimRv === 'number' &&
+            simNow.row_version === rbSimRv &&
+            sameState
+          ) {
             versionMatches = true;
+            matchedByChainedRollback = true;
           }
         }
 
@@ -2668,7 +2989,7 @@ export class BrowserDemoClient implements DemoApiClient {
             [lineId],
           );
           const curRv = Number(curRes.rows[0]?.row_version ?? -1);
-          if (simNow.row_version === expectedRv.sim_state && curRv !== expectedRv[`line_telemetry_${lineId}`]) {
+          if (!matchedByChainedRollback && curRv !== expectedRv[`line_telemetry_${lineId}`]) {
             await tx.rollback();
             throw new Error(
               `行版本冲突：scada.line_telemetry(${lineId}) 当前版本 ${curRv} ≠ ${expectedRv[`line_telemetry_${lineId}`]}。`,
@@ -2681,7 +3002,7 @@ export class BrowserDemoClient implements DemoApiClient {
             [busId],
           );
           const curRv = Number(curRes.rows[0]?.row_version ?? -1);
-          if (simNow.row_version === expectedRv.sim_state && curRv !== expectedRv[`bus_telemetry_${busId}`]) {
+          if (!matchedByChainedRollback && curRv !== expectedRv[`bus_telemetry_${busId}`]) {
             await tx.rollback();
             throw new Error(
               `行版本冲突：scada.bus_telemetry(${busId}) 当前版本 ${curRv} ≠ ${expectedRv[`bus_telemetry_${busId}`]}。`,
@@ -2689,15 +3010,29 @@ export class BrowserDemoClient implements DemoApiClient {
           }
         } else if (opRow.action_type === 'dispatch_v2g_discharge') {
           const hubId = String(beforeState.hub_id);
-          const curRes = await tx.query<{ row_version: number }>(
-            `SELECT row_version FROM der.v2g_charging_hubs WHERE hub_id = $1 FOR UPDATE`,
+          const curRes = await tx.query<{ current_discharge_mw: number; row_version: number }>(
+            `SELECT current_discharge_mw, row_version FROM der.v2g_charging_hubs WHERE hub_id = $1 FOR UPDATE`,
             [hubId],
           );
-          const curRv = Number(curRes.rows[0]?.row_version ?? -1);
-          if (simNow.row_version === expectedRv.sim_state && curRv !== expectedRv.v2g_hub) {
+          const hubRow = curRes.rows[0];
+          const curRv = Number(hubRow?.row_version ?? -1);
+          if (!hubRow) {
+            await tx.rollback();
+            throw new Error(`行版本冲突：der.v2g_charging_hubs(${hubId}) 不存在。`);
+          }
+          if (!matchedByChainedRollback && curRv !== expectedRv.v2g_hub) {
             await tx.rollback();
             throw new Error(
               `行版本冲突：der.v2g_charging_hubs(${hubId}) 当前版本 ${curRv} ≠ ${expectedRv.v2g_hub}。`,
+            );
+          }
+          if (
+            matchedByChainedRollback &&
+            Math.abs(Number(hubRow.current_discharge_mw) - Number(afterState.current_discharge_mw ?? 0)) >= 1e-6
+          ) {
+            await tx.rollback();
+            throw new Error(
+              `行版本冲突：der.v2g_charging_hubs(${hubId}) 当前放电功率已被后续操作修改。`,
             );
           }
           await tx.query(
@@ -2741,30 +3076,61 @@ export class BrowserDemoClient implements DemoApiClient {
         const partId = beforeState.part_id ? String(beforeState.part_id) : null;
         const partQty = Number(beforeState.part_qty ?? 0);
 
-        const woRes = await tx.query<{ row_version: number }>(
-          `SELECT row_version FROM erp.work_orders WHERE order_id = $1 FOR UPDATE`,
+        const newerWoRes = await tx.query<{ cnt: number | string }>(
+          `
+          SELECT COUNT(*) AS cnt
+          FROM audit.prov_operations
+          WHERE seq_id > $1
+            AND seq_id > $2
+            AND status = 'COMMITTED'
+            AND rolled_back = FALSE
+            AND action_type = 'dispatch_maintenance_order'
+            AND (
+              before_state_json->>'crew_id' = $3
+              OR ($4::text IS NOT NULL AND $5::int > 0 AND before_state_json->>'part_id' = $4)
+            )
+          `,
+          [Number(opRow.seq_id), lastResetSeq, crewId, partId, partQty],
+        );
+        const noNewerWoOverlap = Number(newerWoRes.rows[0]?.cnt ?? 0) === 0;
+
+        const woRes = await tx.query<{ status: string; row_version: number }>(
+          `SELECT status, row_version FROM erp.work_orders WHERE order_id = $1 FOR UPDATE`,
           [orderId],
         );
-        if (Number(woRes.rows[0]?.row_version ?? -1) !== expectedRv.work_order) {
+        const woRow = woRes.rows[0];
+        if (!woRow || woRow.status !== 'DISPATCHED' || Number(woRow.row_version) !== expectedRv.work_order) {
           await tx.rollback();
           throw new Error(`行版本冲突：erp.work_orders(${orderId}) 已被修改。`);
         }
 
-        const crewRes = await tx.query<{ row_version: number }>(
-          `SELECT row_version FROM erp.crews WHERE crew_id = $1 FOR UPDATE`,
+        const crewRes = await tx.query<{ available: boolean; row_version: number }>(
+          `SELECT available, row_version FROM erp.crews WHERE crew_id = $1 FOR UPDATE`,
           [crewId],
         );
-        if (Number(crewRes.rows[0]?.row_version ?? -1) !== expectedRv.crew) {
+        const crewRow = crewRes.rows[0];
+        const crewMatches = Boolean(
+          crewRow &&
+            (Number(crewRow.row_version) === expectedRv.crew ||
+              (noNewerWoOverlap && crewRow.available === false)),
+        );
+        if (!crewMatches) {
           await tx.rollback();
           throw new Error(`行版本冲突：erp.crews(${crewId}) 已被后续操作修改。`);
         }
 
         if (partId && partQty > 0) {
-          const partRes = await tx.query<{ row_version: number }>(
-            `SELECT row_version FROM erp.spare_parts WHERE part_id = $1 FOR UPDATE`,
+          const partRes = await tx.query<{ stock_qty: number; row_version: number }>(
+            `SELECT stock_qty, row_version FROM erp.spare_parts WHERE part_id = $1 FOR UPDATE`,
             [partId],
           );
-          if (Number(partRes.rows[0]?.row_version ?? -1) !== expectedRv.part) {
+          const partRow = partRes.rows[0];
+          const partMatches = Boolean(
+            partRow &&
+              (Number(partRow.row_version) === expectedRv.part ||
+                (noNewerWoOverlap && Number(partRow.stock_qty) === Number(afterState.stock_qty ?? -1))),
+          );
+          if (!partMatches) {
             await tx.rollback();
             throw new Error(`行版本冲突：erp.spare_parts(${partId}) 库存已被后续操作修改。`);
           }

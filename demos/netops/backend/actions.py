@@ -1030,6 +1030,215 @@ TABLE_RESTORE_COLS: dict[str, list[str]] = {
     "telemetry.event_records": ["status", "cleared_at"],
 }
 
+NETOPS_UNDOABLE_TYPES = {
+    "reroute_traffic_backup",
+    "isolate_network_link",
+    "rollback_change_request",
+}
+NETOPS_BARRIER_TYPES = {"demo_reset", "inject_fault"}
+_NETOPS_TIMESTAMP_COLS = {"updated_at", "cleared_at"}
+_NETOPS_NUMERIC_COLS = {
+    "utilization_pct",
+    "optical_rx_dbm",
+    "packet_loss_pct",
+    "latency_ms",
+    "traffic_share_pct",
+}
+
+
+def _collect_tracked_entity_keys(row: dict[str, Any]) -> set[str]:
+    keys: set[str] = set()
+    versions = row.get("entity_versions_after") or {}
+    if isinstance(versions, dict):
+        for table_name, items in versions.items():
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, dict) and item.get("pk") is not None:
+                    keys.add(f"{table_name}:{item['pk']}")
+    after_snap = row.get("after_snapshot") or {}
+    if isinstance(after_snap, dict):
+        for table_name, snap_rows in after_snap.items():
+            pk_col = TABLE_PK_MAP.get(table_name)
+            if not pk_col or not isinstance(snap_rows, list):
+                continue
+            for snap_row in snap_rows:
+                if isinstance(snap_row, dict) and pk_col in snap_row:
+                    keys.add(f"{table_name}:{snap_row[pk_col]}")
+    return keys
+
+
+def _parse_iso_dt(val: Any) -> datetime | None:
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str):
+        try:
+            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _col_value_matches(col: str, live_val: Any, expected_val: Any) -> bool:
+    if live_val is None and expected_val is None:
+        return True
+    if live_val is None or expected_val is None:
+        return False
+    if col in _NETOPS_TIMESTAMP_COLS:
+        dt_live = _parse_iso_dt(live_val)
+        dt_exp = _parse_iso_dt(expected_val)
+        if dt_live is not None and dt_exp is not None:
+            return abs((dt_live - dt_exp).total_seconds()) < 1e-3
+        return str(live_val) == str(expected_val)
+    if isinstance(expected_val, bool):
+        return bool(live_val) == expected_val
+    if col in _NETOPS_NUMERIC_COLS or isinstance(expected_val, (int, float)):
+        try:
+            return abs(float(live_val) - float(expected_val)) < 1e-6
+        except (TypeError, ValueError):
+            pass
+    return str(live_val) == str(expected_val)
+
+
+def _row_matches_after_snapshot(
+    table_name: str, live_row: dict[str, Any], after_snap_row: dict[str, Any] | None
+) -> bool:
+    if not after_snap_row:
+        return False
+    cols = TABLE_RESTORE_COLS.get(table_name)
+    if not cols:
+        return False
+    for col in cols:
+        if not _col_value_matches(col, live_row.get(col), after_snap_row.get(col)):
+            return False
+    return True
+
+
+def _find_after_snapshot_row(row: dict[str, Any], table_name: str, pk_val: Any) -> dict[str, Any] | None:
+    pk_col = TABLE_PK_MAP.get(table_name)
+    if not pk_col:
+        return None
+    snap_rows = (row.get("after_snapshot") or {}).get(table_name) or []
+    if not isinstance(snap_rows, list):
+        return None
+    for sr in snap_rows:
+        if isinstance(sr, dict) and str(sr.get(pk_col)) == str(pk_val):
+            return sr
+    return None
+
+
+def evaluate_undo_eligibility(
+    conn: Any, raw_rows_asc: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Compute is_undone, can_undo, undo_state for every PROV-O row respecting LIFO & barriers."""
+    result: dict[str, dict[str, Any]] = {}
+    if not raw_rows_asc:
+        return result
+
+    last_barrier_seq = 0
+    latest_undo_seq = 0
+    undone_targets: set[str] = set()
+    for row in raw_rows_asc:
+        seq = int(row["seq_id"])
+        if row.get("status") == "COMMITTED" and row.get("undoes_op_id"):
+            undone_targets.add(str(row["undoes_op_id"]))
+        if row.get("status") == "COMMITTED" and row.get("action_type") in NETOPS_BARRIER_TYPES and seq > last_barrier_seq:
+            last_barrier_seq = seq
+    for row in raw_rows_asc:
+        seq = int(row["seq_id"])
+        if (
+            seq > last_barrier_seq
+            and row.get("status") == "COMMITTED"
+            and row.get("action_type") == "undo_operation"
+            and seq > latest_undo_seq
+        ):
+            latest_undo_seq = seq
+
+    active_undoables = [
+        {
+            "row": r,
+            "seq": int(r["seq_id"]),
+            "keys": _collect_tracked_entity_keys(r),
+        }
+        for r in raw_rows_asc
+        if int(r["seq_id"]) > last_barrier_seq
+        and r.get("status") == "COMMITTED"
+        and r.get("action_type") in NETOPS_UNDOABLE_TYPES
+        and str(r["op_id"]) not in undone_targets
+    ]
+
+    tables_to_fetch: set[str] = set()
+    for item in active_undoables:
+        has_newer_overlap = any(
+            other["seq"] > item["seq"] and bool(item["keys"] & other["keys"])
+            for other in active_undoables
+        )
+        if not has_newer_overlap:
+            for table_name in (item["row"].get("entity_versions_after") or {}).keys():
+                if table_name in TABLE_PK_MAP:
+                    tables_to_fetch.add(table_name)
+
+    live_tables: dict[str, dict[str, dict[str, Any]]] = {}
+    with conn.cursor() as cur:
+        for table_name in tables_to_fetch:
+            pk_col = TABLE_PK_MAP[table_name]
+            cur.execute(f"SELECT * FROM {table_name}")
+            live_tables[table_name] = {str(r[pk_col]): dict(r) for r in cur.fetchall()}
+
+    for row in raw_rows_asc:
+        op_id = str(row["op_id"])
+        is_undone = op_id in undone_targets
+        if row.get("status") != "COMMITTED" or row.get("action_type") not in NETOPS_UNDOABLE_TYPES:
+            result[op_id] = {"is_undone": is_undone, "can_undo": False, "undo_state": "not_undoable"}
+            continue
+        if is_undone:
+            result[op_id] = {"is_undone": True, "can_undo": False, "undo_state": "undone"}
+            continue
+        seq = int(row["seq_id"])
+        if seq <= last_barrier_seq:
+            result[op_id] = {"is_undone": False, "can_undo": False, "undo_state": "superseded"}
+            continue
+
+        my_keys = _collect_tracked_entity_keys(row)
+        if any(other["seq"] > seq and bool(my_keys & other["keys"]) for other in active_undoables):
+            result[op_id] = {"is_undone": False, "can_undo": False, "undo_state": "blocked_by_newer"}
+            continue
+
+        has_newer_undo = latest_undo_seq > seq
+        all_match = True
+        for table_name, items in (row.get("entity_versions_after") or {}).items():
+            if table_name not in TABLE_PK_MAP or not isinstance(items, list):
+                continue
+            tbl_map = live_tables.get(table_name, {})
+            for item in items:
+                live_row = tbl_map.get(str(item["pk"]))
+                if not live_row:
+                    all_match = False
+                    break
+                exact_rv = int(live_row["row_version"]) == int(item["row_version"])
+                chained_ok = (
+                    not exact_rv
+                    and has_newer_undo
+                    and _row_matches_after_snapshot(
+                        table_name,
+                        live_row,
+                        _find_after_snapshot_row(row, table_name, item["pk"]),
+                    )
+                )
+                if not exact_rv and not chained_ok:
+                    all_match = False
+                    break
+            if not all_match:
+                break
+
+        result[op_id] = {
+            "is_undone": False,
+            "can_undo": all_match,
+            "undo_state": "ready" if all_match else "superseded",
+        }
+    return result
+
 
 def execute_undo_operation(op_id: str, actor: str = "sre-copilot@netops") -> dict[str, Any]:
     """
@@ -1072,7 +1281,59 @@ def execute_undo_operation(op_id: str, actor: str = "sre-copilot@netops") -> dic
                     status_code=409,
                 )
 
-            # Verify row_version for every tracked entity before modifying anything
+            cur.execute(
+                """
+                SELECT seq_id, op_id, action_type, status, undoes_op_id, entity_versions_after, after_snapshot
+                FROM audit.prov_operations
+                ORDER BY seq_id ASC
+                """
+            )
+            all_rows = [dict(r) for r in cur.fetchall()]
+            last_barrier_seq = 0
+            undone_targets_tx: set[str] = set()
+            for r in all_rows:
+                seq = int(r["seq_id"])
+                if r["status"] == "COMMITTED" and r["action_type"] in NETOPS_BARRIER_TYPES and seq > last_barrier_seq:
+                    last_barrier_seq = seq
+                if r["status"] == "COMMITTED" and r.get("undoes_op_id"):
+                    undone_targets_tx.add(str(r["undoes_op_id"]))
+
+            orig_seq = int(orig["seq_id"])
+            if orig_seq <= last_barrier_seq:
+                conn.rollback()
+                raise ActionError(
+                    f"行版本冲突：操作 {op_id} 发生在上一次故障注入或演练复位之前，已被归档，无法直接撤回。",
+                    status_code=409,
+                )
+
+            orig_keys = _collect_tracked_entity_keys(orig)
+            for r in all_rows:
+                seq = int(r["seq_id"])
+                if (
+                    seq > orig_seq
+                    and seq > last_barrier_seq
+                    and r["status"] == "COMMITTED"
+                    and r["action_type"] in NETOPS_UNDOABLE_TYPES
+                    and str(r["op_id"]) not in undone_targets_tx
+                ):
+                    overlap = orig_keys & _collect_tracked_entity_keys(r)
+                    if overlap:
+                        tbl, pk = next(iter(overlap)).split(":", 1)
+                        conn.rollback()
+                        raise ActionError(
+                            f"行版本冲突：{tbl}({pk}) 存在更新的未撤回操作 {r['op_id']}，请先撤回更新的后续操作。",
+                            status_code=409,
+                        )
+
+            has_newer_undo = any(
+                int(r["seq_id"]) > orig_seq
+                and int(r["seq_id"]) > last_barrier_seq
+                and r["status"] == "COMMITTED"
+                and r["action_type"] == "undo_operation"
+                for r in all_rows
+            )
+
+            # Verify row_version (or LIFO post-undo restored state match) for every tracked entity before modifying anything
             versions_expected: dict[str, list[dict[str, Any]]] = orig["entity_versions_after"] or {}
             for table_name, items in versions_expected.items():
                 pk_col = TABLE_PK_MAP.get(table_name)
@@ -1080,7 +1341,7 @@ def execute_undo_operation(op_id: str, actor: str = "sre-copilot@netops") -> dic
                     continue
                 for item in items:
                     cur.execute(
-                        f"SELECT row_version FROM {table_name} WHERE {pk_col} = %s FOR UPDATE",
+                        f"SELECT * FROM {table_name} WHERE {pk_col} = %s FOR UPDATE",
                         (item["pk"],),
                     )
                     cur_row = cur.fetchone()
@@ -1089,18 +1350,25 @@ def execute_undo_operation(op_id: str, actor: str = "sre-copilot@netops") -> dic
                         raise ActionError(
                             f"Entity {table_name}({item['pk']}) missing during undo", status_code=409
                         )
-                    if int(cur_row["row_version"]) != int(item["row_version"]):
-                        conn.rollback()
-                        raise ActionError(
-                            f"行版本冲突：{table_name}({item['pk']}) 当前版本 v{cur_row['row_version']} 与操作提交后版本 v{item['row_version']} 不一致，请先撤回更新的后续操作。",
-                            status_code=409,
-                            detail={
-                                "table": table_name,
-                                "pk": item["pk"],
-                                "expected_version": item["row_version"],
-                                "actual_version": cur_row["row_version"],
-                            },
+                    cur_dict = dict(cur_row)
+                    if int(cur_dict["row_version"]) != int(item["row_version"]):
+                        chained_ok = has_newer_undo and _row_matches_after_snapshot(
+                            table_name,
+                            cur_dict,
+                            _find_after_snapshot_row(orig, table_name, item["pk"]),
                         )
+                        if not chained_ok:
+                            conn.rollback()
+                            raise ActionError(
+                                f"行版本冲突：{table_name}({item['pk']}) 当前版本 v{cur_dict['row_version']} 与操作提交后版本 v{item['row_version']} 不一致，请先撤回更新的后续操作。",
+                                status_code=409,
+                                detail={
+                                    "table": table_name,
+                                    "pk": item["pk"],
+                                    "expected_version": item["row_version"],
+                                    "actual_version": cur_dict["row_version"],
+                                },
+                            )
 
             # Restore every entity from before_snapshot
             before_snap: dict[str, list[dict[str, Any]]] = orig["before_snapshot"] or {}

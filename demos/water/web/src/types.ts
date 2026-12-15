@@ -276,6 +276,13 @@ export interface ActionResponse {
   };
 }
 
+export type WaterRollbackState =
+  | 'ready'
+  | 'blocked_by_newer'
+  | 'superseded'
+  | 'rolled_back'
+  | 'not_rollbackable';
+
 export interface ProvOperation {
   op_id: string;
   seq_no: number;
@@ -292,6 +299,7 @@ export interface ProvOperation {
   op_hash: string;
   created_at: string;
   reversible: boolean;
+  rollback_state?: WaterRollbackState;
 }
 
 export interface AuditResponse {

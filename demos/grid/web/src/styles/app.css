@@ -1628,14 +1628,60 @@ button:not(.tour-cta):not(.tour-prev):not(.tour-pause):disabled {
   .stage-legend {
     display: none;
   }
+}
+
+@media (max-width: 1080px) and (min-width: 768px) {
   .side-drawer {
-    width: min(370px, calc(100vw - 24px));
+    width: 350px;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+  .grid-vkg-xp .stage .tour {
+    position: absolute;
+    left: 50%;
+    top: auto;
+    bottom: 16px;
+    width: min(500px, calc(100% - 32px));
+    margin: 0;
+    translate: -50% 0;
+  }
+  .grid-vkg-xp.is-drawer-open .stage:not(.is-touring) .tour {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: auto;
+    bottom: auto;
+    width: min(460px, calc(100% - 386px));
+    margin: 0;
+    translate: none;
+  }
+  .grid-vkg-xp.is-drawer-open .stage:not(.is-touring) .steps {
+    left: calc((100% - 362px) / 2);
+  }
+}
+
+@media (max-width: 767px) {
+  .side-drawer {
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    height: 54%;
   }
   .grid-vkg-xp .stage .tour,
   .grid-vkg-xp.is-drawer-open .stage:not(.is-touring) .tour {
-    left: auto;
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
     bottom: auto;
     width: auto;
+    max-height: 40%;
+    overflow-y: auto;
+    margin: 0;
+    translate: none;
   }
   .grid-vkg-xp.is-drawer-open .stage:not(.is-touring) .steps {
     left: 50%;

@@ -712,6 +712,7 @@ export function App() {
         });
         return {
           ...emptyPatch(localeRef.current),
+          keepActionable: true,
           projectForLocale: emptyPatch,
         };
       }

@@ -386,4 +386,67 @@ describe('demo-netops pure-browser zero-backend VKG runtime', () => {
       await isolated.dispose();
     }
   }, 20_000);
+
+  it('supports full 3-step LIFO undo (OP-CRB -> OP-ISO -> OP-RRT) with zero false row_version conflict and enforces barriers', async () => {
+    const isolated = createBrowserDemoClient({ injectInitialFault: true });
+    try {
+      await isolated.init();
+
+      const okRrt = await isolated.actionReroute('LNK-SP1-LF1', 'LNK-SP2-LF1');
+      const okIso = await isolated.actionIsolate('LNK-SP1-LF1');
+      const okCrb = await isolated.actionRollbackChange('CHG-2026-0412');
+      expect(okRrt.executed && okIso.executed && okCrb.executed).toBe(true);
+
+      const getMeta = (ops: Awaited<ReturnType<typeof isolated.getAuditOperations>>['operations'], opId: string) =>
+        ops.find((o) => o.op_id === opId);
+
+      // Initially only the newest overlapping op (OP-CRB) is ready; older ones are blocked_by_newer
+      const audit0 = await isolated.getAuditOperations();
+      expect(getMeta(audit0.operations, okCrb.audit.op_id)?.can_undo).toBe(true);
+      expect(getMeta(audit0.operations, okCrb.audit.op_id)?.undo_state).toBe('ready');
+      expect(getMeta(audit0.operations, okIso.audit.op_id)?.can_undo).toBe(false);
+      expect(getMeta(audit0.operations, okIso.audit.op_id)?.undo_state).toBe('blocked_by_newer');
+      expect(getMeta(audit0.operations, okRrt.audit.op_id)?.can_undo).toBe(false);
+      expect(getMeta(audit0.operations, okRrt.audit.op_id)?.undo_state).toBe('blocked_by_newer');
+
+      // Out-of-order undo must reject with 行版本冲突
+      await expect(isolated.actionUndo(okIso.audit.op_id)).rejects.toThrow(/行版本冲突/);
+      await expect(isolated.actionUndo(okRrt.audit.op_id)).rejects.toThrow(/行版本冲突/);
+
+      // 1st LIFO undo: OP-CRB -> unlocks OP-ISO
+      const u1 = await isolated.actionUndo(okCrb.audit.op_id);
+      expect(u1.undone).toBe(true);
+      const audit1 = await isolated.getAuditOperations();
+      expect(getMeta(audit1.operations, okIso.audit.op_id)?.can_undo).toBe(true);
+      expect(getMeta(audit1.operations, okIso.audit.op_id)?.undo_state).toBe('ready');
+      expect(getMeta(audit1.operations, okRrt.audit.op_id)?.undo_state).toBe('blocked_by_newer');
+
+      // 2nd LIFO undo: OP-ISO -> unlocks OP-RRT (no false row_version v6 vs v4 conflict!)
+      const u2 = await isolated.actionUndo(okIso.audit.op_id);
+      expect(u2.undone).toBe(true);
+      const audit2 = await isolated.getAuditOperations();
+      expect(getMeta(audit2.operations, okRrt.audit.op_id)?.can_undo).toBe(true);
+      expect(getMeta(audit2.operations, okRrt.audit.op_id)?.undo_state).toBe('ready');
+
+      // 3rd LIFO undo: OP-RRT -> restores degraded Act 1 state cleanly
+      const u3 = await isolated.actionUndo(okRrt.audit.op_id);
+      expect(u3.undone).toBe(true);
+      const audit3 = await isolated.getAuditOperations();
+      expect(audit3.chain_verification.valid).toBe(true);
+
+      const ovRestored = await isolated.getOverview();
+      expect(ovRestored.links.find((l) => l.link_id === 'LNK-SP1-LF1')?.link_status).toBe('DEGRADED');
+      expect(ovRestored.kpis.active_alarm_count).toBeGreaterThan(0);
+
+      // New action followed by demoReset marks un-undone op superseded
+      const okRrt2 = await isolated.actionReroute('LNK-SP1-LF1', 'LNK-SP2-LF1');
+      await isolated.demoReset({ target_version: 'v1.0', actor: 'vitest@netops' });
+      const auditAfterReset = await isolated.getAuditOperations();
+      expect(getMeta(auditAfterReset.operations, okRrt2.audit.op_id)?.can_undo).toBe(false);
+      expect(getMeta(auditAfterReset.operations, okRrt2.audit.op_id)?.undo_state).toBe('superseded');
+      await expect(isolated.actionUndo(okRrt2.audit.op_id)).rejects.toThrow(/行版本冲突/);
+    } finally {
+      await isolated.dispose();
+    }
+  }, 30_000);
 });

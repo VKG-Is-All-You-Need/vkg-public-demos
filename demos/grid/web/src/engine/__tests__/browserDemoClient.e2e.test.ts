@@ -268,4 +268,59 @@ describe('BrowserDemoClient Full-Loop E2E (PGlite + AC NR + shacl-engine + PROV-
     expect(r2.audit.chain.valid).toBe(true);
     expect(r2.audit.chain.total_records).toBe(auditBeforeReset.chain.total_records + 2);
   });
+
+  it('tracks rollback_state (ready/blocked_by_newer/superseded), supports LIFO chained rollback, and invalidates across fault/reset', async () => {
+    const isolated = createBrowserDemoClient();
+    await isolated.ensureReady();
+    try {
+      await isolated.injectFault('summer_peak_l6_trip');
+
+      const tie32 = await isolated.switchTieLine({ line_id: 32, close: true });
+      const shedB24 = await isolated.shedLoad({ bus_id: 24, shed_mw: 0.35 });
+      const wo = await isolated.dispatchWorkOrder({
+        target_line_id: 6,
+        target_bus_id: 8,
+        crew_id: 'CREW-A1',
+        part_id: 'PART-CB10',
+        part_qty: 1,
+        priority: 'P1',
+        summary: 'LIFO rollback order check',
+      });
+
+      expect(tie32.committed && shedB24.committed && wo.committed).toBe(true);
+
+      const auditInitial = await isolated.audit(50);
+      const findOp = (a: typeof auditInitial, id: string) => a.operations.find((o) => o.op_id === id);
+      expect(findOp(auditInitial, tie32.prov!.op_id)?.can_rollback).toBe(false);
+      expect(findOp(auditInitial, tie32.prov!.op_id)?.rollback_state).toBe('blocked_by_newer');
+      expect(findOp(auditInitial, shedB24.prov!.op_id)?.can_rollback).toBe(true);
+      expect(findOp(auditInitial, shedB24.prov!.op_id)?.rollback_state).toBe('ready');
+      expect(findOp(auditInitial, wo.prov!.op_id)?.can_rollback).toBe(true);
+      expect(findOp(auditInitial, wo.prov!.op_id)?.rollback_state).toBe('ready');
+
+      // Rolling back shedB24 immediately promotes tie32 to ready (even though row_version incremented)
+      await isolated.rollbackOp(shedB24.prov!.op_id);
+      const auditAfterShed = await isolated.audit(50);
+      expect(findOp(auditAfterShed, tie32.prov!.op_id)?.can_rollback).toBe(true);
+      expect(findOp(auditAfterShed, tie32.prov!.op_id)?.rollback_state).toBe('ready');
+
+      await isolated.rollbackOp(tie32.prov!.op_id);
+
+      // Re-commit tie32, then injectFault -> tie32 becomes superseded because sim_state diverged
+      const tie32b = await isolated.switchTieLine({ line_id: 32, close: true });
+      await isolated.injectFault('summer_peak_l6_trip');
+      const auditAfterFault = await isolated.audit(50);
+      expect(findOp(auditAfterFault, tie32b.prov!.op_id)?.can_rollback).toBe(false);
+      expect(findOp(auditAfterFault, tie32b.prov!.op_id)?.rollback_state).toBe('superseded');
+
+      // demoReset invalidates remaining active work order
+      await isolated.demoReset('v1.0');
+      const auditAfterReset = await isolated.audit(50);
+      expect(findOp(auditAfterReset, wo.prov!.op_id)?.can_rollback).toBe(false);
+      expect(findOp(auditAfterReset, wo.prov!.op_id)?.rollback_state).toBe('superseded');
+      await expect(isolated.rollbackOp(wo.prov!.op_id)).rejects.toThrow(/复位基线覆盖/);
+    } finally {
+      await isolated.close();
+    }
+  });
 });

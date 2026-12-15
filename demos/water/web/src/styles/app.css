@@ -1604,7 +1604,41 @@ select {
   }
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1080px) and (min-width: 768px) {
+  .workbench-drawer {
+    width: 350px;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .water-stage-xp .stage .tour {
+    position: absolute;
+    left: 50%;
+    top: auto;
+    bottom: 16px;
+    width: min(500px, calc(100% - 32px));
+    margin: 0;
+    translate: -50% 0;
+  }
+
+  .water-stage-xp .stage.has-open-drawer .tour {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: auto;
+    bottom: auto;
+    width: min(460px, calc(100% - 386px));
+    margin: 0;
+    translate: none;
+  }
+
+  .water-stage-xp .stage.has-open-drawer .steps {
+    left: calc((100% - 362px) / 2);
+  }
+}
+
+@media (max-width: 767px) {
   .app-shell {
     height: auto;
     min-height: 100vh;
@@ -1617,9 +1651,26 @@ select {
   }
 
   .workbench-drawer {
-    width: calc(100% - 24px);
+    width: auto;
+    left: 10px;
+    right: 10px;
     top: auto;
-    height: 58%;
+    bottom: 10px;
+    height: 54%;
+  }
+
+  .water-stage-xp .stage .tour,
+  .water-stage-xp .stage.has-open-drawer .tour {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    bottom: auto;
+    width: auto;
+    max-height: 40%;
+    overflow-y: auto;
+    margin: 0;
+    translate: none;
   }
 
   .planbox {

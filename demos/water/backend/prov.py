@@ -14,6 +14,129 @@ from .seed import apply_hydraulic_result_to_db
 from .shacl import validate_proposed_action
 from .sim import VALVE_HYDRAULIC_MAP, run_hydraulic_simulation
 
+WATER_REVERSIBLE_TYPES = {
+    "close_valves",
+    "adjust_pump_boost",
+    "dispatch_repair_crew",
+    "emergency_bundle",
+}
+WATER_BARRIER_TYPES = {"demo_reset", "inject_burst", "seed_baseline"}
+
+
+def _collect_water_entity_keys(after_state: dict[str, Any] | None) -> set[str]:
+    keys: set[str] = set()
+    s = after_state or {}
+    for vid in (s.get("valves") or {}).keys():
+        keys.add(f"valve:{vid}")
+    for pid in (s.get("pumps") or {}).keys():
+        keys.add(f"pump:{pid}")
+    for cid in (s.get("crews") or {}).keys():
+        keys.add(f"crew:{cid}")
+    for wo in s.get("work_orders") or []:
+        if isinstance(wo, dict) and wo.get("order_id"):
+            keys.add(f"wo:{wo['order_id']}")
+    return keys
+
+
+def _compute_water_rollback_states(conn: Any, rows_asc: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    if not rows_asc:
+        return result
+
+    last_barrier_seq = 0
+    latest_rollback_seq = 0
+    for r in rows_asc:
+        seq = int(r["seq_no"])
+        if r["action_type"] in WATER_BARRIER_TYPES and seq > last_barrier_seq:
+            last_barrier_seq = seq
+    for r in rows_asc:
+        seq = int(r["seq_no"])
+        if seq > last_barrier_seq and r["action_type"] == "rollback" and seq > latest_rollback_seq:
+            latest_rollback_seq = seq
+
+    active_ops = [
+        {"seq": int(r["seq_no"]), "op_id": r["op_id"], "keys": _collect_water_entity_keys(r.get("after_state"))}
+        for r in rows_asc
+        if int(r["seq_no"]) > last_barrier_seq
+        and r["action_type"] in WATER_REVERSIBLE_TYPES
+        and r["shacl_conforms"]
+        and not r["is_rolled_back"]
+    ]
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT valve_id, status, row_version FROM gis.valves")
+        valve_map = {r["valve_id"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT pump_id, status, speed_multiplier, row_version FROM gis.pumps")
+        pump_map = {r["pump_id"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT crew_id, status, assigned_order_id, row_version FROM ops.repair_crews")
+        crew_map = {r["crew_id"]: dict(r) for r in cur.fetchall()}
+        cur.execute("SELECT order_id, status FROM ops.work_orders")
+        wo_map = {r["order_id"]: r["status"] for r in cur.fetchall()}
+
+    for r in rows_asc:
+        op_id = r["op_id"]
+        if r["action_type"] not in WATER_REVERSIBLE_TYPES or not r["shacl_conforms"]:
+            result[op_id] = {"reversible": False, "rollback_state": "not_rollbackable"}
+            continue
+        if r["is_rolled_back"]:
+            result[op_id] = {"reversible": False, "rollback_state": "rolled_back"}
+            continue
+        seq = int(r["seq_no"])
+        if seq <= last_barrier_seq:
+            result[op_id] = {"reversible": False, "rollback_state": "superseded"}
+            continue
+        my_keys = _collect_water_entity_keys(r.get("after_state"))
+        if any(other["seq"] > seq and bool(my_keys & other["keys"]) for other in active_ops):
+            result[op_id] = {"reversible": False, "rollback_state": "blocked_by_newer"}
+            continue
+
+        has_newer_rb = latest_rollback_seq > seq
+        after_state = r.get("after_state") or {}
+        ok = True
+        for vid, exp in (after_state.get("valves") or {}).items():
+            cur_v = valve_map.get(vid)
+            if not cur_v or (
+                int(cur_v["row_version"]) != int(exp["row_version"])
+                and not (has_newer_rb and cur_v["status"] == exp["status"])
+            ):
+                ok = False
+                break
+        if ok:
+            for pid, exp in (after_state.get("pumps") or {}).items():
+                cur_p = pump_map.get(pid)
+                if not cur_p or (
+                    int(cur_p["row_version"]) != int(exp["row_version"])
+                    and not (
+                        has_newer_rb
+                        and cur_p["status"] == exp["status"]
+                        and abs(float(cur_p["speed_multiplier"]) - float(exp["speed_multiplier"])) < 1e-6
+                    )
+                ):
+                    ok = False
+                    break
+        if ok:
+            for cid, exp in (after_state.get("crews") or {}).items():
+                cur_c = crew_map.get(cid)
+                if not cur_c or (
+                    int(cur_c["row_version"]) != int(exp["row_version"])
+                    and not (
+                        has_newer_rb
+                        and cur_c["status"] == exp["status"]
+                        and cur_c.get("assigned_order_id") == exp.get("assigned_order_id")
+                    )
+                ):
+                    ok = False
+                    break
+        if ok:
+            for wo in after_state.get("work_orders") or []:
+                status = wo_map.get(wo["order_id"])
+                if not status or status == "CANCELLED":
+                    ok = False
+                    break
+
+        result[op_id] = {"reversible": ok, "rollback_state": "ready" if ok else "superseded"}
+    return result
+
 
 def compute_op_hash(
     prev_hash: str,
@@ -156,25 +279,21 @@ def list_prov_operations(limit: int = 30) -> dict[str, Any]:
                        before_state, after_state, shacl_conforms, shacl_report,
                        rolled_back_of, is_rolled_back, prev_hash, op_hash, created_at
                 FROM audit.prov_operations
-                ORDER BY seq_no DESC
-                LIMIT %s
-                """,
-                (limit,),
+                ORDER BY seq_no ASC
+                """
             )
-            rows = cur.fetchall()
+            rows_asc = [dict(r) for r in cur.fetchall()]
+        states = _compute_water_rollback_states(conn, rows_asc)
 
     ops = []
-    for r in rows:
-        reversible = (
-            r["action_type"] in ("close_valves", "adjust_pump_boost", "dispatch_repair_crew", "emergency_bundle")
-            and r["shacl_conforms"]
-            and not r["is_rolled_back"]
-        )
+    for r in list(reversed(rows_asc))[:limit]:
+        meta = states.get(r["op_id"], {"reversible": False, "rollback_state": "not_rollbackable"})
         ops.append(
             {
                 **r,
                 "created_at": r["created_at"].isoformat(),
-                "reversible": reversible,
+                "reversible": meta["reversible"],
+                "rollback_state": meta["rollback_state"],
             }
         )
     return {"chain": chain_status, "operations": ops}
@@ -565,17 +684,57 @@ def rollback_operation(op_id: str, actor: str = "operator:rollback") -> dict[str
                 before_state = orig["before_state"]
                 after_state = orig["after_state"]
 
+                cur.execute(
+                    """
+                    SELECT seq_no, op_id, action_type, after_state, shacl_conforms, is_rolled_back
+                    FROM audit.prov_operations
+                    ORDER BY seq_no ASC
+                    """
+                )
+                all_rows = [dict(r) for r in cur.fetchall()]
+                last_barrier_seq = 0
+                for r in all_rows:
+                    seq = int(r["seq_no"])
+                    if r["action_type"] in WATER_BARRIER_TYPES and seq > last_barrier_seq:
+                        last_barrier_seq = seq
+                orig_seq = int(orig["seq_no"])
+                if orig_seq <= last_barrier_seq:
+                    raise RuntimeError(f"Operation {op_id} was superseded by a subsequent reset or burst injection")
+                orig_keys = _collect_water_entity_keys(after_state)
+                for r in all_rows:
+                    seq = int(r["seq_no"])
+                    if (
+                        seq > orig_seq
+                        and seq > last_barrier_seq
+                        and r["action_type"] in WATER_REVERSIBLE_TYPES
+                        and r["shacl_conforms"]
+                        and not r["is_rolled_back"]
+                    ):
+                        overlap = orig_keys & _collect_water_entity_keys(r.get("after_state"))
+                        if overlap:
+                            raise RuntimeError(
+                                f"Row version conflict: newer operation {r['op_id']} modified {next(iter(overlap))}"
+                            )
+                has_newer_rb = any(
+                    int(r["seq_no"]) > orig_seq
+                    and int(r["seq_no"]) > last_barrier_seq
+                    and r["action_type"] == "rollback"
+                    for r in all_rows
+                )
+
                 # Optimistic row-version checks & restorations
                 restored_summary: dict[str, Any] = {"valves": {}, "pumps": {}, "crews": {}, "work_orders": []}
 
-                # 1. Restore valves with strict row_version check
+                # 1. Restore valves with optimistic row_version check (or LIFO post-rollback match)
                 for vid, expected_after in after_state.get("valves", {}).items():
                     cur.execute(
                         "SELECT status, row_version FROM gis.valves WHERE valve_id = %s FOR UPDATE",
                         (vid,),
                     )
                     cur_v = cur.fetchone()
-                    if cur_v["row_version"] != expected_after["row_version"]:
+                    exact_rv = cur_v and int(cur_v["row_version"]) == int(expected_after["row_version"])
+                    chained_ok = bool(cur_v and has_newer_rb and cur_v["status"] == expected_after["status"])
+                    if not exact_rv and not chained_ok:
                         raise RuntimeError(
                             f"Row version conflict on valve {vid}: expected v{expected_after['row_version']}, "
                             f"found v{cur_v['row_version']}"
@@ -595,14 +754,21 @@ def rollback_operation(op_id: str, actor: str = "operator:rollback") -> dict[str
                         (prev_pipe["status"], pid),
                     )
 
-                # 2. Restore pumps with strict row_version check
+                # 2. Restore pumps with optimistic row_version check (or LIFO post-rollback match)
                 for pid, expected_after in after_state.get("pumps", {}).items():
                     cur.execute(
                         "SELECT status, speed_multiplier, row_version FROM gis.pumps WHERE pump_id = %s FOR UPDATE",
                         (pid,),
                     )
                     cur_p = cur.fetchone()
-                    if cur_p["row_version"] != expected_after["row_version"]:
+                    exact_rv = cur_p and int(cur_p["row_version"]) == int(expected_after["row_version"])
+                    chained_ok = bool(
+                        cur_p
+                        and has_newer_rb
+                        and cur_p["status"] == expected_after["status"]
+                        and abs(float(cur_p["speed_multiplier"]) - float(expected_after["speed_multiplier"])) < 1e-6
+                    )
+                    if not exact_rv and not chained_ok:
                         raise RuntimeError(
                             f"Row version conflict on pump {pid}: expected v{expected_after['row_version']}, "
                             f"found v{cur_p['row_version']}"
@@ -624,14 +790,21 @@ def rollback_operation(op_id: str, actor: str = "operator:rollback") -> dict[str
                         "row_version": rrow["row_version"],
                     }
 
-                # 3. Restore crews & cancel work orders with row_version check
+                # 3. Restore crews & cancel work orders with optimistic row_version check (or LIFO match)
                 for cid, expected_after in after_state.get("crews", {}).items():
                     cur.execute(
                         "SELECT status, assigned_order_id, row_version FROM ops.repair_crews WHERE crew_id = %s FOR UPDATE",
                         (cid,),
                     )
                     cur_c = cur.fetchone()
-                    if cur_c["row_version"] != expected_after["row_version"]:
+                    exact_rv = cur_c and int(cur_c["row_version"]) == int(expected_after["row_version"])
+                    chained_ok = bool(
+                        cur_c
+                        and has_newer_rb
+                        and cur_c["status"] == expected_after["status"]
+                        and cur_c.get("assigned_order_id") == expected_after.get("assigned_order_id")
+                    )
+                    if not exact_rv and not chained_ok:
                         raise RuntimeError(
                             f"Row version conflict on crew {cid}: expected v{expected_after['row_version']}, "
                             f"found v{cur_c['row_version']}"

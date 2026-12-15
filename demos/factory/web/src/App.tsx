@@ -677,11 +677,13 @@ export function App() {
           }));
           if (signal?.aborted) throw makeAbortError();
 
+          const isOpRollbackable = (op: (typeof auditBefore.operations)[number]): boolean =>
+            typeof op.can_rollback === 'boolean'
+              ? op.can_rollback
+              : !op.rolled_back && op.shacl_conforms && ROLLBACKABLE_OP_TYPES.has(op.op_type);
           const targetOp = explicitOpId
             ? auditBefore.operations.find((op) => op.op_id === explicitOpId)
-            : auditBefore.operations.find(
-                (op) => !op.rolled_back && ROLLBACKABLE_OP_TYPES.has(op.op_type),
-              );
+            : auditBefore.operations.find(isOpRollbackable);
 
           if (!targetOp) {
             await refreshAuthoritativeSnapshot();
@@ -707,6 +709,7 @@ export function App() {
             });
             return {
               ...projectNone(localeRef.current),
+              keepActionable: true,
               projectForLocale: projectNone,
             };
           }
@@ -1382,8 +1385,10 @@ export function App() {
   const handleRollbackOp = useCallback(
     (opId: string) => {
       const latestRollbackableId =
-        auditOpsRef.current.find(
-          (op) => !op.rolled_back && ROLLBACKABLE_OP_TYPES.has(op.op_type),
+        auditOpsRef.current.find((op) =>
+          typeof op.can_rollback === 'boolean'
+            ? op.can_rollback
+            : !op.rolled_back && op.shacl_conforms && ROLLBACKABLE_OP_TYPES.has(op.op_type),
         )?.op_id ?? null;
       if (opId === latestRollbackableId) {
         void dispatchGuidedOrDirect('[data-tour-target="action-rollback-latest"]', () =>

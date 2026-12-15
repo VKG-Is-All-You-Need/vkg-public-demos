@@ -1212,14 +1212,30 @@ def execute_v2g_discharge(req: V2GDischargeRequest, dsn: str = APP_RW_DSN) -> di
 # -----------------------------------------------------------------------------
 # One-Click PROV-O Rollback (with row_version conflict verification)
 # -----------------------------------------------------------------------------
+def _sim_state_matches_expected(sim_now: dict[str, Any], expected: dict[str, Any] | None) -> bool:
+    if not expected:
+        return False
+    return (
+        abs(float(sim_now["load_multiplier"]) - float(expected.get("load_multiplier", -1))) < 1e-9
+        and sorted(int(x) for x in sim_now["tripped_lines"])
+        == sorted(int(x) for x in (expected.get("tripped_lines") or []))
+        and sorted(int(x) for x in sim_now["closed_ties"])
+        == sorted(int(x) for x in (expected.get("closed_ties") or []))
+        and {str(k): float(v) for k, v in (sim_now["shed_loads"] or {}).items()}
+        == {str(k): float(v) for k, v in (expected.get("shed_loads") or {}).items()}
+        and {str(k): float(v) for k, v in (sim_now["v2g_dispatch"] or {}).items()}
+        == {str(k): float(v) for k, v in (expected.get("v2g_dispatch") or {}).items()}
+    )
+
+
 def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = APP_RW_DSN) -> dict[str, Any]:
-    """Verify current DB row_versions against recorded op_id after_state, restore before_state, append rollback PROV-O."""
+    """Verify current DB row_versions (or LIFO chained state) against recorded op_id after_state, restore before_state, append rollback PROV-O."""
     with psycopg.connect(dsn) as conn:
         active_version = _get_active_version(conn)
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT op_id, action_type, status, rolled_back, entity_uri,
+                SELECT seq_id, op_id, action_type, status, rolled_back, entity_uri,
                        before_state_json, after_state_json
                 FROM audit.prov_operations
                 WHERE op_id = %s
@@ -1231,7 +1247,11 @@ def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = A
             if not op_row:
                 conn.rollback()
                 raise ValueError(f"Operation {op_id} not found.")
-            _, action_type, status, rolled_back, entity_uri, before_state, after_state = op_row
+            op_seq, _, action_type, status, rolled_back, entity_uri, before_state, after_state = op_row
+            op_seq = int(op_seq)
+
+            cur.execute("SELECT COALESCE(MAX(seq_id), 0) FROM audit.prov_operations WHERE status = 'RESET' OR action_type = 'demo_reset'")
+            last_reset_seq = int(cur.fetchone()[0] or 0)
 
         if status != "COMMITTED":
             conn.rollback()
@@ -1239,12 +1259,55 @@ def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = A
         if rolled_back:
             conn.rollback()
             raise ActionConflictError(f"操作 {op_id} 已经被撤回过，无法重复撤回。")
+        if op_seq <= last_reset_seq:
+            conn.rollback()
+            raise ActionConflictError(f"操作 {op_id} 发生在上一次复位之前，已被归档，无法直接撤回。")
 
         expected_rv = after_state.get("row_versions", {})
 
         if action_type in ("switch_tie_line", "shed_noncritical_load", "dispatch_v2g_discharge"):
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT op_id FROM audit.prov_operations
+                    WHERE seq_id > %s AND seq_id > %s
+                      AND status = 'COMMITTED' AND rolled_back = FALSE
+                      AND action_type IN ('switch_tie_line', 'shed_noncritical_load', 'dispatch_v2g_discharge')
+                    ORDER BY seq_id DESC LIMIT 1
+                    """,
+                    (op_seq, last_reset_seq),
+                )
+                newer_sim_row = cur.fetchone()
+                if newer_sim_row:
+                    conn.rollback()
+                    raise ActionConflictError(
+                        f"存在更晚提交的未撤回电网拓扑操作 {newer_sim_row[0]}，请先按倒序撤回最新操作。"
+                    )
+                cur.execute(
+                    """
+                    SELECT after_state_json FROM audit.prov_operations
+                    WHERE seq_id > %s AND seq_id > %s
+                      AND status = 'ROLLED_BACK' AND action_type = 'rollback'
+                      AND payload_json->>'original_action_type' IN ('switch_tie_line', 'shed_noncritical_load', 'dispatch_v2g_discharge')
+                    ORDER BY seq_id DESC LIMIT 1
+                    """,
+                    (op_seq, last_reset_seq),
+                )
+                latest_rb_row = cur.fetchone()
+                latest_sim_rb_rv = (
+                    ((latest_rb_row[0] or {}).get("row_versions") or {}).get("sim_state")
+                    if latest_rb_row
+                    else None
+                )
+
             sim_now = _lock_sim_state(conn)
-            if sim_now["row_version"] != expected_rv.get("sim_state"):
+            exact_sim_match = sim_now["row_version"] == expected_rv.get("sim_state")
+            chained_sim_match = (
+                isinstance(latest_sim_rb_rv, int)
+                and sim_now["row_version"] == latest_sim_rb_rv
+                and _sim_state_matches_expected(sim_now, after_state.get("sim_state"))
+            )
+            if not exact_sim_match and not chained_sim_match:
                 conn.rollback()
                 raise ActionConflictError(
                     f"行版本冲突：scada.sim_state 当前版本 {sim_now['row_version']} ≠ 记录版本 {expected_rv.get('sim_state')}。"
@@ -1256,7 +1319,7 @@ def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = A
                 with conn.cursor() as cur:
                     cur.execute("SELECT row_version FROM scada.line_telemetry WHERE line_id = %s FOR UPDATE", (line_id,))
                     cur_rv = int(cur.fetchone()[0])
-                if cur_rv != expected_rv.get(f"line_telemetry_{line_id}"):
+                if not chained_sim_match and cur_rv != expected_rv.get(f"line_telemetry_{line_id}"):
                     conn.rollback()
                     raise ActionConflictError(
                         f"行版本冲突：scada.line_telemetry({line_id}) 当前版本 {cur_rv} ≠ {expected_rv.get(f'line_telemetry_{line_id}')}。"
@@ -1266,7 +1329,7 @@ def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = A
                 with conn.cursor() as cur:
                     cur.execute("SELECT row_version FROM scada.bus_telemetry WHERE bus_id = %s FOR UPDATE", (bus_id,))
                     cur_rv = int(cur.fetchone()[0])
-                if cur_rv != expected_rv.get(f"bus_telemetry_{bus_id}"):
+                if not chained_sim_match and cur_rv != expected_rv.get(f"bus_telemetry_{bus_id}"):
                     conn.rollback()
                     raise ActionConflictError(
                         f"行版本冲突：scada.bus_telemetry({bus_id}) 当前版本 {cur_rv} ≠ {expected_rv.get(f'bus_telemetry_{bus_id}')}。"
@@ -1274,12 +1337,21 @@ def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = A
             elif action_type == "dispatch_v2g_discharge":
                 hub_id = str(before_state["hub_id"])
                 with conn.cursor() as cur:
-                    cur.execute("SELECT row_version FROM der.v2g_charging_hubs WHERE hub_id = %s FOR UPDATE", (hub_id,))
-                    cur_rv = int(cur.fetchone()[0])
-                if cur_rv != expected_rv.get("v2g_hub"):
+                    cur.execute("SELECT current_discharge_mw, row_version FROM der.v2g_charging_hubs WHERE hub_id = %s FOR UPDATE", (hub_id,))
+                    hub_row = cur.fetchone()
+                if not hub_row:
+                    conn.rollback()
+                    raise ActionConflictError(f"行版本冲突：der.v2g_charging_hubs({hub_id}) 不存在。")
+                cur_mw, cur_rv = float(hub_row[0]), int(hub_row[1])
+                if not chained_sim_match and cur_rv != expected_rv.get("v2g_hub"):
                     conn.rollback()
                     raise ActionConflictError(
                         f"行版本冲突：der.v2g_charging_hubs({hub_id}) 当前版本 {cur_rv} ≠ {expected_rv.get('v2g_hub')}。"
+                    )
+                if chained_sim_match and abs(cur_mw - float(after_state.get("current_discharge_mw", 0))) >= 1e-6:
+                    conn.rollback()
+                    raise ActionConflictError(
+                        f"行版本冲突：der.v2g_charging_hubs({hub_id}) 当前放电功率已被后续操作修改。"
                     )
                 with conn.cursor() as cur:
                     cur.execute(
@@ -1319,22 +1391,37 @@ def rollback_operation(op_id: str, operator: str = "dispatcher-01", dsn: str = A
             part_qty = int(before_state.get("part_qty", 0))
 
             with conn.cursor() as cur:
-                cur.execute("SELECT row_version FROM erp.work_orders WHERE order_id = %s FOR UPDATE", (order_id,))
-                wo_rv = int(cur.fetchone()[0])
-                if wo_rv != expected_rv.get("work_order"):
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM audit.prov_operations
+                    WHERE seq_id > %s AND seq_id > %s
+                      AND status = 'COMMITTED' AND rolled_back = FALSE
+                      AND action_type = 'dispatch_maintenance_order'
+                      AND (
+                        before_state_json->>'crew_id' = %s
+                        OR (%s::text IS NOT NULL AND %s::int > 0 AND before_state_json->>'part_id' = %s)
+                      )
+                    """,
+                    (op_seq, last_reset_seq, crew_id, part_id, part_qty, part_id),
+                )
+                no_newer_wo_overlap = int(cur.fetchone()[0] or 0) == 0
+
+                cur.execute("SELECT status, row_version FROM erp.work_orders WHERE order_id = %s FOR UPDATE", (order_id,))
+                wo_row = cur.fetchone()
+                if not wo_row or str(wo_row[0]) != "DISPATCHED" or int(wo_row[1]) != expected_rv.get("work_order"):
                     conn.rollback()
                     raise ActionConflictError(f"行版本冲突：erp.work_orders({order_id}) 已被修改。")
 
-                cur.execute("SELECT row_version FROM erp.crews WHERE crew_id = %s FOR UPDATE", (crew_id,))
-                crew_rv = int(cur.fetchone()[0])
-                if crew_rv != expected_rv.get("crew"):
+                cur.execute("SELECT available, row_version FROM erp.crews WHERE crew_id = %s FOR UPDATE", (crew_id,))
+                crew_row = cur.fetchone()
+                if not crew_row or (int(crew_row[1]) != expected_rv.get("crew") and not (no_newer_wo_overlap and not bool(crew_row[0]))):
                     conn.rollback()
                     raise ActionConflictError(f"行版本冲突：erp.crews({crew_id}) 已被后续操作修改。")
 
                 if part_id and part_qty > 0:
-                    cur.execute("SELECT row_version FROM erp.spare_parts WHERE part_id = %s FOR UPDATE", (part_id,))
-                    part_rv = int(cur.fetchone()[0])
-                    if part_rv != expected_rv.get("part"):
+                    cur.execute("SELECT stock_qty, row_version FROM erp.spare_parts WHERE part_id = %s FOR UPDATE", (part_id,))
+                    part_row = cur.fetchone()
+                    if not part_row or (int(part_row[1]) != expected_rv.get("part") and not (no_newer_wo_overlap and int(part_row[0]) == int(after_state.get("stock_qty", -1)))):
                         conn.rollback()
                         raise ActionConflictError(f"行版本冲突：erp.spare_parts({part_id}) 库存已被后续操作修改。")
 

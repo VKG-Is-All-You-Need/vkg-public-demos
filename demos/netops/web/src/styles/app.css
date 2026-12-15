@@ -958,3 +958,62 @@ button {
     display: none;
   }
 }
+
+@media (max-width: 1080px) and (min-width: 768px) {
+  .workbench-drawer {
+    width: 350px;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .app-shell.vkg-xp .tour {
+    position: absolute;
+    left: 50%;
+    top: auto;
+    bottom: 16px;
+    width: min(500px, calc(100% - 32px));
+    margin: 0;
+    translate: -50% 0;
+  }
+
+  .app-shell.vkg-xp.has-drawer .tour {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: auto;
+    bottom: auto;
+    width: min(460px, calc(100% - 386px));
+    margin: 0;
+    translate: none;
+  }
+
+  .app-shell.vkg-xp.has-drawer .steps {
+    left: calc((100% - 362px) / 2);
+  }
+}
+
+@media (max-width: 767px) {
+  .workbench-drawer {
+    width: auto;
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 10px;
+    height: 54%;
+  }
+
+  .app-shell.vkg-xp .tour,
+  .app-shell.vkg-xp.has-drawer .tour {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    bottom: auto;
+    width: auto;
+    max-height: 40%;
+    overflow-y: auto;
+    margin: 0;
+    translate: none;
+  }
+}
