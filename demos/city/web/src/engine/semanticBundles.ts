@@ -32,7 +32,14 @@ export type CityQueryId =
   | 'busShopping'
   | 'floodRiskCorridors';
 
+export const EXPLORATION_TOOLS = [
+  'describe_city_ontology_and_schema', 'query_city_sql', 'get_traffic_overview', 'trace_person_day',
+  'search_city_entities', 'query_venue_footfall_or_attendance', 'query_city_environment',
+  'focus_3d_entity', 'highlight_3d_entities', 'set_simulation_time', 'set_view_mode', 'run_vkg_query',
+] as const;
+export type ExplorationTool = typeof EXPLORATION_TOOLS[number];
 export type CityToolId =
+  | ExplorationTool
   | 'read_entity_wiki'
   | 'query_timeseries'
   | 'search_entities'
@@ -397,6 +404,7 @@ const V10_QUERIES: readonly CityQueryId[] = [
 const V11_QUERIES: readonly CityQueryId[] = [...V10_QUERIES, 'floodRiskCorridors'];
 
 const V10_TOOLS: readonly CityToolId[] = [
+  ...EXPLORATION_TOOLS,
   'read_entity_wiki',
   'query_timeseries',
   'search_entities',

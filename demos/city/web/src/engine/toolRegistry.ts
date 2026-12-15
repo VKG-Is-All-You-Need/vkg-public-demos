@@ -8,6 +8,7 @@
  * Commit (`executeProposal`) is intentionally NOT registered here — it remains
  * strictly gated behind the human Approve button in the UI.
  */
+import { explorationTools, findEntity, type Chip, type Insight, type SceneCommand } from './exploration';
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { formatShaclViolation } from '../i18n/domain';
 import type { SourceId } from '../lib/city/sources';
@@ -31,6 +32,10 @@ export interface ToolContext {
   sources: ReadonlySet<SourceId>;
   activeVersion: SemanticVersionId;
   detail: boolean;
+  scene?: (command: SceneCommand) => void;
+  onResult?: (result: ToolInvocationResult, args: Record<string, unknown>) => void;
+  progress?: (id: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface ToolDescriptor {
@@ -59,9 +64,12 @@ export interface ToolInvocationResult {
   data: Record<string, unknown>;
   proposal?: ActionProposal;
   impactedEntities: string[];
+  rows?: Insight[];
+  chips?: Chip[];
+  sql?: string;
 }
 
-interface RegisteredTool extends ToolDescriptor {
+export interface RegisteredTool extends ToolDescriptor {
   validateArgs: (raw: unknown) => Record<string, unknown>;
   execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolInvocationResult>;
 }
@@ -137,27 +145,29 @@ function reqIntArray(
 const urbanClasses = [':UrbanTree', ':UrbanShrub', ':StreetLight', ':WaterBody', ':Park', ':Station', ':BusStop', ':WeatherStation'];
 
 const TOOLS: RegisteredTool[] = [
+  ...explorationTools,
   // ── 1. Read / Wiki / Time-Series Tools ──
   {
     toolId: 'read_entity_wiki',
     kind: 'read',
     minVersion: 'v1.0',
-    applicableClasses: [':Hospital', ':Building', ':Intersection', ':RoadSegment', ':EmergencyVehicle', ':DrainagePump', ':FloodSensor', ...urbanClasses],
+    applicableClasses: [':Person', ':Merchant', ':Company', ':FootfallSensor', ':Hospital', ':Building', ':Intersection', ':RoadSegment', ':EmergencyVehicle', ':DrainagePump', ':FloodSensor', ...urbanClasses],
     labelZh: '读取实体 Wiki 档案',
     labelEn: 'Read Entity Wiki',
     descriptionZh: '读取指定实体的本体元数据、PGlite 实时指标、双向 WikiLinks 与历史操作记录。',
-    descriptionEn: 'Reads ontology YAML frontmatter, live PGlite telemetry, WikiLinks, and audit notes for an entityKey.',
+    descriptionEn: 'Reads the current entity dossier, telemetry, relations, activity ledger and notes for an entity_id.',
     parametersSchema: {
       type: 'object',
       properties: {
-        entityKey: { type: 'string', description: 'Entity key like building:10, node:7, edge:14, emergency:AMB-01, pump:PUMP-01, or flood_sensor:FS-01' },
+        entity_id: { type: 'string', description: 'Entity key like building:10, node:7, edge:14, emergency:AMB-01, pump:PUMP-01, or flood_sensor:FS-01' },
       },
-      required: ['entityKey'],
+      required: ['entity_id'],
       additionalProperties: false,
     },
     validateArgs(raw) {
       const obj = asObject(raw, 'read_entity_wiki');
-      assertAllowedKeys(obj, ['entityKey'], 'read_entity_wiki');
+      assertAllowedKeys(obj, ['entityKey', 'entity_id'], 'read_entity_wiki');
+      if (obj.entity_id !== undefined) return {entityKey:reqString(obj,'entity_id','read_entity_wiki',50)};
       const entityKey = reqString(obj, 'entityKey', 'read_entity_wiki', 40);
       if (!/^[a-z_]+:[A-Za-z0-9_-]+$/.test(entityKey)) {
         throw new Error('entityKey must match <type>:<id> format.');
@@ -166,7 +176,8 @@ const TOOLS: RegisteredTool[] = [
     },
     async execute(args, ctx) {
       const entityKey = String(args.entityKey);
-      const wiki = await generateEntityWiki(ctx.pg, entityKey, {
+      const item = await findEntity(ctx, entityKey);
+      const wiki = await generateEntityWiki(ctx.pg, item.key, {
         simTime: ctx.simTime,
         sources: ctx.sources,
         activeVersion: ctx.activeVersion,
@@ -176,6 +187,12 @@ const TOOLS: RegisteredTool[] = [
         toolId: 'read_entity_wiki',
         kind: 'read',
         semanticVersion: ctx.activeVersion,
+        chips: [item, ...wiki.outgoingLinks.slice(0,8).map(l => ({key:l.targetKey,zh:l.labelZh,en:l.labelEn}))],
+        rows: wiki.facts.filter(f => f.connected).map(f => ({
+          zh: [f.labelZh,f.labelLink?.labelZh,f.valueZh].filter(Boolean).join(' '),
+          en: [f.labelEn,f.labelLink?.labelEn,f.valueEn].filter(Boolean).join(' '),key:f.labelLink?.targetKey,
+        })),
+        sql: wiki.timeSeries.executedSql,
         summaryZh: `已读取 ${wiki.titleZh}（${wiki.className}）Wiki 档案：${wiki.facts.length} 项事实，${wiki.notes.length} 条记录。`,
         summaryEn: `Loaded Wiki for ${wiki.titleEn} (${wiki.className}): ${wiki.facts.length} facts, ${wiki.notes.length} notes.`,
         data: {
@@ -192,6 +209,11 @@ const TOOLS: RegisteredTool[] = [
           currentMetric: wiki.timeSeries.currentValue,
           metricName: wiki.timeSeries.metric,
           links: wiki.outgoingLinks.map((l) => l.targetKey),
+          backlinks: wiki.backlinks.slice(0,50).map(l => l.targetKey),
+          ledgers: wiki.ledgers.map(l => ({ type:l.type, count:l.rows.length, rows:l.rows.slice(0,50) })),
+          iri: wiki.iri, version:wiki.semanticVersion,
+          metadata: wiki.yamlFrontmatter,
+          observations: wiki.timeSeries.points,
           recentNotes: wiki.notes.slice(0, 3).map((n) => n.titleEn),
         },
         impactedEntities: [entityKey],
@@ -773,6 +795,18 @@ function proposalToToolResult(toolId: ActionToolId, proposal: ActionProposal): T
 }
 
 const TOOL_MAP = new Map<CityToolId, RegisteredTool>(TOOLS.map((t) => [t.toolId, t]));
+// Use explicit proposal names on the wire. Existing guided scenarios and
+// older clients retain their original registry IDs and validation paths.
+const modelNames = new Map<CityToolId, string>([
+  ['computeCongestionCascade', 'compute_congestion_cascade'],
+  ['predictBypassETA', 'predict_emergency_detour_eta'],
+  ['estimateFloodImpact', 'assess_storm_drainage_impact'],
+  ['adjust_signal_timing', 'propose_signal_plan'],
+  ['activate_emergency_corridor', 'propose_emergency_corridor'],
+  ['dispatch_drainage_pump', 'propose_pump_boost'],
+  ['close_road_corridor', 'propose_close_road_corridor'],
+]);
+const registryNames = new Map([...modelNames].map(([id, alias]) => [alias, id]));
 
 export function listToolsForVersion(activeVersion: SemanticVersionId): ToolDescriptor[] {
   const allowed = new Set<string>(CITY_SEMANTIC_BUNDLES[activeVersion].allowedToolIds);
@@ -786,7 +820,7 @@ export function listToolsForEntity(className: string, activeVersion: SemanticVer
 }
 
 export function getToolDescriptor(toolId: string): ToolDescriptor | null {
-  const tool = TOOL_MAP.get(toolId as CityToolId);
+  const tool = TOOL_MAP.get(registryNames.get(toolId) ?? toolId as CityToolId);
   if (!tool) return null;
   const { validateArgs: _v, execute: _e, ...desc } = tool;
   return desc;
@@ -796,7 +830,7 @@ export function toOpenAiTools(activeVersion: SemanticVersionId) {
   return listToolsForVersion(activeVersion).map((t) => ({
     type: 'function' as const,
     function: {
-      name: t.toolId,
+      name: modelNames.get(t.toolId) ?? t.toolId,
       description: `${t.descriptionEn} [${t.kind}; minVersion=${t.minVersion}]`,
       parameters: t.parametersSchema,
     },
@@ -808,7 +842,7 @@ export async function invokeCityTool(
   rawArgs: unknown,
   ctx: ToolContext,
 ): Promise<ToolInvocationResult> {
-  const tool = TOOL_MAP.get(toolId as CityToolId);
+  const tool = TOOL_MAP.get(registryNames.get(toolId) ?? toolId as CityToolId);
   if (!tool) {
     throw new Error(`Unknown ontology tool "${toolId}".`);
   }
@@ -819,5 +853,12 @@ export async function invokeCityTool(
     );
   }
   const validated = tool.validateArgs(rawArgs);
-  return tool.execute(validated, ctx);
+  if (!ctx.detail && String(validated.entityKey).startsWith('person:')) throw Error('Privacy aggregate');
+  ctx.signal?.throwIfAborted();
+  ctx.progress?.(toolId);
+  const result = await tool.execute(validated, ctx);
+  if (ctx.signal?.aborted && result.proposal) await ctx.actionEngine.cancelProposal(result.proposal.proposalId);
+  ctx.signal?.throwIfAborted();
+  ctx.onResult?.(result, validated);
+  return result;
 }

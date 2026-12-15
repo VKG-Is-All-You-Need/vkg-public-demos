@@ -3050,7 +3050,7 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 }
 
 
-.city-stage:has([data-workbench-panel="agent"]:not([hidden])) [data-view="city"] .geo-pin:not(.pin-action, .pin-agent-asset, .pin-station, .pin-selected, .pin-marker) {
+.city-stage:has([data-workbench-panel="agent"]:not([hidden])) [data-view="city"] .geo-pin:not(.pin-action, .pin-agent-asset, .pin-station, .pin-selected, .pin-marker, .pin-copilot) {
   visibility: hidden;
 }
 [data-action][data-view="city"] .geo-pin:not(.pin-action) { visibility: hidden; }
@@ -3079,7 +3079,6 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 .xp .pins .pin-action.is-success { background: #00543d; border-color: #5dffbd; }
 .pin-action span:empty { display: none; }
 
-.byok-box,
 .direct-tools,
 .evo-box,
 .audit-box {
@@ -3089,84 +3088,12 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
   border-top: 1px solid var(--line);
 }
 
-.byok-box {
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 10px;
-  color: var(--ink-2);
-}
-
 .xp .direct-tools .panel-label { color: var(--ink-2); }
-.xp .byok-head .panel-label { color: var(--ink); font-size: 13px; font-weight: 650; }
-.byok-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.byok-chips button {
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 12px;
-  padding: 3px 7px;
-  font-size: 11px;
-  color: var(--accent-ink);
-}
-.byok-chips button:hover, .byok-send-btn:hover { border-color: var(--accent-ink); }
-.byok-input::placeholder { color: var(--muted); }
-.byok-head,
 .evo-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.byok-config-btn {
-  padding: 3px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  font-size: 11px;
-  color: var(--ink-2);
-}
-
-.byok-config-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
-.byok-input-row {
-  display: flex;
-  gap: 5px;
-}
-
-.byok-input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--ink);
-  font-size: 12px;
-}
-
-.byok-send-btn {
-  flex: none;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent-ink);
-}
-
-.byok-output {
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .direct-tools-grid {

@@ -8,15 +8,8 @@
  */
 import { escapeHtml } from 'vkg-3d-layers';
 import { renderMarkersHtml } from '../appTemplate';
-import {
-  getByokApiKey,
-  isLocalhostTestAllowed,
-  loadByokConfig,
-  runByokAgentTurn,
-  saveByokConfig,
-  setByokApiKey,
-  testByokConnection,
-} from '../engine/byokClient';
+import { setupCopilot } from './copilot';
+import type { SceneCommand } from '../engine/exploration';
 import type { ActionExecutionResult, ActionProposal } from '../engine/cityActions';
 import type { CityEngine } from '../engine/cityEngine';
 import type { CityEvolutionResult } from '../engine/cityEvolution';
@@ -28,7 +21,6 @@ import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookStepLog } from '../engine
 import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
 import { tCity, type CityMessageKey } from '../i18n/dict';
 import {
-  formatByokError,
   formatProvActionLabel,
   formatProvRecordSummary,
   formatProvStatusBadge,
@@ -277,24 +269,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const proposalCard = root.querySelector<HTMLElement>('[data-proposal-card]')!;
   const agentTraceEl = root.querySelector<HTMLElement>('[data-agent-trace]')!;
   const directToolsEl = root.querySelector<HTMLElement>('[data-direct-tools]')!;
-  const byokPromptInput = root.querySelector<HTMLInputElement>('[data-byok-prompt]')!;
-  const byokSendBtn = root.querySelector<HTMLButtonElement>('[data-byok-send]')!;
-  const byokOutputEl = root.querySelector<HTMLElement>('[data-byok-output]')!;
+  const inChat = () => !!proposalCard.closest('[data-copilot]');
+  const actionVisible = () => inChat() ? stage.classList.contains('copilot-on') : showAgentScene;
   const activeVerBadge = root.querySelector<HTMLElement>('[data-active-version-badge]')!;
   const evolveV11Btn = root.querySelector<HTMLButtonElement>('[data-evolve-v11]')!;
   const switchV10Btn = root.querySelector<HTMLButtonElement>('[data-switch-v10]')!;
   const evoStepsEl = root.querySelector<HTMLElement>('[data-evolution-steps]')!;
   const auditChainBadge = root.querySelector<HTMLElement>('[data-audit-chain-badge]')!;
   const auditListEl = root.querySelector<HTMLElement>('[data-audit-list]')!;
-
-  const byokDialog = root.querySelector<HTMLDetailsElement>('[data-byok-dialog]')!;
-  const byokBaseUrlInput = document.querySelector<HTMLInputElement>('[data-byok-baseurl]')!;
-  const byokModelInput = document.querySelector<HTMLInputElement>('[data-byok-model]')!;
-  const byokKeyInput = document.querySelector<HTMLInputElement>('[data-byok-apikey]')!;
-  const byokStatusEl = document.querySelector<HTMLElement>('[data-byok-status]')!;
-  const byokTestBtn = document.querySelector<HTMLButtonElement>('[data-byok-test]')!;
-  const byokSaveBtn = document.querySelector<HTMLButtonElement>('[data-byok-save]')!;
-  const byokCloseBtn = document.querySelector<HTMLButtonElement>('[data-byok-close]')!;
 
   const liveSqlEl = document.querySelector<HTMLElement>('[data-evidence-live-sql]');
   const evMappingEl = document.querySelector<HTMLElement>('[data-evidence-mapping]');
@@ -346,18 +328,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   } | null = null;
   let lastEvolutionResult: CityEvolutionResult | null = null;
   let lastWikiSearchItems: WikiSearchItem[] = [];
-  let lastByokOutput:
-    | null
-    | { kind: 'hint'; key: CityMessageKey }
-    | { kind: 'loading' }
-    | { kind: 'error'; errorMessage: string }
-    | { kind: 'reply'; text: string } = null;
-  let lastByokDialogStatus:
-    | null
-    | { kind: 'saved' }
-    | { kind: 'testing' }
-    | { kind: 'test_ok'; raw: string }
-    | { kind: 'test_err'; raw: string } = null;
   let lastDbBootStage: string | null = null;
   let dbBootFailed = false;
   let sceneStatusKind: 'none' | 'loading' | 'no-webgl' | 'error' = 'none';
@@ -757,8 +727,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         : !activeProposal?.conforms ? 'agent.blocked' : activeProposalExecution ? 'agent.done' : 'agent.pending';
       btn.querySelector('.playbook-run')!.textContent = tCity(currentLang(), status);
     }
-    for (const btn of [byokSendBtn, evolveV11Btn, switchV10Btn, ...root.querySelectorAll<HTMLButtonElement>(
-      '[data-direct-tool], [data-proposal-card] button, [data-wiki-tool]',
+    root.querySelector<HTMLElement>('[data-chat-loading]')!.hidden = ready;
+    root.querySelector<HTMLElement>('[data-chat-safe]')!.hidden = !ready || !detail;
+    root.querySelector<HTMLElement>('[data-chat-privacy]')!.hidden = detail;
+    for (const btn of [evolveV11Btn, switchV10Btn, ...root.querySelectorAll<HTMLButtonElement>(
+      '[data-direct-tool], [data-proposal-card] button, [data-wiki-tool], [data-prompt-chip], [data-byok-send]',
     )]) btn.disabled = agentBusy || !!demo || !ready;
     if (!toast.hidden) {
       const status = activeProposalExecution?.status;
@@ -786,6 +759,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const resetAgent = async () => {
     const previous = activeProposal;
+    if (inChat()) agentTraceEl.before(proposalCard);
+    scene?.showCopilot(null);
     activePlaybook = null;
     agentError = false;
     guardrailFlashRoadId = null;
@@ -821,9 +796,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const effect = proposal.visualEffect;
     guardrailFlashRoadId = !execution && !proposal.conforms && effect.kind === 'guardrail_blocked' ? effect.roadId : null;
     renderProposalCard(proposal, execution);
-    if (showAgentScene) scene?.showAction(proposal, execution?.status, !!execution || !activePlaybook);
+    if (actionVisible()) scene?.showAction(proposal, execution?.status, !!execution || !activePlaybook);
     requestSnapshot(false);
-    reveal(proposalCard);
+    if (inChat()) {
+      const thread = proposalCard.closest<HTMLElement>('[data-chat-thread]')!;
+      thread.scrollTop = thread.scrollHeight;
+    } else reveal(proposalCard);
   };
 
   const renderAgentTrace = (
@@ -898,7 +876,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (engine && engine.isReady()) {
       const [pgRes, overlay, wiki] = await Promise.all([
         engine.runQuery(activeQueryId, { t, sources: activeSourcesSet, detail }),
-        engine.getOperationalOverlay(showAgentScene ? guardrailFlashRoadId : null),
+        engine.getOperationalOverlay(actionVisible() ? guardrailFlashRoadId : null),
         !infoTarget && selection
           ? engine.getEntityWiki(selectionToEntityKey(selection as WikiSelection), {
               simTime: t,
@@ -1101,7 +1079,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const setDetail = (value: boolean) => {
+    if (detail !== value) void copilot.clear();
     detail = value;
+    syncAgentControls();
     lastWikiSearchItems = [];
     renderWikiSearchResults();
     if (!value) wikiSearchInput.value = '';
@@ -1167,7 +1147,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (tabId === 'agent') endTour();
     if (tabId !== 'evolution' && showAgentScene !== (tabId === 'agent')) {
       showAgentScene = tabId === 'agent';
-      if (activeProposal || demo?.proposal) {
+      if (!inChat() && (activeProposal || demo?.proposal)) {
         scene?.showAction(showAgentScene ? activeProposal ?? demo?.proposal ?? null : null, activeProposalExecution?.status);
         requestSnapshot(false);
       }
@@ -1497,9 +1477,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       });
     } else if (target.closest('[data-proposal-dismiss]')) {
       void withAgentLock(async () => {
+        const chat = inChat();
         await resetAgent();
         requestSnapshot(false);
-        reveal(queriesPanel.querySelector('.workbench-tabs')!);
+        if (!chat) reveal(queriesPanel.querySelector('.workbench-tabs')!);
       });
     } else if (target.closest('[data-result-wiki]')) {
       cardCollapsed = false;
@@ -1583,185 +1564,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         await syncVersionUi();
         requestSnapshot(false);
       });
-    },
-    { signal },
-  );
-
-  // BYOK Dialog & Prompt
-  const renderByokStatus = () => {
-    if (!lastByokDialogStatus) {
-      byokStatusEl.textContent = '';
-      return;
-    }
-    const lang = currentLang();
-    switch (lastByokDialogStatus.kind) {
-      case 'saved':
-        byokStatusEl.textContent = tr(
-          '已保存配置（Base URL 与模型已存 localStorage；API Key 仅保留在当前页面内存）。',
-          'Saved (Base URL & model in localStorage; API Key in page memory only).',
-        );
-        break;
-      case 'testing':
-        byokStatusEl.textContent = tr('正在测试连接…', 'Testing connection…');
-        break;
-      case 'test_ok':
-        byokStatusEl.textContent =
-          lang === 'en'
-            ? lastByokDialogStatus.raw
-            : lastByokDialogStatus.raw.replace(/^Connected \(([^)]+)\):\s*/, '已连接（$1）：');
-        break;
-      case 'test_err':
-        byokStatusEl.textContent = formatByokError(lastByokDialogStatus.raw, lang);
-        break;
-    }
-  };
-
-  const renderByokOutput = () => {
-    if (!lastByokOutput) {
-      byokOutputEl.hidden = true;
-      byokOutputEl.textContent = '';
-      return;
-    }
-    byokOutputEl.hidden = false;
-    const lang = currentLang();
-    if (lastByokOutput.kind === 'hint') {
-      byokOutputEl.textContent = tCity(lang, lastByokOutput.key);
-    } else if (lastByokOutput.kind === 'loading') {
-      byokOutputEl.textContent = tr(
-        '正在通过 BYOK 接口调用本体工具…',
-        'Calling BYOK OpenAI-compatible endpoint…',
-      );
-    } else if (lastByokOutput.kind === 'error') {
-      const formattedErr = formatByokError(lastByokOutput.errorMessage, lang);
-      byokOutputEl.textContent = tr(
-        `BYOK 调用失败（已降级，不影响内置剧本）：${formattedErr}。请检查 HTTPS/CORS 配置或使用上方零配置内置剧本。`,
-        `BYOK request failed (built-in playbooks still work): ${formattedErr}. Check HTTPS/CORS settings or use the zero-key playbooks above.`,
-      );
-    } else {
-      // Strictly use textContent to eliminate any XSS vector from LLM outputs
-      byokOutputEl.textContent = lastByokOutput.text;
-    }
-  };
-
-  const syncByokDialogFields = () => {
-    const cfg = loadByokConfig();
-    byokBaseUrlInput.value = cfg.baseUrl;
-    byokModelInput.value = cfg.model;
-    byokKeyInput.value = getByokApiKey();
-    lastByokDialogStatus = null;
-    renderByokStatus();
-  };
-
-  syncByokDialogFields();
-  byokCloseBtn.addEventListener('click', () => { byokDialog.open = false; }, { signal });
-  byokSaveBtn.addEventListener(
-    'click',
-    () => {
-      if (!byokBaseUrlInput.reportValidity() || !byokModelInput.reportValidity()) return;
-      saveByokConfig({
-        baseUrl: byokBaseUrlInput.value,
-        model: byokModelInput.value,
-      });
-      setByokApiKey(byokKeyInput.value);
-      lastByokDialogStatus = { kind: 'saved' };
-      lastByokOutput = null;
-      renderByokOutput();
-      renderByokStatus();
-      byokPromptInput.focus();
-    },
-    { signal },
-  );
-  byokTestBtn.addEventListener(
-    'click',
-    async () => {
-      lastByokDialogStatus = { kind: 'testing' };
-      renderByokStatus();
-      const res = await testByokConnection({
-        baseUrl: byokBaseUrlInput.value,
-        model: byokModelInput.value,
-        apiKey: byokKeyInput.value,
-        allowLocalhostHttp: isLocalhostTestAllowed(),
-      });
-      lastByokDialogStatus = res.ok
-        ? { kind: 'test_ok', raw: res.message }
-        : { kind: 'test_err', raw: res.message };
-      renderByokStatus();
-    },
-    { signal },
-  );
-
-  for (const chip of root.querySelectorAll<HTMLButtonElement>('[data-prompt-chip]')) {
-    chip.addEventListener('click', () => {
-      byokPromptInput.value = chip.textContent ?? '';
-      byokPromptInput.focus();
-    }, { signal });
-  }
-
-  const sendByokPrompt = async () => {
-    const promptText = byokPromptInput.value.trim();
-    if (agentBusy || demo || !engine?.isReady()) return;
-    const cfg = loadByokConfig();
-    const apiKey = getByokApiKey();
-    if (!apiKey || !cfg.baseUrl || !cfg.model || !promptText) {
-      lastByokOutput = { kind: 'hint', key: !apiKey || !cfg.baseUrl || !cfg.model ? 'agent.setup' : 'agent.ask' };
-      renderByokOutput();
-      reveal(byokOutputEl);
-      return;
-    }
-    lastByokOutput = { kind: 'loading' };
-    renderByokOutput();
-
-    await withAgentLock(async () => {
-      await resetAgent();
-      const res = await runByokAgentTurn({
-        prompt: promptText,
-        config: cfg,
-        apiKey,
-        ctx: engine!.createToolContext({ simTime: t, sources: activeSourcesSet, detail }),
-        allowLocalhostHttp: isLocalhostTestAllowed(),
-      });
-
-      if (!res.ok) {
-        lastByokOutput = {
-          kind: 'error',
-          errorMessage: res.errorMessage ?? '',
-        };
-        renderByokOutput();
-        return;
-      }
-
-      lastByokOutput = { kind: 'reply', text: res.replyText };
-      renderByokOutput();
-      renderAgentTrace(
-        `BYOK 模型工具轨迹（${res.rounds} 轮）`,
-        `BYOK Tool Trace (${res.rounds} rounds)`,
-        res.steps,
-        res.replyText,
-        res.replyText,
-      );
-      if (selection) {
-        await engine!.appendAgentNote({
-          entityKey: selectionToEntityKey(selection as WikiSelection),
-          simTime: t,
-          authorLabel: `BYOK Agent (${cfg.model})`,
-          titleZh: 'BYOK 智能体分析备注',
-          titleEn: 'BYOK Agent Note',
-          bodyText: res.replyText,
-        });
-        requestSnapshot(false);
-      }
-      if (res.proposal) presentAction(res.proposal);
-    });
-  };
-
-  byokSendBtn.addEventListener('click', () => void sendByokPrompt(), { signal });
-  byokPromptInput.addEventListener(
-    'keydown',
-    (ev) => {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        void sendByokPrompt();
-      }
     },
     { signal },
   );
@@ -2438,11 +2240,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       lastSelectionKey = '';
-      if (showAgentScene && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.status);
+      if (actionVisible() && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.status);
       requestSnapshot(!activeProposal);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
       requestAnimationFrame(() => startDbBoot());
-      if (!reduced) setPlaying(true);
+      if (!reduced && !copilot.visible()) setPlaying(true);
       if (tourSeen()) tourTimer = window.setTimeout(showHint, 1500);
       else tourTimer = window.setTimeout(() => !signal.aborted && touring < 0 && showTourStep(0), 600);
     } catch (error) {
@@ -2454,6 +2256,72 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
   };
 
+  const moveClock = (time: number, playing = false) => {
+    t = Math.max(startOfDay(dayOf(time)), Math.min(endOfDay(dayOf(time)), time));
+    setPlaying(playing);
+  };
+  const chatScene = (command: SceneCommand) => {
+    if (!copilot.visible()) return;
+    switch (command.type) {
+      case 'time': moveClock(command.time, command.playing); break;
+      case 'view':
+        if (command.view) setView(command.view);
+        if (command.theme && document.documentElement.dataset.theme !== command.theme)
+          document.querySelector<HTMLButtonElement>('[data-theme-toggle]')?.click();
+        break;
+      case 'focus':
+        setView('city');
+        if (command.wiki) void openEntityByKey(command.key);
+        else {
+          const target = parseEntityKey(command.key);
+          scene?.focus(target);
+          scene?.showCopilot({items:[{key:command.key,zh:command.key,en:command.key}],tone:'green',time:t},false);
+        }
+        break;
+      case 'map':
+        setView('city');
+        select(null);
+        scene?.showCopilot(command.focus);
+        break;
+      case 'query':
+        switchWorkbenchTab('queries');
+        showQuery(command.id,false);
+        break;
+    }
+  };
+  const copilot = setupCopilot(root, {
+    context: () => ({ ...engine!.createToolContext({ simTime:t, sources:new Set(activeSourcesSet), detail }), scene:chatScene }),
+    lock: withAgentLock,
+    open() {
+      endTour();
+      dismissHint();
+      setPlaying(false);
+      if (inChat() && activeProposal) scene?.showAction(activeProposal,activeProposalExecution?.status);
+      syncAgentControls();
+    },
+    close() {
+      scene?.showCopilot(null);
+      if (inChat()) scene?.showAction(null);
+    },
+    startTurn() {
+      scene?.showAction(null);
+      scene?.showCopilot(null);
+    },
+    async clear() {
+      if (inChat()) await resetAgent();
+      scene?.showCopilot(null);
+      requestSnapshot(false);
+    },
+    async present(proposal,steps,slot) {
+      await resetAgent();
+      slot.append(proposalCard);
+      lastAgentTrace = {titleZh:proposal.titleZh,titleEn:proposal.titleEn,steps,narrativeZh:'',narrativeEn:''};
+      moveClock(proposal.simTime);
+      presentAction(proposal);
+    },
+    focus: key => { scene?.showCopilot(null); void openEntityByKey(key); },
+    time: time => moveClock(time),
+  }, signal);
   syncAgentControls();
   const unsubscribeLocale = subscribeLocale((nextLocale) => {
     syncDbStatusPill();
@@ -2484,14 +2352,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     if (activeProposal) {
       renderProposalCard(activeProposal, activeProposalExecution ?? undefined);
-      if (showAgentScene) scene?.showAction(activeProposal, activeProposalExecution?.status, false);
+      if (actionVisible()) scene?.showAction(activeProposal, activeProposalExecution?.status, false);
     }
     if (lastEvolutionResult) {
       renderEvolutionSteps(lastEvolutionResult);
     }
     if (!wikiSearchResults.hidden) renderWikiSearchResults();
-    renderByokOutput();
-    renderByokStatus();
+    copilot.refresh();
+    syncAgentControls();
     renderLiveSqlEvidence();
     void renderAuditPanel();
     scene?.refreshLocale();

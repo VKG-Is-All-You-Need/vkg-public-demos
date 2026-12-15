@@ -16,7 +16,10 @@ import {
 } from '../engine/byokClient';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
 import { renderWikiDossierHtml } from '../city/wikiView';
-import { toOpenAiTools } from '../engine/toolRegistry';
+import { runBuiltin, prompts } from '../engine/builtinAssistant';
+import { formatByokError } from '../i18n/domain';
+import type { SceneCommand } from '../engine/exploration';
+import { invokeCityTool, type ToolInvocationResult, toOpenAiTools } from '../engine/toolRegistry';
 import { setLang } from '../i18n/runtime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
 import { at } from '../lib/city/time';
@@ -71,6 +74,8 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
 
     // Commit tool MUST never be exposed to model tool schema
     expect(toolNames).not.toContain('executeProposal');
+    expect(toolNames).toContain('propose_signal_plan');
+    expect(toolNames).toContain('query_city_sql');
     expect(toolNames).not.toContain('evaluateFloodSensorGrid');
     expect(toolNames).not.toContain('dispatch_flood_sensor_pump');
 
@@ -101,6 +106,106 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
         { simTime: rush, sources: fullSources, detail: true },
       ),
     ).rejects.toThrow(/requires semantic version v1\.1/i);
+  });
+
+  it('limits single-statement SQL in read-only transactions and hides personal tables in aggregate mode', async () => {
+    const opts = { simTime: at(0,8,30), sources:fullSources, detail:true };
+    const sql = (sql: string, detail = true) => engine.invokeTool('query_city_sql',{sql},{...opts,detail});
+    const cte = await sql('WITH towers AS (SELECT id FROM gis.buildings) SELECT * FROM towers;');
+    expect((cte.data.rows as unknown[]).length).toBe(50);
+    expect((await sql('SELECT count(*) AS n FROM iot.footfall_events')).data.rows).toHaveLength(1);
+    expect((await sql("SELECT 'DELETE' AS text")).data.rows).toEqual([{text:'DELETE'}]);
+    for (const statement of ['DROP TABLE gis.buildings','UPDATE gis.buildings SET floors = 1',
+      'INSERT INTO gis.buildings DEFAULT VALUES','DELETE FROM gis.buildings','SELECT 1; SELECT 2',
+      'WITH test AS (DELETE FROM gis.buildings RETURNING id) SELECT * FROM test',
+      'SELECT * INTO test FROM gis.buildings',"SELECT set_config('work_mem','100MB',false)", 'SELECT pg_sleep(1)']) {
+      await expect(sql(statement)).rejects.toThrow();
+    }
+    await expect(sql('SELECT * FROM community.people',false)).rejects.toThrow();
+    expect((await sql('SELECT id FROM gis.roads',false)).data.rows).toBeTruthy();
+    expect((await engine.getPgRuntime().query('SHOW transaction_read_only')).rows[0]).toMatchObject({transaction_read_only:'off'});
+  });
+
+  it('routes bilingual starter questions to real tools, draws a full route and preserves human approval', async () => {
+    const ctx = engine.createToolContext({simTime:at(0,8,30), sources:fullSources, detail:true});
+    const commands: SceneCommand[] = [];
+    ctx.scene = c => commands.push(c);
+    const call = (id:string,args:Record<string,unknown>={}) => invokeCityTool(id,args,ctx);
+    const schema = await call('describe_city_ontology_and_schema');
+    expect((await call('read_entity_wiki',{entity_id:'building:10'})).data.className).toBe(':Hospital');
+    const rejected = await call('propose_close_road_corridor',{roadId:14});
+    expect(rejected.proposal?.conforms).toBe(false);
+    expect(schema.data.classes).toContain(':FootfallSensor');
+    const traffic = await call('get_traffic_overview',{sim_time:'18:15'});
+    expect(traffic.chips![0].key).toMatch(/^node:/);
+    expect(traffic.data.open).toBe(true);
+    expect(traffic.sql).toContain('gis.intersections');
+    expect((await call('search_city_entities',{query:'Lin Xiao',kind:'person'})).chips?.[0].key).toBe('person:P01');
+    const trace = await call('trace_person_day',{person_query:'林晓'});
+    expect(trace.data.badges).toHaveLength(2);
+    expect(trace.chips?.some(c => c.key === 'company:starlight')).toBe(true);
+    expect(commands.at(-1)).toMatchObject({type:'map',focus:{person:'P01'}});
+    const visits = await call('query_venue_footfall_or_attendance',{venue_query:'拾光咖啡',sim_time:'08:30'});
+    expect(visits.data.records).toHaveLength(61);
+    expect((await call('query_venue_footfall_or_attendance',{venue_query:'星河科技'})).chips?.some(c=>c.key==='person:P01')).toBe(true);
+    await call('set_simulation_time',{time_str:'17:00',day_index:1});
+    expect(ctx.simTime).toBe(at(1,17));
+    expect((await call('query_city_environment')).data.pumps).toMatchObject([{water_cm:38},{},{}]);
+    await call('focus_3d_entity',{entity_id:'building:10',open_wiki:true});
+    expect(commands.at(-1)).toEqual({type:'focus',key:'building:10',wiki:true});
+    await expect(call('focus_3d_entity',{entity_id:'building:99999'})).rejects.toThrow();
+    await call('highlight_3d_entities',{entity_ids:['edge:14','sensor:S01']});
+    await call('set_view_mode',{theme:'dark',view:'layers'});
+    await call('run_vkg_query',{query_id:'queues'});
+    expect(commands.at(-1)).toEqual({type:'query',id:'queues'});
+    ctx.detail = false;
+    await expect(call('trace_person_day',{person_query:'林晓'})).rejects.toThrow();
+    expect(JSON.stringify(await call('query_venue_footfall_or_attendance',{venue_query:'星河科技'}))).not.toContain('person:');
+    ctx.detail = true;
+    const rev = engine.getStateRevision();
+    const outputs: ToolInvocationResult[] = [];
+    ctx.onResult = r => outputs.push(r);
+    for (const pair of prompts) for (const q of pair) await runBuiltin(q,ctx);
+    await runBuiltin('林晓的一天',ctx);
+    expect(outputs.at(-1)?.toolId).toBe('trace_person_day');
+    for (const q of ['交通拥堵情况','周二 17:00','救护车绕行','暴雨排涝','封闭医院唯一通道']) await runBuiltin(q,ctx);
+    expect(outputs.filter(r=>r.proposal)).toHaveLength(5);
+    expect(outputs.at(-1)?.proposal?.conforms).toBe(false);
+    expect(engine.getStateRevision()).toBe(rev);
+  },30_000);
+
+  it('validates private gateways, gives actionable diagnostics, and sends multi-turn context', async () => {
+    for (const host of ['localhost','127.0.0.1',[10,1,2,3].join('.'),[192,168,1,4].join('.'),[172,31,8,2].join('.')]) {
+      const url = 'http://' + host + ':8080/v1';
+      expect(validateByokBaseUrl(url,{pageProtocol:'http:'})).toBe(url+'/chat/completions');
+      expect(() => validateByokBaseUrl(url,{pageProtocol:'https:'})).toThrow(/mixed/);
+    }
+    expect(() => validateByokBaseUrl('http://example.com',{pageProtocol:'http:'})).toThrow();
+    for (const error of ['Network or CORS','HTTP 401','HTTP 403','HTTP 404','HTTPS mixed content','BYOK request timed out']) {
+      expect(formatByokError(error,'zh')).toMatch(/[一-鿿]/);
+      expect(formatByokError(error,'en')).not.toMatch(/[一-鿿]/);
+    }
+    const ctx = engine.createToolContext({simTime:at(0,8,30),sources:fullSources,detail:true});
+    const invocations: string[] = [];
+    ctx.onResult = r => invocations.push(r.toolId);
+    let n = 0;
+    vi.stubGlobal('fetch',vi.fn(async (_url, init) => {
+      const body = JSON.parse(init.body);
+      expect(body.messages[1]).toMatchObject({role:'user',content:'Earlier question'});
+      const message = ++n === 1 ? {tool_calls:[{id:'a',function:{name:'query_city_sql', arguments:'{"sql":"SELECT id FROM gis.roads"}'}}]}
+        : {content:'Done'};
+      return Response.json({choices:[{message}]});
+    }));
+    const request = {ctx, config:{baseUrl:'https://example.org/v1',model:'mock'},apiKey:'mock',
+      history:[{role:'user' as const,content:'Earlier question'},{role:'assistant' as const,content:'Earlier answer'}], prompt:'And the roads?'};
+    expect((await runByokAgentTurn(request)).ok).toBe(true);
+    expect(invocations).toEqual(['query_city_sql']);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    expect((await runByokAgentTurn(request)).errorMessage).toBe('Network or CORS');
+    const stop = new AbortController();
+    ctx.signal = stop.signal;
+    stop.abort();
+    expect((await runByokAgentTurn(request)).errorMessage).toBe('Cancelled');
   });
 
   it('prevents duplicate proposal execution and blocks stale stateRevision proposals', async () => {

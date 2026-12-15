@@ -27,7 +27,7 @@ Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preser
      4. SHACL 约束校验负例 (`close_road_corridor` 封闭医院唯一急救生命线 `edge:14` → 触发 `HospitalLifelineAccessShape` SHACL 拦截，事务完整回滚、业务表零修改，并在新事务中写入 `rejected` PROV-O 审计与 Wiki 警告)
    - **BYOK（Bring Your Own Key）OpenAI 兼容接口安全保障**：
      - API Key **仅保存在页面内存中**（绝不写入 `localStorage` / `sessionStorage`，不记录日志）；仅可持久化 `baseUrl` 与 `model`；
-     - 拒绝非 HTTPS 接口（除显式本地测试模式下的环回地址）、传递 `redirect: 'error'`、限制最多 6 轮工具调用与超时；
+     - HTTPS 页面仅接入 HTTPS 接口。HTTP 预览页还允许环回和私有 IPv4 地址。请求使用 `redirect: 'error'`、限制最多 6 轮工具调用与超时；
      - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，只有手动点击“同意执行方案”才会提交。
 
 4. **单事务在线本体演进（`v1.0 ↔ v1.1`）**
@@ -46,6 +46,22 @@ Select a tree or search for **tree**, **park**, **lake** or **lamp**. The same d
 周一 08:30 搜索「中央大厦」，点击「星河科技」或「林晓」查看员工及门禁记录。搜索「拾光咖啡」，点击「客流计 S01」展开当日记录。一次进店计一次人次，重复到访保留独立编号。当天从 06:00 开始，区间含起点、不含当前时刻。员工在岗和顾客在店分别统计。聚合模式隐藏个人记录和人物搜索结果。
 
 At 08:30 on Monday, search for **Central Tower** and follow **Starlight Tech** to **Lin Xiao**. Open **Shiguang Cafe** and **Footfall Counter S01** to inspect the 61 entries recorded since 06:00, including 52 in the last hour. Entries come from simulated visits in PGlite. Repeat visits count separately. Each has a timestamp, record ID and fictional person or guest pass. Aggregate mode hides personal links, individual logs and person search results.
+
+## 城市助手 / City Copilot
+
+点击顶栏「AI 智能体」。不填密钥时，内置助手按常用意图调用城市工具。可问“交通拥堵情况”“林晓的一天”“星河科技在岗人数”“周二 17:00”，也可输入融合查询编号、对象编号或只读 SQL。点击时间回到相应时刻，点击对象打开百科。清空对话会取消待审批的聊天方案，不会删除已提交的审计记录。
+
+在「接入模型」中填写兼容 OpenAI 工具调用的地址、模型和密钥。填写后即可发送，保存只记住地址和模型。切换地址会清空密钥。外接服务会收到对话和工具返回的模拟数据，请选择可信服务。HTTPS 页面要求 HTTPS 接口。HTTP 预览页还支持本机与私有 IPv4 网关。服务需允许浏览器跨域访问。聚合模式不提供个人行程，切换隐私模式会清空对话。
+
+Open **AI Agent** in the header. The built-in assistant uses deterministic intent matching and the same live tools as a connected model. Try **Trace Lin Xiao’s day**, **Tuesday 17:00**, **queues**, **open building:10** or a SQL query. Select a timestamp to move the clock or an entity to open its Wiki. A proposal requires explicit approval. Clearing the chat discards pending chat proposals and keeps committed audit history.
+
+Use **Connect model** for OpenAI-compatible tool calling. Sending uses the current fields. Only the URL and model can be saved, and switching endpoints clears the key. Choose a trusted provider because messages and simulated tool results are sent to it. Use HTTPS. An HTTP preview also allows loopback and private IPv4 gateways. The endpoint must support browser CORS. Switching privacy modes clears the conversation.
+
+SQL runs in a read-only transaction under a restricted role with a 50-row limit. Use schema-qualified table names, a single SELECT or WITH … SELECT and common analytical functions. Comments, recursive queries, unapproved functions, personal tables in aggregate mode and raw action or audit payloads are excluded. Day-specific visit records are hydrated as you explore the timeline.
+
+```sql
+SELECT kind, count(*) AS buildings FROM gis.buildings GROUP BY kind ORDER BY buildings DESC
+```
 
 ## 智能体与动作 / Agent
 
@@ -66,6 +82,7 @@ npm install
 npm run typecheck -w demos/city/web
 npm run test -w demos/city/web
 npm run build:site
+npm run verify:browser -- --city-copilot-only --screenshots-dir .runtime/city-copilot
 npm run verify:browser -- --city-links-only --screenshots-dir .runtime/city-links
 npm run verify:browser -- --city-nature-only --screenshots-dir .runtime/city-nature
 npm run verify:browser -- --city-agent-only --screenshots-dir .runtime/city-agent

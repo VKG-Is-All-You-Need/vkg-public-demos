@@ -481,6 +481,18 @@ CREATE TABLE IF NOT EXISTS audit.runtime_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- The chat SQL tool runs as a non-owner without access to proposal/audit payloads.
+CREATE ROLE city_public_reader NOLOGIN;
+CREATE ROLE city_detail_reader NOLOGIN;
+GRANT city_public_reader TO city_detail_reader;
+GRANT USAGE ON SCHEMA gis, traffic, iot, weather, commerce, hr, ops, audit TO city_public_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA gis, weather TO city_public_reader;
+GRANT SELECT ON iot.env_readings, iot.devices, iot.footfall_hourly, iot.lamp_schedule, iot.lamp_readings,
+  traffic.signal_phases, hr.companies, ops.drainage_pumps, ops.emergency_vehicles, ops.entity_observations_ts,
+  audit.runtime_meta, audit.semantic_versions TO city_public_reader;
+GRANT USAGE ON SCHEMA community, mobility TO city_detail_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA community, mobility, commerce, hr, traffic, iot TO city_detail_reader;
 `;
 
 export const CITY_V11_HYDRO_EXT_DDL_SQL = `
@@ -508,4 +520,6 @@ CREATE TABLE IF NOT EXISTS hydro_ext.flood_readings (
   PRIMARY KEY (sensor_id, sim_time)
 );
 CREATE INDEX IF NOT EXISTS idx_flood_readings_lookup ON hydro_ext.flood_readings (sensor_id, sim_time);
+GRANT USAGE ON SCHEMA hydro_ext TO city_public_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA hydro_ext TO city_public_reader;
 `;

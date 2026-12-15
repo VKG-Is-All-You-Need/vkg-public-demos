@@ -20,7 +20,8 @@ import { MODEL_CATALOG } from '../render/modelCatalog';
 import { loadCatalogModels } from '../render/glbLoader';
 import { installCityEnvironment } from '../render/environment';
 import { PickRegistry } from '../render/instancedBatch';
-import type { WikiSelection } from '../engine/cityWiki';
+import type { MapFocus } from '../engine/exploration';
+import { parseEntityKey, type WikiSelection } from '../engine/cityWiki';
 import type { ActionProposal, ActionExecutionResult } from '../engine/cityActions';
 import { tr } from '../i18n/runtime';
 import { term } from '../lib/geo/names';
@@ -104,6 +105,7 @@ export interface CityScene {
   setSources(sources: ReadonlySet<SourceId>): void;
   setDetail(detail: boolean): void;
   setNightView(night: boolean): void;
+  showCopilot(focus: MapFocus | null, fly?: boolean): void;
   showAction(proposal: ActionProposal | null, status?: ActionExecutionResult['status'], fly?: boolean): void;
   setOperationalOverlay(overlay: OperationalSnapshotOverlay): void;
   showResult(result: CityResult, fresh: boolean): void;
@@ -2074,6 +2076,90 @@ export async function createCityScene(
   stage.markShared(pumpGeom);
   stage.markShared(floodSensorGeom);
 
+  // A chat result is independent of the query marks and the approved-action overlay.
+  const copilotGroup = new THREE.Group();
+  opsGroup.add(copilotGroup);
+  let copilotFocus: MapFocus | null = null;
+  let routeLine: Line2 | undefined;
+  const showCopilot = (focus: MapFocus | null, fly = true) => {
+    copilotFocus = focus;
+    routeLine = undefined;
+    stage.removePins('pin-copilot');
+    stage.disposeGroup(copilotGroup);
+    delete container.dataset.highlight;
+    markRoot.visible = !focus && !container.dataset.action;
+    if (!focus) return;
+    container.dataset.highlight = focus.tone;
+    const color = { traffic:0xff4528, route:0x00dbff, green:0x00ea92, water:0x378fff }[focus.tone];
+    const points: Point[] = [];
+    const line = (path: Point[], width: number, tint: number, dashed = false) => {
+      const l = stage.makeLine(path.map(p => toWorld(p, 4)), tint, width, 0.96, dashed);
+      l.material.depthTest = false;
+      l.renderOrder = 20 + (dashed ? 2 : width < 10 ? 1 : 0);
+      copilotGroup.add(l);
+      return l;
+    };
+    if (focus.person) {
+      const path = itinerary(focus.person, dayOf(focus.time)).flatMap(leg => leg.path);
+      const route = path.filter((p, i) => !i || p.x !== path[i - 1].x || p.y !== path[i - 1].y);
+      if (route.length > 1) {
+        points.push(...route);
+        line(route, 12, 0x003f62);
+        line(route, 7, color);
+        routeLine = line(route, 3, 0xffffff, true);
+      }
+    }
+    let labels = 0;
+    const pinned: Point[] = [];
+    for (const item of focus.items) {
+      const target = parseEntityKey(item.key);
+      let p: Point | undefined = urbanAt(target)?.p;
+      if (target.type === 'building') p = centerOf(target.id);
+      if (target.type === 'node') p = nodeById.get(target.id);
+      if (target.type === 'edge') {
+        const road = edgeById.get(target.id);
+        if (!road) continue;
+        const a = nodeById.get(road.a)!, b = nodeById.get(road.b)!;
+        line([a,b], 10, color);
+        points.push(a,b);
+        p = {x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+      }
+      if (target.type === 'person') p = personAt(target.id, focus.time) ?? undefined;
+      if (target.type === 'vehicle') {
+        const v = vehicleViewById.get(target.id);
+        if (v?.active) p = planOf(v.position);
+      }
+      if (target.type === 'sensor') p ??= sensorById.get(target.id)?.at;
+      if (target.type === 'pump') p = operationalOverlay?.drainagePumps.find(v => v.id === target.id);
+      if (target.type === 'emergency') p = operationalOverlay?.emergencyVehicles.find(v => v.id === target.id);
+      if (target.type === 'flood_sensor') p = operationalOverlay?.floodSensors.find(v => v.id === target.id);
+      if (!p) continue;
+      points.push(p);
+      const radius = focus.tone === 'traffic' ? 22 : 12;
+      for (const [inner, outer, tint, opacity] of [[0, radius, color, 0.35], [radius-3,radius+2,0x002c42,1],[radius-2,radius+1,color,1]]) {
+        const halo = flatRing(inner,outer,tint,opacity);
+        halo.position.copy(toWorld(p,4));
+        halo.material.depthTest = false;
+        halo.renderOrder = 24 + (tint === color ? 1 : 0);
+        copilotGroup.add(halo);
+      }
+      if (labels >= 5 || pinned.some(q => Math.hypot(q.x-p!.x,q.y-p!.y) < 84)) continue;
+      pinned.push(p);
+      const name = focus.label && !labels ? focus.label : tr(item.zh,item.en);
+      const pin = stage.addPin(`<b>${++labels}</b>${escapeHtml(name)}`, toWorld(p, 30), 'pin-copilot', 'city');
+      pin.element.dataset.entity = item.key;
+    }
+    if (!fly || !points.length) return;
+    follow = null;
+    const box = new THREE.Box2().setFromPoints(points.map(p => new THREE.Vector2(p.x,p.y)));
+    const middle = box.getCenter(new THREE.Vector2());
+    const span = box.getSize(new THREE.Vector2());
+    const distance = Math.max(330, Math.max(span.x,span.y) * 2.18 + 150) * frame(1,1.6);
+    const center = toWorld(middle,4);
+    stage.flyToPose(center.clone().add(new THREE.Vector3(0.16,0.94,0.52).normalize().multiplyScalar(distance)),center,850);
+  };
+
+
   // Preview geometry lives separately from the committed PGlite overlay.
   const actionGroup = new THREE.Group();
   opsGroup.add(actionGroup);
@@ -2089,7 +2175,7 @@ export async function createCityScene(
     actionFrames.length = 0;
     stage.removePins('pin-action');
     stage.disposeGroup(actionGroup);
-    markRoot.visible = !proposal;
+    markRoot.visible = !proposal && !copilotFocus;
     delete container.dataset.action;
     if (!proposal) return;
     if (fly) actionStart = performance.now();
@@ -3036,13 +3122,16 @@ export async function createCityScene(
   stage.onFrame((now, dt) => {
     // Match the space reserved by the docked dossier. The projection is
     // shared by WebGL, screen picking and the DOM labels.
-    const docked = view === 'city' && wideScreen.matches &&
+    if (routeLine && !reduced) routeLine.material.dashOffset = -now / 52;
+    const consoleOpen = container.parentElement!.classList.contains('copilot-on') && window.innerWidth > 1080;
+    const docked = !consoleOpen && view === 'city' && wideScreen.matches &&
       wikiCard.matches('.is-linked-wiki:not([hidden], .is-dragged, .is-collapsed)');
-    if (docked) {
+    if (docked || consoleOpen) {
       const w = container.clientWidth, h = container.clientHeight;
       const top = selection?.type === 'building' || selection?.type === 'person' ? -70 : 0;
-      if (w && h && (!camera.view?.enabled || camera.view.width !== w || camera.view.height !== h || camera.view.offsetY !== top)) {
-        camera.setViewOffset(w, h, -244, top, w, h);
+      const left = consoleOpen ? 68 : -244;
+      if (w && h && (!camera.view?.enabled || camera.view.width !== w || camera.view.height !== h || camera.view.offsetY !== top || camera.view.offsetX !== left)) {
+        camera.setViewOffset(w, h, left, top, w, h);
       }
     } else if (camera.view?.enabled) camera.clearViewOffset();
     const t0 = performance.now();
@@ -3266,6 +3355,7 @@ export async function createCityScene(
       nightView = value;
     },
     showAction,
+    showCopilot,
     setOperationalOverlay(overlay) {
       operationalOverlay = overlay;
       syncOperationalMeshes(overlay);
@@ -3526,6 +3616,7 @@ export async function createCityScene(
       }
     },
     refreshLocale() {
+      if (copilotFocus) showCopilot(copilotFocus, false);
       for (const entry of basePinEntries) {
         entry.pin.element.innerHTML = entry.render();
       }

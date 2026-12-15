@@ -311,19 +311,22 @@ export function formatProvRecordSummary(
   }
 }
 
-export function formatByokError(errMsg: string, locale: Locale): string {
-  if (locale === 'en') {
-    return errMsg && !CJK_REGEX.test(errMsg) ? errMsg : 'Unknown error';
-  }
-  if (!errMsg) return '未知错误';
-  if (errMsg === 'Base URL is required.') return '请填写 Base URL。';
-  if (errMsg === 'Invalid Base URL format.') return 'Base URL 格式无效。';
-  if (errMsg === 'Base URL must not contain embedded credentials.')
-    return 'Base URL 禁止包含内嵌用户名或密码。';
-  if (errMsg === 'Only HTTPS endpoints are permitted for BYOK connections.')
-    return 'BYOK 仅允许使用 HTTPS 端点。';
-  if (errMsg.startsWith('Unsupported protocol')) return `不支持的协议：必须使用 HTTPS。`;
-  if (errMsg === 'BYOK request timed out') return 'BYOK 请求超时。';
-  if (errMsg === 'Model returned an empty response payload.') return '模型返回了空响应。';
-  return errMsg;
+export function formatByokError(message: string, locale: Locale): string {
+  const tr = (zh: string, en: string) => locale === 'zh' ? zh : en;
+  if (/required|Missing credentials/.test(message)) return tr('请填写地址、模型名和密钥。', 'Enter the base URL, model and key.');
+  if (/mixed content/.test(message)) return tr('HTTPS 页面不能连接 HTTP 服务。请为网关开启 HTTPS，或在 HTTP 局域网页面中使用本地服务。', 'An HTTPS page cannot call HTTP. Use an HTTPS gateway or open the local preview over HTTP.');
+  if (/Only HTTPS/.test(message)) return tr('HTTP 仅支持本机或局域网 IPv4 地址，公网服务请用 HTTPS。','Use HTTPS for public hosts. HTTP is limited to loopback and private IPv4 gateways.');
+  if (/Base URL|Unsupported protocol/.test(message)) return tr('地址无效。请填写服务根地址（通常以 /v1 结尾），不要在地址中放密钥或查询参数。', 'Invalid URL. Use the API base, usually ending in /v1, without credentials or query parameters.');
+  if (/CORS|Failed to fetch|NetworkError/i.test(message)) return tr('无法连接。请确认服务地址、端口和网络可达，并允许本站跨域访问（CORS），包括 Authorization 请求头。', 'Cannot connect. Check the host, port and network. Allow this site and the Authorization header in the server’s CORS policy.');
+  if (/401|403/.test(message)) return tr('认证失败。请核对密钥和模型访问权限。','Access denied. Check the API key and model permissions.');
+  if (/404/.test(message)) return tr('找不到接口或模型。请核对 /v1 地址和模型名。','Endpoint or model not found. Check the /v1 URL and model ID.');
+  if (/timed out|timeout/i.test(message)) return tr('服务响应超时，请检查网络或换一个模型重试。','Request timed out. Check the network or try another model.');
+  if (/Cancelled/.test(message)) return tr('已停止本轮对话。','Turn stopped.');
+  if (/Privacy/.test(message)) return tr('聚合模式已隐藏个人信息。请切换到明细。','Personal information is hidden. Switch to Detail.');
+  if (/SQL|SELECT|permission denied/i.test(message)) return tr('只允许查询当前可见数据的单条只读 SELECT。请检查表名和权限。','Use one read-only SELECT on visible data. Check tables and permissions.');
+  if (/06:00/.test(message)) return tr('模拟时间范围为 06:00–23:59。','Use a time between 06:00 and 23:59.');
+  if (/disconnected/.test(message)) return tr('请先在数据源面板接入所需数据。','Enable the required data sources first.');
+  if (/Unknown entity/.test(message)) return tr('未找到对象，请试试完整名称或编号。','No match. Try a full name or ID.');
+  const status = message.match(/^HTTP [0-9]{3}/)?.[0] ?? '';
+  return (status + ' ' + tr('请求未完成。请检查模型是否支持工具调用，或尝试内置助手。','Request failed. Check tool-calling support or try the built-in assistant.')).trim();
 }

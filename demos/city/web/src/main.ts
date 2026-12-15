@@ -5,6 +5,7 @@ import 'vkg-3d-layers/tokens.css';
 import './styles/global.css';
 import './styles/explorer.css';
 import './styles/city.css';
+import './styles/copilot.css';
 
 import {
   getCommonString,

@@ -1745,15 +1745,9 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
     }
     await click('[data-proposal-dismiss]');
     await page.locator('[data-proposal-card]').waitFor({ state: 'hidden' });
-    await click('[data-byok-config-btn]');
-    await page.locator('[data-byok-baseurl]:visible').waitFor();
-    for (const chip of await page.locator('[data-prompt-chip]').all()) {
-      await chip.click();
-      if (await page.locator('[data-byok-prompt]').inputValue() !== await chip.textContent()) throw new Error('city BYOK chip');
-    }
-    await click('[data-byok-send]');
-    await page.locator('[data-byok-output]').filter({ hasText: 'API key' }).waitFor();
-    await click('[data-byok-close]');
+    await click('[data-workbench-panel="agent"] [data-copilot-launch]');
+    await page.locator('[data-copilot]:visible').waitFor();
+    await click('[data-chat-close]');
     await click('[data-playbook-btn="stormwater_pump"]');
     await click('[data-result-evolve]');
     await click('[data-evolve-v11]');
@@ -2386,7 +2380,9 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   }
 }
 
-async function verifyCityByokIsolated(browser, baseUrl) {
+async function verifyCityByokIsolated(browser, baseUrl, screenshotsDir) {
+  let sawHistory = false;
+  let sawSql = false;
   let mockTurnCount = 0;
   let sawToolRoleMessage = false;
   const mockServer = http.createServer((req, res) => {
@@ -2425,6 +2421,8 @@ async function verifyCityByokIsolated(browser, baseUrl) {
         if (msgs.some((m) => m.role === 'tool')) {
           sawToolRoleMessage = true;
         }
+        if (msgs.some(m => m.role === 'assistant' && String(m.content).includes('Hospital checked'))) sawHistory = true;
+        if (msgs.some(m => m.role === 'tool' && m.tool_call_id === 'sql' && m.content.includes('City Hospital'))) sawSql = true;
         mockTurnCount += 1;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         if (mockTurnCount === 1) {
@@ -2436,11 +2434,17 @@ async function verifyCityByokIsolated(browser, baseUrl) {
                     role: 'assistant',
                     content: null,
                     tool_calls: [
+                      { id:'sql', type:'function', function:{ name:'query_city_sql', arguments:JSON.stringify({
+                        sql:'SELECT id, name_en FROM gis.buildings WHERE id=10',
+                      }) } },
+                      { id:'focus', type:'function', function:{ name:'focus_3d_entity', arguments:JSON.stringify({
+                        entity_id:'building:10', open_wiki:true,
+                      }) } },
                       {
                         id: 'byok_call_1',
                         type: 'function',
                         function: {
-                          name: 'computeCongestionCascade',
+                          name: 'compute_congestion_cascade',
                           arguments: JSON.stringify({ intersectionId: 7 }),
                         },
                       },
@@ -2453,6 +2457,10 @@ async function verifyCityByokIsolated(browser, baseUrl) {
           return;
         }
         if (mockTurnCount === 2) {
+          res.end(JSON.stringify({choices:[{message:{role:'assistant',content:'Hospital checked<script>window.__BYOK_XSS=1</script><img src=x onerror="window.__BYOK_XSS=2">'}}]}));
+          return;
+        }
+        if (mockTurnCount === 3) {
           res.end(
             JSON.stringify({
               choices: [
@@ -2465,7 +2473,7 @@ async function verifyCityByokIsolated(browser, baseUrl) {
                         id: 'byok_call_2',
                         type: 'function',
                         function: {
-                          name: 'adjust_signal_timing',
+                          name: 'propose_signal_plan',
                           arguments: JSON.stringify({
                             intersectionId: 7,
                             greenNsSec: 38,
@@ -2489,7 +2497,7 @@ async function verifyCityByokIsolated(browser, baseUrl) {
                 message: {
                   role: 'assistant',
                   content:
-                    '<script>window.__BYOK_XSS=1</script><img src=x onerror="window.__BYOK_XSS=2">BYOK proposal ready',
+                    'BYOK proposal ready',
                 },
               },
             ],
@@ -2512,7 +2520,7 @@ async function verifyCityByokIsolated(browser, baseUrl) {
     : `${mockLocalBase}/v1`;
   const allowedOrigins = new Set([new URL(baseUrl).origin, new URL(configuredByokBase).origin]);
 
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1680, height: 954 } });
   const page = await context.newPage();
   const badRequests = [];
   const pageErrors = [];
@@ -2599,7 +2607,7 @@ async function verifyCityByokIsolated(browser, baseUrl) {
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   try {
-    const targetUrl = isHttpsTarget ? `${baseUrl}city/` : `${baseUrl}city/?byokLocalTest=1`;
+    const targetUrl = `${baseUrl}city/?lang=zh`;
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     if (byokTransientErr) throw byokTransientErr;
     await Promise.race([
@@ -2610,24 +2618,100 @@ async function verifyCityByokIsolated(browser, baseUrl) {
       ),
       byokTransientFailure,
     ]);
-    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
-
-    await page.locator('[data-workbench-tab="agent"]').click();
-    await page.locator('[data-byok-config-btn]').click();
+    await page.evaluate(() => {
+      const d = window.__CITY_DEBUG__;
+      d.endTour();
+      d.setPlaying(false);
+      d.setDay(0);
+      d.setTimeOfDay(8 * 3600 + 1800);
+      window.__chatMarker = d;
+    });
+    const click = selector => page.locator(selector).click({ timeout: 18_000 });
+    const panel = page.locator('[data-copilot]');
+    const ask = async text => {
+      const before = await page.locator('.cp-answer').count();
+      await page.locator('[data-byok-prompt]').fill(text);
+      await click('[data-byok-send]');
+      await page.waitForFunction(n => document.querySelectorAll('.cp-answer').length > n &&
+        document.querySelector('[data-chat-progress]').hidden, before, { timeout:30_000 });
+      const error = page.locator('.cp-answer').last().locator('.is-error');
+      if (await error.count()) throw new Error('City chat failed ' + await error.textContent());
+    };
+    const shot = async name => {
+      const layout = await page.evaluate(() => {
+        const box = document.querySelector('[data-copilot]');
+        const t = document.querySelector('.timeline').getBoundingClientRect();
+        const r = box.getBoundingClientRect();
+        return { bottom: r.bottom, top: t.top, overflow: box.scrollWidth - box.clientWidth };
+      });
+      if (layout.bottom > layout.top || layout.overflow > 2) throw new Error('Chat panel occludes timeline ' + JSON.stringify(layout));
+      if (!screenshotsDir) return;
+      await page.mouse.move(4,4);
+      await page.locator('[data-city-stage]').evaluate(el => window.scrollTo({
+        top: scrollY + el.getBoundingClientRect().top - 85, behavior:'instant',
+      }));
+      for (let i=0; ;i++) {
+        try { await saveScreenshot(page,screenshotsDir,name,1250); return; }
+        catch (err) { if (i >= 2 || !String(err).includes('Unable to capture screenshot')) throw err; }
+      }
+    };
+    if (await page.locator('html').getAttribute('data-theme') !== 'light') await click('[data-theme-toggle]');
+    await click('header [data-copilot-launch]');
+    await panel.waitFor();
+    if (await panel.locator('[data-prompt-chip]').count() < 5 || await page.locator('[data-byok-baseurl]').isVisible()) {
+      throw new Error('Starter questions or settings visibility');
+    }
+    await shot('01-city-copilot-zh.png');
+    await ask('交通拥堵情况');
+    await page.locator('[data-highlight="traffic"] .pin-copilot').first().waitFor();
+    await panel.locator('.cp-traffic [data-chat-entity^="node:"]').first().waitFor();
+    if (!(await panel.locator('[data-chat-evidence]').first().textContent()).includes('gis.intersections')) throw new Error('Missing traffic SQL');
+    await shot('02-city-traffic-zh.png');
+    await ask('林晓的一天');
+    await page.locator('[data-highlight="route"] .pin-copilot').first().waitFor({timeout:6000});
+    await panel.locator('.cp-day [data-chat-time]').first().waitFor();
+    await shot('03-lin-xiao-day-zh.png');
+    await panel.locator('[data-chat-entity="person:P01"]').first().click();
+    await page.locator('[data-active-entity-key="person:P01"] .card-title').waitFor();
+    await click('[data-theme-toggle]');
+    await click('header [data-lang-toggle]');
+    await page.locator('.card-title').filter({hasText:'Lin Xiao'}).waitFor();
+    assertNoCjk('City Copilot EN generated responses',(await panel.locator('.cp-answer').allInnerTexts()).join(' '));
+    if (!(await page.evaluate(() => window.__chatMarker === window.__CITY_DEBUG__))) throw new Error('Chat reload');
+    await shot('04-person-wiki-dark-en.png');
+    const header = await page.locator('[data-city-card] .card-drag-grip').first().boundingBox();
+    const dock = await panel.boundingBox();
+    const clock = await page.locator('.city-stage .hud').boundingBox();
+    if (!header || !dock || !clock || clock.x + clock.width > dock.x) throw new Error('Clock or Wiki occluded');
+    await page.mouse.move(header.x + 4, header.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(header.x + 110, header.y + 20, {steps:5});
+    await page.mouse.up();
+    await page.locator('[data-city-card].is-dragged').waitFor();
+    await click('[data-card-close]');
+    await click('[data-chat-clear]');
+    await ask('Tuesday 17:00');
+    if (!await page.evaluate(() => window.__CITY_DEBUG__.getActiveState().t === 86400 + 17 * 3600)) throw new Error('Chat time control');
+    await click('[data-chat-clear]');
+    await click('[data-prompt-chip="4"]');
+    await panel.locator('[data-proposal-approve]').waitFor();
+    await click('[data-proposal-dismiss]');
+    await click('[data-chat-clear]');
+    await click('[data-byok-config-btn]');
+    await click('[data-byok-test]');
+    await panel.locator('[data-byok-status].is-error').waitFor();
     await page.locator('[data-byok-baseurl]').fill(configuredByokBase);
     await page.locator('[data-byok-model]').fill('mock-city-model');
     await page.locator('[data-byok-apikey]').fill('sk-mock-ephemeral-only');
-    await page.locator('[data-byok-test]').click();
-    await page.waitForFunction(
-      () => {
-        const s = document.querySelector('[data-byok-status]')?.textContent || '';
-        return s.includes('Connected') || s.includes('200') || s.includes('成功') || s.toLowerCase().includes('ok');
-      },
-      null,
-      { timeout: 10_000 },
-    );
-    await page.locator('[data-byok-save]').click();
-
+    await click('[data-byok-test]');
+    await page.locator('[data-byok-status]').filter({hasText:'Connected'}).waitFor({timeout:15_000});
+    await click('[data-byok-close]');
+    await ask('Check the hospital and focus its entrance');
+    await page.locator('[data-active-entity-key="building:10"] .card-title').waitFor();
+    if (!(await panel.locator('[data-chat-evidence]').first().textContent()).includes('query_city_sql')) throw new Error('Missing SQL tool evidence');
+    await click('[data-byok-config-btn]');
+    await click('[data-byok-save]');
+    await click('[data-byok-close]');
     const storageCheck = await page.evaluate(() => ({
       local: JSON.stringify(Object.entries(localStorage)),
       session: JSON.stringify(Object.entries(sessionStorage)),
@@ -2636,16 +2720,11 @@ async function verifyCityByokIsolated(browser, baseUrl) {
     if (storageCheck.local.includes('sk-mock') || storageCheck.session.includes('sk-mock')) {
       throw new Error('city BYOK: API key leaked into browser storage!');
     }
+    await ask('Propose safer signal timing there');
+    await panel.locator('.is-pass [data-proposal-approve]').waitFor({ timeout:20_000 });
+    await panel.locator('.cp-copy').filter({hasText:'BYOK proposal ready'}).waitFor();
+    await shot('05-approval-dark-en.png');
 
-    await page.locator('[data-byok-prompt]').fill('Analyze intersection 7 congestion and propose a safe adjustment');
-    await page.locator('[data-byok-send]').click();
-
-    await page.locator('[data-proposal-card].is-pass [data-proposal-approve]').waitFor({ state: 'visible', timeout: 20_000 });
-    await page.waitForFunction(
-      () => (document.querySelector('[data-byok-output]')?.textContent || '').includes('BYOK proposal ready'),
-      null,
-      { timeout: 20_000 },
-    );
 
     const postByok = await page.evaluate(() => ({
       revAfter: window.__CITY_DEBUG__.getStateRevision(),
@@ -2659,9 +2738,25 @@ async function verifyCityByokIsolated(browser, baseUrl) {
     if (postByok.xssVar !== undefined || postByok.scriptNodes > 0) {
       throw new Error(`city BYOK: unsafe HTML/script injection detected: ${JSON.stringify(postByok)}`);
     }
+    if (!sawHistory || !sawSql) throw new Error('Missing multi-turn context or live SQL result');
+    await click('[data-proposal-approve]');
+    await panel.locator('[data-result-undo]').waitFor();
+    await click('[data-result-undo]');
+    await panel.locator('.is-undone').waitFor();
+    const receipt = await page.evaluate(async () => (await window.__CITY_DEBUG__.getAuditChain()).records.slice(0,2).map(r => r.status));
+    if (receipt.join() !== 'rolled_back,committed') throw new Error('Chat receipt did not roll back');
     if (!sawToolRoleMessage) {
       throw new Error('city BYOK: mock OpenAI server never received tool result messages');
     }
+    await click('[data-chat-clear]');
+    await page.setViewportSize({width:390,height:844});
+    await click('[data-byok-config-btn]');
+    const mobile = await panel.evaluate(el=>{
+      const box = el.getBoundingClientRect(), bar = document.querySelector('.timeline').getBoundingClientRect();
+      const form = el.querySelector('.byok-dialog-form');
+      return { overlap:box.top < bar.bottom, overflow:el.scrollWidth > el.clientWidth || form.scrollWidth > form.clientWidth };
+    });
+    if (mobile.overlap || mobile.overflow) throw new Error('Mobile console layout ' + JSON.stringify(mobile));
     if (badRequests.length > 0) throw new Error(`city BYOK network violation: ${badRequests.join('; ')}`);
     if (pageErrors.length > 0) throw new Error(`city BYOK pageerror: ${pageErrors.join('; ')}`);
 
@@ -2706,6 +2801,15 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-copilot-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityByokIsolated(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-links-only')) {
       const browser = await launchBrowser();
       try {

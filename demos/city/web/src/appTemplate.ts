@@ -4,6 +4,7 @@ import {
   getLocaleToggleMeta,
   type Locale,
 } from 'vkg-i18n';
+import { sparkle } from './city/copilot';
 import { renderIcon, renderWeatherIcon } from './city/icons';
 import { HERO_WIKI_SHORTCUTS } from './engine/cityWiki';
 import { CITY_PLAYBOOKS } from './engine/playbooks';
@@ -260,6 +261,9 @@ export function renderCityPage(lang: Locale): string {
           <span class="topbar-title" data-i18n="page.title">${escapeHtml(tCity(lang, 'page.title'))}</span>
         </div>
         <div class="topbar-actions">
+          <button type="button" class="cp-launch" data-copilot-launch aria-expanded="false">
+            ${sparkle}<span data-i18n="chat.open">${escapeHtml(tCity(lang,'chat.open'))}</span>
+          </button>
           <span class="topbar-pill is-ver" data-topbar-version>v1.0 · PGlite</span>
           <button type="button" class="topbar-pill" data-lang-toggle="${escapeHtml(toggleMeta.nextLocale)}" title="${escapeHtml(toggleMeta.ariaLabel)}" aria-label="${escapeHtml(toggleMeta.ariaLabel)}" aria-pressed="${String(toggleMeta.ariaPressed)}">${escapeHtml(toggleMeta.label)}</button>
           <button type="button" class="topbar-pill" data-theme-toggle>${escapeHtml(tCity(lang, isDark ? 'common.themeDark' : 'common.themeLight'))}</button>
@@ -330,42 +334,9 @@ export function renderCityPage(lang: Locale): string {
                 <div class="proposal-box" data-proposal-card aria-live="polite" hidden></div>
                 <div class="agent-trace" data-agent-trace hidden></div>
 
-                <details class="agent-drawer" data-byok-dialog>
-                  <summary data-byok-config-btn data-i18n="ui.byokHead">${escapeHtml(tCity(lang, 'ui.byokHead'))}</summary>
-                  <div class="byok-box">
-                    <div class="byok-dialog-form">
-                      <p class="byok-dialog-notice" data-i18n="ui.byokModalNotice">${escapeHtml(tCity(lang, 'ui.byokModalNotice'))}</p>
-                      <label>
-                        <span data-i18n="ui.byokBaseUrl">${escapeHtml(tCity(lang, 'ui.byokBaseUrl'))}</span>
-                        <input type="url" data-byok-baseurl required placeholder="https://api.openai.com/v1" />
-                      </label>
-                      <label>
-                        <span data-i18n="ui.byokModel">${escapeHtml(tCity(lang, 'ui.byokModel'))}</span>
-                        <input type="text" data-byok-model required placeholder="gpt-4o-mini" />
-                      </label>
-                      <label>
-                        <span data-i18n="ui.byokKey">${escapeHtml(tCity(lang, 'ui.byokKey'))}</span>
-                        <input type="password" data-byok-apikey autocomplete="off" placeholder="sk-..." />
-                      </label>
-                      <p class="byok-dialog-status" data-byok-status></p>
-                      <div class="byok-dialog-actions">
-                        <button type="button" data-byok-test data-i18n="ui.byokTest">${escapeHtml(tCity(lang, 'ui.byokTest'))}</button>
-                        <button type="button" class="is-primary" data-byok-save data-i18n="ui.byokSave">${escapeHtml(tCity(lang, 'ui.byokSave'))}</button>
-                        <button type="button" data-byok-close data-i18n="ui.byokClose">${escapeHtml(tCity(lang, 'ui.byokClose'))}</button>
-                      </div>
-                    </div>
-                    <div class="byok-chips">
-                      ${(['agent.prompt1', 'agent.prompt2', 'agent.prompt3'] as const).map(key =>
-                        `<button type="button" data-prompt-chip data-i18n="${key}">${escapeHtml(tCity(lang, key))}</button>`
-                      ).join('')}
-                    </div>
-                    <div class="byok-input-row">
-                      <input type="text" class="byok-input" data-byok-prompt data-i18n-placeholder="ui.byokPromptPh" placeholder="${escapeHtml(tCity(lang, 'ui.byokPromptPh'))}" />
-                      <button type="button" class="byok-send-btn" data-byok-send data-i18n="ui.byokSend">${escapeHtml(tCity(lang, 'ui.byokSend'))}</button>
-                    </div>
-                    <div class="byok-output" data-byok-output role="status" hidden></div>
-                  </div>
-                </details>
+                <button type="button" data-copilot-launch class="cp-shortcut" aria-expanded="false">
+                  ${sparkle}<span data-i18n="chat.launch">${escapeHtml(tCity(lang,'chat.launch'))}</span> ↗
+                </button>
                 <details class="agent-drawer" data-tool-drawer>
                   <summary data-i18n="agent.tools">${escapeHtml(tCity(lang, 'agent.tools'))}</summary>
                   <div class="direct-tools" data-direct-tools></div>
@@ -414,6 +385,72 @@ export function renderCityPage(lang: Locale): string {
               </div>
               <p class="sources-hint" data-i18n="ui.sourcesHint">${escapeHtml(tCity(lang, 'ui.sourcesHint'))}</p>
               <button type="button" class="ontology-link" data-info-layer="ontology" data-ontology-link>${escapeHtml(tCity(lang, 'ui.ontologyLink'))} →</button>
+            </aside>
+
+            <aside class="copilot" data-copilot hidden data-i18n-aria="chat.title" aria-label="${escapeHtml(tCity(lang,'chat.title'))}">
+              <div class="cp-head">
+                <div class="cp-logo">${sparkle}</div>
+                <div class="cp-title">
+                  <strong data-i18n="chat.title">${escapeHtml(tCity(lang,'chat.title'))}</strong>
+                  <span data-chat-model></span>
+                </div>
+                <details data-byok-dialog>
+                  <summary data-byok-config-btn><span aria-hidden="true">⚙</span> <span data-i18n="chat.model">${escapeHtml(tCity(lang,'chat.model'))}</span></summary>
+                    <div class="byok-dialog-form">
+                      <p class="byok-dialog-notice" data-i18n="ui.byokModalNotice">${escapeHtml(tCity(lang, 'ui.byokModalNotice'))}</p>
+                      <div class="cp-presets">
+                        <button type="button" data-preset="openai">OpenAI</button>
+                        <button type="button" data-preset="deepseek">DeepSeek</button>
+                        <button type="button" data-preset="ollama">Ollama</button>
+                        <button type="button" data-preset="gateway" data-i18n="chat.gateway">${escapeHtml(tCity(lang,'chat.gateway'))}</button>
+                      </div>
+                      <label>
+                        <span data-i18n="ui.byokBaseUrl">${escapeHtml(tCity(lang, 'ui.byokBaseUrl'))}</span>
+                        <input type="url" data-byok-baseurl required placeholder="https://api.openai.com/v1" />
+                      </label>
+                      <label>
+                        <span data-i18n="ui.byokModel">${escapeHtml(tCity(lang, 'ui.byokModel'))}</span>
+                        <input type="text" data-byok-model required placeholder="gpt-4o-mini" />
+                      </label>
+                      <label>
+                        <span data-i18n="ui.byokKey">${escapeHtml(tCity(lang, 'ui.byokKey'))}</span>
+                        <input type="password" data-byok-apikey autocomplete="off" placeholder="sk-..." />
+                      </label>
+                      <p class="byok-dialog-status" data-byok-status></p>
+                      <div class="byok-dialog-actions">
+                        <button type="button" data-byok-test data-i18n="ui.byokTest">${escapeHtml(tCity(lang, 'ui.byokTest'))}</button>
+                        <button type="button" class="is-primary" data-byok-save data-i18n="ui.byokSave">${escapeHtml(tCity(lang, 'ui.byokSave'))}</button>
+                        <button type="button" data-byok-close data-i18n="ui.byokClose">${escapeHtml(tCity(lang, 'ui.byokClose'))}</button>
+                      </div>
+                      <button type="button" class="cp-local" data-chat-builtin data-i18n="chat.builtin">${escapeHtml(tCity(lang,'chat.builtin'))}</button>
+                    </div>
+                </details>
+                <button type="button" data-chat-clear data-i18n="chat.clear">${escapeHtml(tCity(lang,'chat.clear'))}</button>
+                <button type="button" data-chat-close data-i18n-aria="chat.close" aria-label="${escapeHtml(tCity(lang,'chat.close'))}">×</button>
+              </div>
+              <div class="cp-thread" data-chat-thread>
+                <div class="cp-intro" data-chat-intro>
+                  <h3 data-i18n="chat.ask">${escapeHtml(tCity(lang,'chat.ask'))}</h3>
+                  <p data-i18n="chat.hint">${escapeHtml(tCity(lang,'chat.hint'))}</p>
+                </div>
+                <div data-chat-output aria-live="polite"></div>
+                <div data-chat-progress role="status" hidden></div>
+                <div data-chat-starters></div>
+              </div>
+              <div class="cp-compose">
+                <div class="cp-editor">
+                  <textarea data-byok-prompt rows="2" maxlength="1000" data-i18n-placeholder="chat.input" data-i18n-aria="chat.input"
+                    placeholder="${escapeHtml(tCity(lang,'chat.input'))}" aria-label="${escapeHtml(tCity(lang,'chat.input'))}"></textarea>
+                  <button type="button" data-byok-send data-i18n="ui.byokSend">${escapeHtml(tCity(lang,'ui.byokSend'))}</button>
+                  <button type="button" data-chat-stop hidden data-i18n="chat.stop">${escapeHtml(tCity(lang,'chat.stop'))}</button>
+                </div>
+                <div class="cp-hints">
+                  <span data-i18n="chat.init" data-chat-loading>${escapeHtml(tCity(lang,'chat.init'))}</span>
+                  <span data-i18n="chat.safe" data-chat-safe hidden>${escapeHtml(tCity(lang,'chat.safe'))}</span>
+                  <span data-i18n="chat.privacy" data-chat-privacy hidden>${escapeHtml(tCity(lang,'chat.privacy'))}</span>
+                  <button type="button" hidden data-chat-examples data-i18n="chat.examples">${escapeHtml(tCity(lang,'chat.examples'))}</button>
+                </div>
+              </div>
             </aside>
 
             <section class="tour" data-tour hidden data-mode="manual" data-minimized="false" aria-live="polite">
