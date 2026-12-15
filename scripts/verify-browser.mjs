@@ -109,6 +109,7 @@ const TRANSIENT_NETWORK_PATTERNS = [
   'ERR_QUIC_PROTOCOL_ERROR',
   'ERR_SSL_PROTOCOL_ERROR',
   'ERR_INTERNET_DISCONNECTED',
+  'ERR_NETWORK_CHANGED',
   'ERR_TIMED_OUT',
   'ERR_FAILED',
   'ECONNRESET',
@@ -205,7 +206,10 @@ function attachPageMonitors(page, expectedOrigin, options = {}) {
     consoleErrors,
     glbUrls,
     seenResBytes,
-    raceBoot: (promise) => (transientErr ? Promise.reject(transientErr) : Promise.race([promise, transientFailure])),
+    raceBoot: (promise) => {
+      promise.catch(() => {});
+      return transientErr ? Promise.reject(transientErr) : Promise.race([promise, transientFailure]);
+    },
     getPostgisCheck: () => postgisArchiveCheck,
     resetNavigationCounter: () => {
       trackNavigations = true;
