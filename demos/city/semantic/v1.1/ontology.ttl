@@ -95,3 +95,25 @@ city:bypassCapacityPct a owl:DatatypeProperty ; rdfs:domain city:EmergencyCorrid
 city:pumpPowerPct a owl:DatatypeProperty ; rdfs:domain city:DrainagePump ; rdfs:range xsd:integer .
 city:gridHeadroomOk a owl:DatatypeProperty ; rdfs:domain city:DrainagePump ; rdfs:range xsd:boolean .
 city:floodDepthCm a owl:DatatypeProperty ; rdfs:domain city:RoadSegment ; rdfs:range xsd:double .
+
+# Urban greenery, lighting and transit
+city:UrbanTree a owl:Class ; rdfs:subClassOf geo:Feature ;
+    rdfs:label "Urban tree"@en .
+city:UrbanShrub a owl:Class ; rdfs:subClassOf geo:Feature ;
+    rdfs:label "Urban shrub"@en .
+city:StreetLight a owl:Class ; rdfs:subClassOf geo:Feature ;
+    rdfs:label "Smart lighting"@en .
+city:Park a owl:Class ; rdfs:subClassOf geo:Feature ;
+    rdfs:label "City park"@en .
+city:WaterBody a owl:Class ; rdfs:subClassOf geo:Feature ;
+    rdfs:label "Water body"@en .
+city:WeatherStation a owl:Class ; rdfs:subClassOf geo:Feature ;
+    rdfs:label "Weather station"@en .
+city:species a owl:DatatypeProperty .
+city:onRoad a owl:ObjectProperty ; rdfs:range city:RoadSegment .
+city:inPark a owl:ObjectProperty ; rdfs:range city:Park .
+city:nearSensor a owl:ObjectProperty ; rdfs:range city:EnvSensor .
+city:weatherStation a owl:ObjectProperty ; rdfs:range city:WeatherStation .
+city:nearStation a owl:ObjectProperty ; rdfs:range city:Station .
+city:drainedBy a owl:ObjectProperty ; rdfs:range city:DrainagePump .
+city:atIntersection a owl:ObjectProperty ; rdfs:range city:Intersection .

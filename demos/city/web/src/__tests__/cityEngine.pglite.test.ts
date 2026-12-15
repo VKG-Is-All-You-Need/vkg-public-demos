@@ -12,6 +12,9 @@
  * - Online evolution v1.0 <-> v1.1 (rollback on simulated failure, atomic commit, idempotent repeat,
  *   switch back to v1.0 preserving `hydro_ext` rows & audit history)
  */
+import { renderWikiDossierHtml } from '../city/wikiView';
+import { CITY_SEMANTIC_BUNDLES } from '../engine/semanticBundles';
+import { brightnessAt, lampSpots, plantings, urbanPositions } from '../lib/city/urban';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
 import { renderAgentResult } from '../city/agentView';
@@ -30,6 +33,81 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
     await engine.init();
   }, 30_000);
 
+  it('resolves every GLB instance to a seeded asset, with versioned semantic metadata', async () => {
+    const pg = engine.getPgRuntime();
+    const { rows } = await pg.query<{ key: string; cls: string }>('SELECT key, cls FROM gis.urban_index');
+    expect(rows.map(r => r.key).sort()).toEqual([...urbanPositions.keys()].sort());
+    expect(plantings.filter(p => p.type === 'tree').length).toBeGreaterThan(100);
+    expect(lampSpots.length).toBeGreaterThan(50);
+    for (const v of Object.values(CITY_SEMANTIC_BUNDLES)) {
+      for (const c of new Set(rows.map(r => r.cls))) {
+        const entry = v.classCatalog[c];
+        expect(v.ontologyTurtle).toContain(entry.iri + ' a owl:Class');
+        expect(v.mappingTurtle).toContain(entry.r2rmlTemplate);
+      }
+    }
+  });
+
+  it('queries time-reactive tree, lake, park and lamp curves, degrading with disconnected sources', async () => {
+    const opts = { simTime: at(0, 12), sources: fullSources, detail: false };
+    const value = async (key: string, t: number, metric?: string) =>
+      (await engine.getTimeSeries(key, t, metric)).currentValue!;
+    const tree = await engine.getEntityWiki('tree:1', opts);
+    expect(tree.className).toBe(':UrbanTree');
+    expect(tree.timeSeries.currentValue).toBeLessThan(await value('tree:1', at(0, 7)));
+    expect(await value('tree:1', at(1, 18), 'soil_moisture_pct'))
+      .toBeGreaterThan(await value('tree:1', at(0, 18), 'soil_moisture_pct'));
+    const lake = await engine.getEntityWiki('lake:lakeside', opts);
+    expect(lake.className).toBe(':WaterBody');
+    expect(lake.secondarySeries?.metric).toBe('water_temp_c');
+    expect(await value('lake:lakeside', at(1, 18))).toBeGreaterThan(lake.timeSeries.currentValue!);
+    expect(await value('park:lakeside', at(0, 18))).toBeGreaterThan(await value('park:lakeside', at(0, 23)));
+    for (const h of [6, 12, 18, 19, 23]) {
+      const t = at(0, h);
+      expect(await value('lamp:1', t)).toBe(brightnessAt(t));
+    }
+    expect(await value('lamp:1', at(0, 19), 'power_w')).toBeGreaterThan(await value('lamp:1', at(0, 23), 'power_w'));
+    for (const [source, key] of [['gis', 'park:lakeside'], ['weather', 'tree:1'], ['iot', 'lamp:1']] as const) {
+      const sources = new Set(fullSources);
+      sources.delete(source);
+      const offline = await engine.getEntityWiki(key, { ...opts, sources });
+      expect(offline.facts.some(f => f.source === source && !f.connected)).toBe(true);
+      expect(offline.timeSeries.points).toHaveLength(0);
+    }
+  });
+
+  it('indexes bilingual nature queries and navigates bounded reverse links without reloading', async () => {
+    for (const [q, prefix] of Object.entries({
+      树: 'tree:', tree: 'tree:', 公园: 'park:', park: 'park:', 路灯: 'lamp:', lamp: 'lamp:',
+      银杏: 'tree:', 梧桐: 'tree:', 湖: 'lake:', lake: 'lake:',
+    })) {
+      const results = await engine.searchEntities(q);
+      expect(results.some(i => i.entityKey.startsWith(prefix))).toBe(true);
+      expect(results.length).toBeLessThanOrEqual(12);
+    }
+    expect((await engine.searchEntities('tree')).every(i => i.className === ':UrbanTree')).toBe(true);
+    expect((await engine.searchEntities('树'))[0].entityKey).toBe('tree:1');
+    expect((await engine.searchEntities('')).some(i => i.entityKey.startsWith('tree:'))).toBe(false);
+    const opts = { simTime: at(0, 12), sources: fullSources, detail: false };
+    const street = plantings.find(a => a.edgeId === 14)!;
+    for (const [key, parent] of [['tree:1', 'park:lakeside'], ['tree:' + street.id, 'edge:14'], ['lamp:1', 'edge:1']]) {
+      const child = await engine.getEntityWiki(key, opts);
+      expect(child.outgoingLinks.some(l => l.targetKey === parent)).toBe(true);
+      const wiki = await engine.getEntityWiki(parent, { ...opts, previousKey: key });
+      expect(wiki.backlinks.some(l => l.targetKey === key)).toBe(true);
+      expect(wiki.backlinks.filter(l => l.targetKey.startsWith('tree:')).length).toBeLessThanOrEqual(3);
+    }
+    for (const key of ['tree:1', 'park:lakeside', 'lake:lakeside', 'lamp:1', 'weather:WX01', 'station:2']) {
+      const wiki = await engine.getEntityWiki(key, opts);
+      const render = () => renderWikiDossierHtml(wiki, { simTime: opts.simTime, collapsed: false, canBack: false, canForward: false });
+      setLang('en');
+      expect(render()).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(render()).toContain(wiki.titleEn);
+      setLang('zh');
+      expect(render()).toContain(wiki.titleZh);
+      expect(wiki.yamlFrontmatter).toContain(wiki.kindZh);
+    }
+  });
   afterAll(async () => {
     await engine.close();
   });

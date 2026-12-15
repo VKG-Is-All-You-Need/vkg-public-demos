@@ -49,19 +49,19 @@ export const SOURCES: DataSource[] = [
       id: 'gis',
       system: 'PostGIS',
       catalog: 'gis',
-      tables: ['buildings', 'roads', 'intersections', 'stations', 'parks'],
+      tables: ['buildings', 'roads', 'intersections', 'stations', 'parks', 'plantings', 'street_lights', 'water_bodies', 'bus_stops'],
       color: '#9fb0bd',
     },
     {
       name: '城市基础数据',
       refresh: '按需更新',
-      description: '建筑、道路、路口、地铁站与公园的几何与名称。',
+      description: '建筑、道路、站点、树木、路灯及公园水域的空间档案。',
     },
     {
       name: 'Base city data',
       refresh: 'On demand',
       description:
-        'Geometries and names of buildings, roads, intersections, metro stations and parks.',
+        'Spatial records of buildings, roads, stations, trees, streetlights, parks and lakes.',
     },
   ),
   source(
@@ -104,19 +104,19 @@ export const SOURCES: DataSource[] = [
       id: 'iot',
       system: 'MQTT → TimescaleDB',
       catalog: 'iot',
-      tables: ['devices', 'footfall', 'env_readings'],
+      tables: ['devices', 'footfall', 'env_readings', 'lamp_readings'],
       color: '#7fd38a',
     },
     {
       name: '物联网平台',
       refresh: '每分钟',
-      description: '商店门口的客流计数器与街区中的温湿度传感器。设备只记录编号与坐标。',
+      description: '商店客流、街区温湿度、路灯亮度与功率。',
     },
     {
       name: 'IoT platform',
       refresh: 'Every minute',
       description:
-        'Footfall counters at shop entrances and temperature and humidity sensors around the district. Devices only record an ID and coordinates.',
+        'Shop footfall, temperature, humidity, lamp brightness and power draw.',
     },
   ),
   source(
@@ -124,7 +124,7 @@ export const SOURCES: DataSource[] = [
       id: 'weather',
       system: '气象接口 → Parquet',
       catalog: 'weather',
-      tables: ['observations'],
+      tables: ['stations', 'observations'],
       color: '#9aa8ff',
     },
     {

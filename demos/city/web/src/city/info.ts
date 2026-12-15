@@ -29,7 +29,7 @@ const SOURCE_INFO = (): Record<SourceId, SourceInfo> => ({
       '建筑编号、道路编号与路口编号；保存几何形状与名称',
       'Building, road and intersection IDs, with geometries and names',
     ),
-    classes: [':Building', ':Intersection', ':RoadSegment', ':Station', ':BusStop'],
+    classes: [':Building', ':Intersection', ':RoadSegment', ':Station', ':BusStop', ':UrbanTree', ':UrbanShrub', ':Park', ':WaterBody', ':StreetLight'],
   },
   traffic: {
     identifies: tr(
@@ -57,7 +57,7 @@ const SOURCE_INFO = (): Record<SourceId, SourceInfo> => ({
       '气象站与观测时间，不涉及街区中的对象',
       'Weather station and observation time; no district objects',
     ),
-    classes: [':WeatherObservation'],
+    classes: [':WeatherObservation', ':WeatherStation'],
   },
   commerce: {
     identifies: tr(
@@ -106,6 +106,12 @@ const CLASS_INFO = (): Record<string, ClassInfo> => ({
     ),
     sources: ['gis', 'traffic'],
   },
+  ':UrbanTree': { text: tr('城市乔木，关联道路或公园，并绑定邻近传感器。', 'Urban tree. One road or park and a nearby sensor.'), sources: ['gis', 'iot', 'weather'] },
+  ':UrbanShrub': { text: tr('绿化灌木，绑定公园及邻近传感器。', 'Urban shrub. Linked to a park and a nearby sensor.'), sources: ['gis', 'iot', 'weather'] },
+  ':StreetLight': { text: tr('智慧照明，亮度范围为 0–100%。', 'Smart lighting. Brightness must be between 0 and 100%.'), sources: ['gis', 'iot'] },
+  ':Park': { text: tr('城市公园，关联地铁站、气象站和排涝泵站。', 'City park. Linked to metro, weather and drainage stations.'), sources: ['gis', 'weather'] },
+  ':WaterBody': { text: tr('人工湖，绑定所属公园。', 'Water body. Linked to its park.'), sources: ['gis', 'weather'] },
+  ':WeatherStation': { text: tr('气象站，每 10 分钟观测一次。', 'Weather station. Observations every ten minutes.'), sources: ['weather'] },
   ':Station': { text: tr('地铁站。', 'A metro station.'), sources: ['gis'] },
   ':BusStop': { text: tr('公交站。', 'A bus stop.'), sources: ['gis', 'mobility'] },
   ':TrafficLight': {

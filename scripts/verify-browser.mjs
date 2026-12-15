@@ -1344,6 +1344,116 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
   }
 }
 
+async function verifyCityNature(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({ viewport: { width: 1680, height: 910 } });
+  const mon = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
+  const card = page.locator('[data-city-card]');
+  const search = page.locator('[data-wiki-search]');
+  const stage = () => page.locator('[data-city-stage]').evaluate(el =>
+    el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const expectCard = async key => {
+    await page.locator(`[data-active-entity-key="${key}"]:visible .wiki-sparkline`).first().waitFor({ timeout: 12_000 });
+    await stage();
+  };
+  const select = async (query, key) => {
+    await search.fill(query);
+    await page.locator(`[data-wiki-search-results] [data-wiki-jump="${key}"]`).click({ timeout: 10_000 });
+    await expectCard(key);
+  };
+  const pick = async (type, id) => {
+    await page.waitForTimeout(1550);
+    await card.locator('[data-card-close]').click();
+    await stage();
+    const point = await page.evaluate(sel => window.__CITY_DEBUG__.getPickScreenPoint(sel), { type, id });
+    if (!point || !await page.evaluate(p => document.elementFromPoint(p.x, p.y)?.matches('[data-city-viewport] canvas'), point)) {
+      throw new Error('Projected ' + type + ' is outside the canvas or occluded by UI ' + JSON.stringify(point));
+    }
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.click(point.x, point.y);
+    await expectCard(type + ':' + id);
+    console.log('[verify-browser] City canvas picked', type, id);
+  };
+  const screenshot = async filename => {
+    await page.mouse.move(4, 4);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await saveCityScreenshot(page, screenshotsDir, filename, { settleMs: 1300, expectCardVisible: true });
+        return;
+      } catch (error) {
+        if (attempt >= 3 || !String(error).includes('Unable to capture screenshot')) throw error;
+      }
+    }
+  };
+  try {
+    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await stage();
+    await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__?.ready,
+      null, { timeout: 90_000 }));
+    await page.evaluate(() => {
+      const d = window.__CITY_DEBUG__;
+      d.endTour();
+      d.setPlaying(false);
+      d.setDay(0);
+      d.setTimeOfDay(12 * 3600);
+      window.__natureMarker = d;
+    });
+    if (await page.locator('html').getAttribute('data-theme') !== 'light') await page.click('[data-theme-toggle]');
+    await select('树', 'tree:1');
+    await pick('tree', 1);
+    await screenshot('01-tree-wiki-zh-light.png');
+    await card.locator('[data-wiki-frontmatter] summary').click();
+    await search.fill('tree');
+    await page.locator('[data-wiki-search-results] [data-wiki-jump="tree:1"]:visible').waitFor();
+    await page.click('header [data-lang-toggle]');
+    await card.locator('.wiki-spark-metric', { hasText: 'Canopy cooling' }).waitFor();
+    assertNoCjk('City tree EN Wiki', await card.textContent());
+    assertNoCjk('City EN search', await page.locator('[data-wiki-search-results]').innerText());
+    if (!await page.evaluate(() => window.__natureMarker === window.__CITY_DEBUG__)) throw new Error('City reloaded');
+    await card.locator('[data-wiki-frontmatter] summary').click();
+    await stage();
+    await screenshot('04-tree-wiki-en-inplace.png');
+    await page.click('header [data-lang-toggle]');
+    await search.fill('');
+    await card.locator('[data-wiki-link="park:lakeside"]').click();
+    await expectCard('park:lakeside');
+    await pick('park', 'lakeside');
+    await card.locator('[data-wiki-link="station:2"]').waitFor();
+    await card.locator('[data-wiki-link="tree:1"]').waitFor();
+    await screenshot('02-park-lake-wiki-zh.png');
+    await card.locator('[data-wiki-link="station:2"]').click();
+    await expectCard('station:2');
+    await page.waitForFunction(() => {
+      const target = window.__CITY_DEBUG__.getCameraPose()?.target;
+      return target && Math.abs(target[0] - 160) < 1 && Math.abs(target[2] + 180) < 1;
+    }, null, { timeout: 12_000 });
+    await select('湖', 'lake:lakeside');
+    await pick('lake', 'lakeside');
+    if (await card.locator('.wiki-sparkline').count() !== 2) throw new Error('Missing lake curves');
+    await select('lamp', 'lamp:1');
+    await pick('lamp', 1);
+    await card.locator('.wiki-spark-val', { hasText: /^\s*0\.0/ }).waitFor();
+    await page.click('[data-theme-toggle]');
+    await page.evaluate(() => window.__CITY_DEBUG__.setTimeOfDay(20 * 3600));
+    await select('tree', 'tree:1');
+    await pick('tree', 1);
+    await select('park', 'park:lakeside');
+    await pick('park', 'lakeside');
+    await select('lake', 'lake:lakeside');
+    await pick('lake', 'lakeside');
+    await select('路灯', 'lamp:1');
+    await pick('lamp', 1);
+    await card.locator('.wiki-spark-val', { hasText: '100.0' }).waitFor();
+    await screenshot('03-streetlight-wiki-dark.png');
+    await card.locator('[data-wiki-link="edge:1"]').click();
+    await expectCard('edge:1');
+    await card.locator('[data-wiki-link="lamp:1"]').waitFor();
+    mon.assertClean('City nature');
+    console.log('[verify-browser] City nature passed in both themes and locales');
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
   const page = await browser.newPage({ viewport: { width: 1540, height: 960 } });
   const mon = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
@@ -2408,6 +2518,15 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-nature-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityNature(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-agent-only')) {
       const browser = await launchBrowser();
       try {
@@ -2440,6 +2559,7 @@ async function main() {
       const browser = await launchBrowser();
       try {
         await verifyCityDemo(browser, baseUrl, screenshotsDir);
+        await verifyCityNature(browser, baseUrl, screenshotsDir);
         await verifyCityAgent(browser, baseUrl, screenshotsDir);
       } finally {
         await browser.close();

@@ -4,6 +4,7 @@
  * Security: ALL dynamic strings (entity titles, YAML, notes, LLM text, SQL, hashes)
  * pass through `escapeHtml` before insertion — zero unescaped HTML rendering.
  */
+import { urbanMetrics } from '../engine/urbanSeries';
 import { escapeHtml } from 'vkg-3d-layers';
 import type { EntityTimeSeriesResult } from '../engine/cityQueriesPg';
 import type { EntityWikiDossier, WikiLinkItem, WikiNoteEntry } from '../engine/cityWiki';
@@ -27,6 +28,8 @@ function sourceColor(source: string): string {
 }
 
 function sourceLabel(source: string): string {
+  if (source === 'gis') return tr('城市基础数据', 'City GIS');
+  if (source === 'weather') return tr('气象观测', 'Weather');
   if (source === 'ops') return tr('城市调度 ops', 'City Ops');
   if (source === 'hydro_ext') return tr('内涝扩展 hydro_ext', 'Hydro Ext v1.1');
   return sourceById.get(source as Parameters<typeof sourceById.get>[0])?.name ?? source;
@@ -34,6 +37,10 @@ function sourceLabel(source: string): string {
 
 function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string {
   const pts = ts.points;
+  const labels = urbanMetrics[ts.metric];
+  const metric = labels ? tr(labels[0], labels[1]) : ts.metric;
+  const unit = ts.metric === 'visitor_density' ? tr('人/公顷', 'people/ha') : ts.unit;
+  if (labels && !pts.length) return '<p class="wiki-empty">' + tr('趋势数据源未接入', 'Trend source disconnected') + '</p>';
   if (pts.length === 0) {
     return `<p class="wiki-empty">${escapeHtml(tr('暂无当日时序采样点。', 'No time-series points for this day.'))}</p>`;
   }
@@ -77,13 +84,13 @@ function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string
   return `
     <div class="wiki-spark-box">
       <div class="wiki-spark-head">
-        <span class="wiki-spark-metric">${escapeHtml(ts.metric)}</span>
+        <span class="wiki-spark-metric">${escapeHtml(metric)}</span>
         <span class="wiki-spark-val ${exceeds ? 'is-alert' : ''}">
-          ${curVal.toFixed(1)} ${escapeHtml(ts.unit)}
+          ${curVal.toFixed(1)} ${escapeHtml(unit)}
           ${ts.threshold !== null ? `<em>(${escapeHtml(tr('阈值', 'limit'))} ${ts.threshold})</em>` : ''}
         </span>
       </div>
-      <svg class="wiki-sparkline" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(ts.metric)}">
+      <svg class="wiki-sparkline" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(metric)}">
         ${
           thresholdY !== null
             ? `<line x1="${padX}" y1="${thresholdY.toFixed(1)}" x2="${w - padX}" y2="${thresholdY.toFixed(1)}" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 3" opacity="0.75" />`
@@ -239,6 +246,7 @@ export function renderWikiDossierHtml(
       <section class="wiki-section">
         <p class="wiki-section-title">${escapeHtml(tr('实时数据与时序趋势', 'Live PGlite Data & Sparkline'))}</p>
         ${renderSparklineSvg(wiki.timeSeries, options.simTime)}
+        ${wiki.secondarySeries ? renderSparklineSvg(wiki.secondarySeries, options.simTime) : ''}
         <ul class="card-rows" role="list">${factsHtml}</ul>
       </section>
 

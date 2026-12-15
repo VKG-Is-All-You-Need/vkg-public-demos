@@ -8,6 +8,7 @@
  * Execution provenance is reported honestly as `browser-pglite-parameterized-sql`
  * (never mislabeled as precompiled Ontop rewrites).
  */
+import { urbanSeries } from './urbanSeries';
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { currentLang, tr } from '../i18n/runtime';
 import { term } from '../lib/geo/names';
@@ -741,6 +742,9 @@ export async function queryEntityTimeSeries(
   const to = day * DAY + DAY_END - 1;
   const t0 = nowMs();
 
+  if (/^(tree|shrub|lake|park|lamp):/.test(entityKey)) {
+    return urbanSeries(pg, entityKey, simTime, preferredMetric);
+  }
   if (entityKey.startsWith('flood_sensor:') && activeVersion === 'v1.1') {
     const sensorId = entityKey.slice('flood_sensor:'.length);
     const sql = `SELECT fr.sim_time, fr.depth_cm AS value, fs.alert_threshold_cm AS threshold

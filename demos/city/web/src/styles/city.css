@@ -3435,3 +3435,41 @@ button.tour-mini-nav:disabled {
     display: none;
   }
 }
+
+/* Keep the selected canopy and its halo clear of the floating Wiki. */
+@media (min-width: 1081px) {
+  .detail-card.is-urban {
+    width: 320px;
+    left: 16px;
+    translate: none;
+    max-height: calc(100% - 108px);
+  }
+  .detail-card.is-urban .card-rows li {
+    font-size: 12px;
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 6px;
+    padding: 5px 6px 5px 8px;
+  }
+  .city-stage:has(.detail-card.is-urban:not([hidden], .is-dragged)) .panel-queries {
+    visibility: hidden;
+  }
+}
+@media (min-width: 1610px) {
+  .detail-card.is-urban {
+    width: 340px;
+    left: 348px;
+  }
+  .city-stage:has(.detail-card.is-urban:not([hidden], .is-dragged)) .panel-queries {
+    visibility: visible;
+  }
+  .city-stage:has(.detail-card.is-urban:not([hidden], .is-dragged)) .top {
+    left: calc(50% + 200px);
+  }
+}
+.wiki-search-item code {
+  color: var(--muted);
+  font: 10px var(--font-mono);
+}
+.wiki-spark-box + .wiki-spark-box {
+  margin-top: 8px;
+}

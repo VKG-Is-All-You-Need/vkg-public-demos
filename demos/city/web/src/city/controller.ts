@@ -133,9 +133,9 @@ const NIGHT_KEY = 'city-night-view';
 
 function readNightView(): boolean {
   try {
-    return localStorage.getItem(NIGHT_KEY) !== 'off';
+    return localStorage.getItem(NIGHT_KEY) === 'on';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -559,11 +559,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (html !== lastCardHtml) {
       lastCardHtml = html;
       card.innerHTML = html;
-      if (sameEntity) {
-        card.scrollTop = prevScrollTop;
-      }
+      card.scrollTop = prevScrollTop;
     }
     card.dataset.activeEntityKey = wiki.entityKey;
+    card.classList.toggle('is-urban', /^(tree|shrub|park|lake|lamp|station|stop|weather):/.test(wiki.entityKey));
     card.classList.remove('is-info');
     card.classList.toggle('is-collapsed', cardCollapsed);
     card.hidden = false;
@@ -573,7 +572,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       selection: wiki.selection as Selection,
       label: tr(wiki.titleZh, wiki.titleEn),
       cls: wiki.className,
-      sources: [...activeSourcesSet],
+      sources: [...new Set(wiki.facts.map(f => f.source).filter((source): source is SourceId =>
+        source !== 'ops' && source !== 'hydro_ext' && activeSourcesSet.has(source)))],
     };
     const key = JSON.stringify(info);
     if (key !== lastSelectionKey) {
@@ -600,6 +600,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         card.scrollTop = 0;
       }
       card.classList.remove('is-collapsed');
+      card.classList.remove('is-urban');
       card.classList.add('is-info');
       card.hidden = false;
       cardDrag.reclamp();
@@ -880,6 +881,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         !infoTarget && selection
           ? engine.getEntityWiki(selectionToEntityKey(selection as WikiSelection), {
               simTime: t,
+              previousKey: wikiBackStack.length ? selectionToEntityKey(wikiBackStack.at(-1)!) : undefined,
               sources: activeSourcesSet,
               detail,
             })
@@ -1356,7 +1358,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       }
       searchTimer = window.setTimeout(async () => {
         if (!engine) return;
-        lastWikiSearchItems = await engine.searchEntities(q);
+        const matches = await engine.searchEntities(q);
+        if (wikiSearchInput.value.trim() !== q) return;
+        lastWikiSearchItems = matches;
         renderWikiSearchResults();
       }, 120);
     },
@@ -2407,7 +2411,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (lastEvolutionResult) {
       renderEvolutionSteps(lastEvolutionResult);
     }
-    renderWikiSearchResults();
+    if (!wikiSearchResults.hidden) renderWikiSearchResults();
     renderByokOutput();
     renderByokStatus();
     renderLiveSqlEvidence();

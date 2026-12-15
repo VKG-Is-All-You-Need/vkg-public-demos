@@ -28,6 +28,7 @@ import { CITY, GRID, city, type Building } from '../lib/geo/city';
 import { pointInPolygon, rectCenter, seededRandom, type Point } from '../lib/geo/spatial';
 import { shopById, shops, type Shop } from '../lib/city/commerce';
 import { hasItinerary, isRide, pedestriansAt, personAt, type Pedestrian } from '../lib/city/mobility';
+import { urbanPositions, lampSpots, brightnessAt, type UrbanSelection } from '../lib/city/urban';
 import { platformOf } from '../lib/city/plans';
 import { companies, companyById, events, personById, personas } from '../lib/city/people';
 import { busLoad, presence } from '../lib/city/records';
@@ -56,6 +57,7 @@ export type { Mode } from './world';
 export type View = 'city' | 'layers';
 
 export type Selection =
+  | UrbanSelection
   | { type: 'building'; id: number }
   | { type: 'vehicle'; id: string }
   | { type: 'person'; id: string }
@@ -74,6 +76,7 @@ export interface SelectionInfo {
 }
 
 export type FocusTarget =
+  | UrbanSelection
   | { type: 'node'; id: number }
   | { type: 'edge'; id: number }
   | { type: 'building'; id: number }
@@ -303,6 +306,9 @@ export async function createCityScene(
     });
   }
 
+  for (const [obj, items] of world.urbanPicks) {
+    pickRegistry.register(obj, (i) => items[i ?? 0] ?? null);
+  }
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();
   const scaleVector = new THREE.Vector3();
@@ -376,36 +382,6 @@ export async function createCityScene(
   ];
   const basePins = basePinEntries.map((entry) => entry.pin);
 
-  interface LampSpot {
-    pos: THREE.Vector3;
-    inX: number;
-    inZ: number;
-  }
-  const lampSpots: LampSpot[] = [];
-  for (const edge of roads.edges) {
-    const a = nodeById.get(edge.a)!;
-    const b = nodeById.get(edge.b)!;
-    const steps = Math.round(edge.length / 40);
-    for (let i = 1; i < steps; i++) {
-      const x = a.x + ((b.x - a.x) * i) / steps;
-      const y = a.y + ((b.y - a.y) * i) / steps;
-      for (const side of [-1, 1]) {
-        if (edge.axis === 'ew') {
-          lampSpots.push({
-            pos: toWorld({ x, y: y + side * 13.5 }, BLOCK_HEIGHT),
-            inX: 0,
-            inZ: side,
-          });
-        } else {
-          lampSpots.push({
-            pos: toWorld({ x: x + side * 13.5, y }, BLOCK_HEIGHT),
-            inX: -side,
-            inZ: 0,
-          });
-        }
-      }
-    }
-  }
   const lampMaterial = new THREE.MeshBasicMaterial({ transparent: true });
   const lamps = new THREE.InstancedMesh(
     new THREE.SphereGeometry(0.68, 8, 6),
@@ -419,7 +395,8 @@ export async function createCityScene(
   const armOverhang = 0.185 * lampScale;
   const lampPoles = new THREE.InstancedMesh(lampAsset.geometry, poleMaterial, lampSpots.length);
   lampPoles.castShadow = true;
-  lampSpots.forEach(({ pos, inX, inZ }, i) => {
+  lampSpots.forEach(({ p, inX, inZ }, i) => {
+    const pos = toWorld(p, BLOCK_HEIGHT);
     const yaw = Math.atan2(-inX, -inZ);
     quaternion.setFromAxisAngle(UP, yaw);
     matrix.compose(pos, quaternion, scaleVector.set(lampScale, lampScale, lampScale));
@@ -434,6 +411,9 @@ export async function createCityScene(
     );
   });
   scene.add(lamps, lampPoles);
+  for (const mesh of [lamps, lampPoles]) {
+    pickRegistry.register(mesh, (i) => i === undefined ? null : { type: 'lamp', id: lampSpots[i].id });
+  }
 
   // Signals
   const CORNERS: [number, number, Axis][] = [
@@ -482,6 +462,9 @@ export async function createCityScene(
     }
   }
   scene.add(signalLamps, signalPoles, stopBars);
+  for (const mesh of [signalLamps, signalPoles, stopBars]) {
+    pickRegistry.register(mesh, (i) => i === undefined ? null : { type: 'node', id: signalHeads[i].node });
+  }
 
   // Commerce, IoT counters, HR & Community markers
   const signMaterial = new THREE.MeshStandardMaterial({
@@ -503,6 +486,9 @@ export async function createCityScene(
     sensors.setMatrixAt(i, matrix.makeTranslation(p.x, p.y, p.z));
   });
   scene.add(signs, sensors);
+  for (const mesh of [signs, sensors]) {
+    pickRegistry.register(mesh, (i) => i === undefined ? null : { type: 'building', id: shops[i].buildingId });
+  }
 
   const offices = companies
     .filter((company) => company.buildingId)
@@ -604,7 +590,13 @@ export async function createCityScene(
   }
   mast.castShadow = shelter.castShadow = true;
   scene.add(stationGroup);
-  pickRegistry.register(envHeads, (instanceId) => {
+  const weatherMeshes: THREE.Mesh[] = [];
+  stationGroup.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    weatherMeshes.push(obj);
+    pickRegistry.register(obj, () => ({ type: 'weather', id: STATION.id }));
+  });
+  for (const mesh of [envPoles, envHeads]) pickRegistry.register(mesh, (instanceId) => {
     const sensor = instanceId === undefined ? undefined : ENV_SENSORS[instanceId];
     return sensor ? { type: 'sensor', id: sensor.id } : null;
   });
@@ -915,8 +907,10 @@ export async function createCityScene(
       shelter.position.copy(base).setY(BLOCK_HEIGHT);
       shelter.rotation.y = yaw;
       stopSigns.add(shelter);
+      pickRegistry.register(shelter, () => ({ type: 'stop', id: stop }));
     }
     stopSigns.add(pole, sign);
+    for (const mesh of [pole, sign]) pickRegistry.register(mesh, () => ({ type: 'stop', id: stop }));
   }
   scene.add(stopSigns);
 
@@ -1521,6 +1515,12 @@ export async function createCityScene(
 
   const entityPoint = (entity: FusionEntity): Point | null => {
     switch (entity.kind) {
+      case 'tree':
+      case 'shrub':
+      case 'park':
+      case 'lake':
+      case 'lamp':
+        return urbanPositions.get(entity.kind + ':' + entity.ref)?.p ?? null;
       case 'intersection':
         return nodeById.get(entity.ref as number)!;
       case 'vehicle': {
@@ -1938,6 +1938,21 @@ export async function createCityScene(
     return THREE.MathUtils.clamp(reference / (width / height), 1, max);
   };
   const near = (distance: number) => distance * frame(1.4, 2.2);
+
+  const urbanAt = (target: Selection | FocusTarget | null) =>
+    target && 'id' in target ? urbanPositions.get(target.type + ':' + target.id) : undefined;
+  const focusUrban = (target: Selection | FocusTarget) => {
+    const asset = urbanAt(target);
+    if (!asset) return false;
+    follow = null;
+    const distance = target.type === 'park' ? 425 : target.type === 'lake' ? 295 : 102;
+    const center = toWorld(asset.p, BLOCK_HEIGHT + asset.height * 0.35);
+    // A steeper approach keeps street furniture visible beside tall buildings.
+    const direction = camera.position.clone().sub(controls.target).setY(0).normalize();
+    direction.y = target.type === 'park' ? 1.45 : 1.1;
+    stage.flyToPose(center.clone().addScaledVector(direction.normalize(), near(distance)), center, 950);
+    return true;
+  };
 
   const homes = {
     city: () => {
@@ -2361,6 +2376,19 @@ export async function createCityScene(
     }
   };
 
+  // Road surfaces between blocks have no dedicated visible mesh.
+  const segments = [...edgeById.values()];
+  const roadSurface = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.1, 1), new THREE.MeshBasicMaterial(), segments.length);
+  segments.forEach((edge, i) => {
+    const a = nodeById.get(edge.a)!;
+    const b = nodeById.get(edge.b)!;
+    matrix.makeScale(edge.axis === 'ew' ? edge.length : GRID.street, 1, edge.axis === 'ns' ? edge.length : GRID.street);
+    roadSurface.setMatrixAt(i, matrix.setPosition(toWorld({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })));
+  });
+  roadSurface.visible = false;
+  scene.add(roadSurface);
+  pickRegistry.register(roadSurface, (i) => i === undefined ? null : { type: 'edge', id: segments[i].id });
+
   // Picking
   const pickPerson = (event: PointerEvent): { id: string; distance: number } | null => {
     if (stage.mix >= 0.5) return null;
@@ -2395,7 +2423,14 @@ export async function createCityScene(
     if (fade.traffic > 0.5 && stage.mix < 0.5) {
       for (const batch of vehicleBatches.values()) targets.push(batch.mesh);
     }
-    if (fade.iot > 0.5 && stage.mix < 0.5) targets.push(envHeads);
+    if (stage.mix < 0.5) {
+      if (fade.gis > 0.5) targets.push(...world.urbanPicks.keys(), lamps, lampPoles, signalPoles, roadSurface);
+      if (fade.traffic > 0.5) targets.push(signalLamps, stopBars);
+      if (fade.iot > 0.5) targets.push(envHeads, envPoles, sensors);
+      if (fade.commerce > 0.5) targets.push(signs);
+      if (fade.weather > 0.5) targets.push(...weatherMeshes);
+      targets.push(...stopSigns.children);
+    }
     const hit = stage.pick(event, targets);
     const person = pickPerson(event);
     if (person && (!hit || person.distance < hit.distance + 4)) {
@@ -2553,7 +2588,7 @@ export async function createCityScene(
   const updateDecor = (now: number) => {
     const gis = fade.gis;
     const gisTransparent = gis < 0.99;
-    lampMaterial.color.setRGB(0.72, 0.72, 0.68).lerp(color.setRGB(1.9, 1.4, 0.85), blend);
+    lampMaterial.color.setRGB(0.55, 0.55, 0.52).lerp(color.setRGB(4.2, 2.7, 1.1), brightnessAt(simT) / 100);
     lampMaterial.opacity = gis;
     poleMaterial.transparent = gisTransparent;
     poleMaterial.opacity = gis;
@@ -2566,7 +2601,11 @@ export async function createCityScene(
     stopSignMaterial.opacity = 0.15 + 0.85 * fade.mobility;
     stopSignMaterial.emissiveIntensity = 0.3 + 0.9 * blend;
     stopSigns.visible = stage.mix < 0.5;
-    for (const pin of basePins) pin.shown = gis > 0.5;
+    basePins.forEach((pin, i) => {
+      const selected = i === city.stations.length ? selection?.type === 'park'
+        : selection?.type === 'station' && selection.id === city.stations[i].id;
+      pin.shown = gis > 0.5 && !selected;
+    });
 
     const commerce = fade.commerce;
     signMaterial.opacity = commerce;
@@ -2638,7 +2677,7 @@ export async function createCityScene(
     const weather = fade.weather;
     stationMaterial.opacity = 0.12 + 0.88 * weather;
     stationMaterial.depthWrite = weather > 0.5;
-    stationPin.shown = weather > 0.5 && !marks.has('station');
+    stationPin.shown = selection?.type !== 'weather' && weather > 0.5 && !marks.has('station');
     if (!reduced) cups.rotation.y += windAt(simT) * weather * dt * 0.8;
 
     const heatTarget = heatOn && iot > 0.5 ? 1 - stage.mix : 0;
@@ -2980,7 +3019,15 @@ export async function createCityScene(
     }
     if (mix > 0.01) updateGraph(now, dt);
 
-    if (selection?.type === 'vehicle') {
+    const asset = urbanAt(selection);
+    if (asset && mix < 0.5) {
+      const lake = selection?.type === 'lake';
+      const radius = selection?.type === 'park' ? 21 : Math.max(4.5, asset.height * 0.58);
+      selectedHalo.visible = true;
+      selectedHalo.position.copy(toWorld(asset.p, BLOCK_HEIGHT + 0.26));
+      selectedHalo.scale.set(lake ? park.lake.rx / 9.5 : radius / 10, lake ? park.lake.ry / 9.5 : radius / 10, 1);
+      selectedHalo.material.color.set(blend > 0.5 ? 0x69faff : 0x0068c9);
+    } else if (selection?.type === 'vehicle') {
       const v = vehicleViewById.get(selection.id);
       selectedHalo.visible = Boolean(v?.active) && fade.traffic > 0.5;
       if (v?.active) selectedHalo.position.copy(v.position).setY(0.5);
@@ -3019,6 +3066,13 @@ export async function createCityScene(
   container.dataset.view = view;
 
   let selectionInfo: SelectionInfo | null = null;
+  let queryClasses: string[] = [];
+  let querySubclass: [string, string][] = [];
+  const syncSelectionClass = () => {
+    const cls = selectionInfo?.cls;
+    const classes = cls && !queryClasses.includes(cls) ? [...queryClasses, cls] : queryClasses;
+    if (syncClasses(classes, querySubclass)) clearGraph();
+  };
 
   const refreshSelectionEntity = () => {
     selectionEntity = selectionInfo
@@ -3067,7 +3121,9 @@ export async function createCityScene(
       currentEntities = result.entities;
       currentRelations = result.relations;
       syncMarks(result.highlights, fresh, now);
-      if (syncClasses(result.classes, result.subclass)) clearGraph();
+      queryClasses = result.classes;
+      querySubclass = result.subclass;
+      syncSelectionClass();
       syncGraph(fresh, now);
       if (fresh && view === 'city') {
         follow = null;
@@ -3083,9 +3139,14 @@ export async function createCityScene(
           prevSelection.type !== info!.selection.type ||
           prevSelection.id !== info!.selection.id);
       selectionInfo = info;
+      syncSelectionClass();
       selection = info?.selection ?? null;
       stage.removePins('pin-selected');
-      if (info?.selection.type === 'building') {
+      const asset = urbanAt(selection);
+      if (info && asset) {
+        stage.addPin(escapeHtml(info.label), toWorld(asset.p, BLOCK_HEIGHT + asset.height + 9), 'pin-selected', 'city');
+        if (selectionChanged && view === 'city') focusUrban(info.selection);
+      } else if (info?.selection.type === 'building') {
         const building = buildingOf(info.selection.id);
         if (!emphasis.has(building.id)) {
           stage.addPin(
@@ -3171,6 +3232,7 @@ export async function createCityScene(
     focus(target) {
       follow = null;
       if (view !== 'city') return;
+      if (focusUrban(target)) return;
       switch (target.type) {
         case 'node':
           stage.flyTo(toWorld(nodeById.get(target.id)!), near(340));
@@ -3361,7 +3423,14 @@ export async function createCityScene(
     },
     getPickScreenPoint(sel) {
       let worldPoint: THREE.Vector3 | null = null;
-      if (sel.type === 'building') {
+      const asset = urbanAt(sel);
+      if (asset) {
+        worldPoint = toWorld(asset.p, BLOCK_HEIGHT + asset.height * 0.63);
+        if (sel.type === 'lamp') {
+          lamps.getMatrixAt(sel.id - 1, matrix);
+          worldPoint.setFromMatrixPosition(matrix);
+        }
+      } else if (sel.type === 'building') {
         const b = buildingOf(sel.id);
         worldPoint = toWorld(rectCenter(b.footprint), BLOCK_HEIGHT + heightOf(b) * 0.5);
       } else if (sel.type === 'sensor') {

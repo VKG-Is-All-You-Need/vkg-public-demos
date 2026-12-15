@@ -8,6 +8,9 @@
  * 3. Bidirectional `[[WikiLinks]]` (forward relations + reverse index);
  * 4. Compounding Operational Notes & PROV-O Audit Trail (`ops.entity_notes` + `audit.prov_operations`).
  */
+import { currentLang } from '../i18n/runtime';
+import type { UrbanSelection } from '../lib/city/urban';
+import { searchUrban, urbanWiki, urbanLinks } from './urbanWiki';
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { formatOperationalStatus } from '../i18n/domain';
 import { city } from '../lib/geo/city';
@@ -35,6 +38,7 @@ import {
 } from './semanticBundles';
 
 export type WikiSelection =
+  | UrbanSelection
   | { type: 'building'; id: number }
   | { type: 'node'; id: number }
   | { type: 'edge'; id: number }
@@ -100,6 +104,7 @@ export interface EntityWikiDossier {
   yamlFrontmatter: string;
   facts: WikiFactRow[];
   timeSeries: EntityTimeSeriesResult;
+  secondarySeries?: EntityTimeSeriesResult;
   outgoingLinks: WikiLinkItem[];
   backlinks: WikiLinkItem[];
   notes: WikiNoteEntry[];
@@ -126,7 +131,7 @@ export function parseEntityKey(entityKey: string): WikiSelection {
   }
   const type = entityKey.slice(0, idx) as WikiSelection['type'];
   const rawId = entityKey.slice(idx + 1);
-  if (type === 'building' || type === 'node' || type === 'edge') {
+  if (type === 'building' || type === 'node' || type === 'edge' || type === 'tree' || type === 'shrub' || type === 'lamp' || type === 'station' || type === 'stop') {
     const id = Number(rawId);
     if (!Number.isInteger(id)) throw new Error(`Invalid numeric ID in "${entityKey}"`);
     return { type, id };
@@ -143,12 +148,14 @@ function buildYamlFrontmatter(
   const bundle = CITY_SEMANTIC_BUNDLES[version];
   const entry = bundle.classCatalog[className] ?? bundle.classCatalog[':Building'];
   const superList = entry.superClasses.map((s) => `  - ${s}`).join('\n');
-  const rulesList = entry.guardrailRulesEn.map((g) => `  - "${g.replace(/"/g, '\\"')}"`).join('\n');
+  const zh = currentLang() === 'zh';
+  const rulesList = (zh ? entry.guardrailRulesZh : entry.guardrailRulesEn).map((g) => `  - "${g.replace(/"/g, '\\"')}"`).join('\n');
   return [
     '---',
     `entityKey: "${entityKey}"`,
     `iri: "${iri}"`,
     `class: "${entry.iri}"`,
+    `label: "${zh ? entry.labelZh : entry.labelEn}"`,
     'superClasses:',
     superList,
     `sourceMapping: "${entry.sourceSchema} (${entry.sourceTables.join(', ')})"`,
@@ -180,6 +187,7 @@ export async function generateEntityWiki(
     sources: ReadonlySet<SourceId>;
     activeVersion: SemanticVersionId;
     detail: boolean;
+    previousKey?: string;
   },
 ): Promise<EntityWikiDossier> {
   const { simTime, sources, activeVersion, detail } = options;
@@ -249,6 +257,7 @@ export async function generateEntityWiki(
   let iri = `https://vkg.city/entity/${entityKey.replace(':', '/')}`;
   let gatedOut = false;
 
+  let secondarySeries: EntityTimeSeriesResult | undefined;
   if (sel.type === 'building') {
     const bRes = await pg.query<{
       id: number;
@@ -971,6 +980,21 @@ export async function generateEntityWiki(
     }
     void events;
     void purchasesOf;
+  } else {
+    const asset = await urbanWiki(pg, sel, timeSeries, simTime, sources);
+    className = asset.title.cls;
+    titleZh = asset.title.zh;
+    titleEn = asset.title.en;
+    const entry = CITY_SEMANTIC_BUNDLES[activeVersion].classCatalog[className];
+    kindZh = entry.labelZh;
+    kindEn = entry.labelEn;
+    facts.push(...asset.facts);
+    secondarySeries = asset.secondary;
+  }
+  if (!['person', 'building', 'emergency', 'vehicle', 'flood_sensor'].includes(sel.type)) {
+    const links = await urbanLinks(pg, entityKey, options.previousKey);
+    outgoingLinks.push(...links.outgoing);
+    backlinks.push(...links.incoming);
   }
 
   return {
@@ -983,7 +1007,8 @@ export async function generateEntityWiki(
     className,
     iri,
     semanticVersion: activeVersion,
-    yamlFrontmatter: buildYamlFrontmatter(entityKey, iri, className, activeVersion),
+    get yamlFrontmatter() { return buildYamlFrontmatter(entityKey, iri, className, activeVersion); },
+    secondarySeries,
     facts,
     timeSeries,
     outgoingLinks: uniqueLinks(outgoingLinks),
@@ -1038,6 +1063,10 @@ export async function searchWikiEntities(
   }
 
   if (q.length > 0) {
+    const urban = await searchUrban(pg, q);
+    // "tree" is also a substring of every English street name.
+    if (['树', '树木', 'tree'].includes(q)) return urban;
+    items.unshift(...urban);
     const [bRes, eRes, sRes] = await Promise.all([
       pg.query<{ id: number; name_zh: string; name_en: string; kind: string }>(
         'SELECT id, name_zh, name_en, kind FROM gis.buildings ORDER BY id LIMIT 45',
@@ -1101,6 +1130,7 @@ export async function searchWikiEntities(
   return list
     .filter(
       (i) =>
+        i.className.toLowerCase().includes(q) ||
         i.entityKey.toLowerCase().includes(q) ||
         i.titleZh.toLowerCase().includes(q) ||
         i.titleEn.toLowerCase().includes(q),

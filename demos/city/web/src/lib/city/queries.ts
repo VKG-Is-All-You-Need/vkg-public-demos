@@ -68,6 +68,7 @@ export type Highlight =
   | { type: 'heat' };
 
 export type EntityKind =
+  | 'tree' | 'shrub' | 'park' | 'lake' | 'lamp'
   | 'intersection'
   | 'vehicle'
   | 'station'

@@ -134,13 +134,15 @@ function reqIntArray(
   });
 }
 
+const urbanClasses = [':UrbanTree', ':UrbanShrub', ':StreetLight', ':WaterBody', ':Park', ':Station', ':BusStop', ':WeatherStation'];
+
 const TOOLS: RegisteredTool[] = [
   // ── 1. Read / Wiki / Time-Series Tools ──
   {
     toolId: 'read_entity_wiki',
     kind: 'read',
     minVersion: 'v1.0',
-    applicableClasses: [':Hospital', ':Building', ':Intersection', ':RoadSegment', ':EmergencyVehicle', ':DrainagePump', ':FloodSensor'],
+    applicableClasses: [':Hospital', ':Building', ':Intersection', ':RoadSegment', ':EmergencyVehicle', ':DrainagePump', ':FloodSensor', ...urbanClasses],
     labelZh: '读取实体 Wiki 档案',
     labelEn: 'Read Entity Wiki',
     descriptionZh: '读取指定实体的本体元数据、PGlite 实时指标、双向 WikiLinks 与历史操作记录。',
@@ -181,7 +183,7 @@ const TOOLS: RegisteredTool[] = [
           className: wiki.className,
           titleZh: wiki.titleZh,
           titleEn: wiki.titleEn,
-          facts: wiki.facts.map((f) => ({ label: f.labelEn, value: f.valueEn })),
+          facts: wiki.facts.filter(f => f.connected).map((f) => ({ label: f.labelEn, value: f.valueEn })),
           currentMetric: wiki.timeSeries.currentValue,
           metricName: wiki.timeSeries.metric,
           links: wiki.outgoingLinks.map((l) => l.targetKey),
@@ -195,7 +197,7 @@ const TOOLS: RegisteredTool[] = [
     toolId: 'query_timeseries',
     kind: 'read',
     minVersion: 'v1.0',
-    applicableClasses: [':Hospital', ':Intersection', ':RoadSegment', ':DrainagePump', ':EmergencyVehicle', ':FloodSensor'],
+    applicableClasses: [':Hospital', ':Intersection', ':RoadSegment', ':DrainagePump', ':EmergencyVehicle', ':FloodSensor', ...urbanClasses],
     labelZh: '查询实体时序曲线',
     labelEn: 'Query Entity Time Series',
     descriptionZh: '从 PGlite 索引表检索实体当日 06:00–24:00 时序观测与安全阈值。',
@@ -220,7 +222,7 @@ const TOOLS: RegisteredTool[] = [
       const entityKey = String(args.entityKey);
       const t = args.simTime !== undefined ? Number(args.simTime) : ctx.simTime;
       const ts = await queryEntityTimeSeries(ctx.pg, entityKey, t, ctx.activeVersion);
-      const peak = ts.points.reduce((m, p) => Math.max(m, p.value), 0);
+      const peak = ts.points.length ? Math.max(...ts.points.map(p => p.value)) : 0;
       return {
         toolId: 'query_timeseries',
         kind: 'read',
@@ -244,7 +246,7 @@ const TOOLS: RegisteredTool[] = [
     toolId: 'search_entities',
     kind: 'read',
     minVersion: 'v1.0',
-    applicableClasses: [':Building', ':Hospital', ':Intersection', ':RoadSegment'],
+    applicableClasses: [':Building', ':Hospital', ':Intersection', ':RoadSegment', ...urbanClasses],
     labelZh: '检索城市实体目录',
     labelEn: 'Search City Entities',
     descriptionZh: '按关键词搜索建筑、路段、传感器或防涝设施，返回可用于 Wiki 的 entityKey。',

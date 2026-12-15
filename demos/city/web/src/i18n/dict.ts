@@ -13,12 +13,12 @@ export const CITY_DICT = {
     'page.title': 'VKG × 城市数据融合',
     'page.label': 'Browser-Native PGlite WASM · Dynamic Ontology × LLM Wiki',
     'page.description':
-      '点击任意 3D 建筑、车辆、路口或泵站，即可打开它融合了八源数据的实时“实体维基（Entity Wiki）”与时间趋势图；拖动一周时间轴、运行本体分析函数、批准或触发 SHACL 安全护栏拦截高危越权，并可一键在线演进本体（v1.0 → v1.1 接入内涝水位传感器）。底层在浏览器内运行真实多 Schema PostgreSQL（PGlite WASM）。',
+      '点击 3D 树木、路灯、建筑、车辆、路口或泵站，即可打开它融合了八源数据的实时“实体维基（Entity Wiki）”与时间趋势图；拖动一周时间轴、运行本体分析函数、批准或触发 SHACL 安全护栏拦截高危越权，并可一键在线演进本体（v1.0 → v1.1 接入内涝水位传感器）。底层在浏览器内运行真实多 Schema PostgreSQL（PGlite WASM）。',
     'page.scene': '交互场景',
     'page.footnote':
-      '街区、车辆、传感器、天气与人物均由固定随机种子在浏览器本地生成，PGlite 内存数据库随页面刷新重置；8 个业务 Schema 与操作审计在浏览器内真实执行 SQL、W3C SHACL 护栏与 SHA-256 PROV-O 哈希链。',
+      '街区、车辆、传感器、天气与人物均由固定随机种子在浏览器本地生成，PGlite 内存数据库随页面刷新重置；8 个业务 Schema 与操作审计在浏览器内真实执行 SQL、W3C SHACL 约束校验与 SHA-256 PROV-O 哈希链。',
     'page.evidenceSummary':
-      '底层技术证据（点击展开：PGlite 参数化 SQL、OWL 本体、R2RML 映射、SHACL 护栏与 PROV-O 审计链）',
+      '底层技术证据（点击展开：PGlite 参数化 SQL、OWL 本体、R2RML 映射、SHACL 约束校验与 PROV-O 审计链）',
     'page.rewriteTitle': '实时查询执行与语义映射',
     'page.rewriteDescription':
       '展示当前查询在 PGlite WASM 中实际执行的参数化 SQL（browser-pglite-parameterized-sql），以及对应的声明式 SPARQL 与联邦映射参考。',
@@ -29,12 +29,12 @@ export const CITY_DICT = {
     'page.sourcesDescription':
       '每个数据源对应 PostgreSQL 中一个独立 Schema（gis, traffic, mobility, iot, weather, commerce, hr, community），外加 ops（实时动作状态与索引时序）与 audit（PROV-O 链），v1.1 在线演进动态新增 hydro_ext。',
     'page.refresh': '更新：',
-    'page.mappingTitle': '动态本体、R2RML 映射与 W3C SHACL 护栏',
+    'page.mappingTitle': '动态本体、R2RML 映射与 W3C SHACL 约束校验',
     'page.mappingDescription':
       '当前加载的声明式语义包文件（可直接用于校验事务候选状态），随 v1.0 ↔ v1.1 在线演进实时切换。',
     'page.mappingLabel': 'R2RML / Ontop 映射',
     'page.ontologyLabel': 'OWL 本体（Turtle）',
-    'page.shaclLabel': 'W3C SHACL 安全护栏（shapes.ttl）',
+    'page.shaclLabel': 'W3C SHACL 约束校验（shapes.ttl）',
     'page.schemaLabel': 'PGlite 运行时 Schema 内省（information_schema）',
     'page.liveSqlLabel': '当前查询实际执行的 PGlite 参数化 SQL',
     'page.liveSqlWaiting': '-- 等待 PGlite WASM 查询执行…',
@@ -45,7 +45,7 @@ export const CITY_DICT = {
       '点击 3D 对象即生成实时维基档案：自动汇总 YAML 本体身份、PGlite 实时指标与时序微折线图、双向 [[WikiLinks]] 跳转以及不可篡改的操作笔记。',
     'page.point2Title': '2. 有护栏的动态动作 (Kinetic + SHACL)',
     'page.point2Text':
-      '不仅能查询，还能执行“优化信号灯 / 启泵排涝 / 急救绿波”。所有写入先在真实事务中预演并过 W3C SHACL 护栏；企图封闭医院唯一急救通道将被瞬间回滚并留下拒绝审计。',
+      '不仅能查询，还能执行“优化信号灯 / 启泵排涝 / 急救绿波”。所有写入先在真实事务中预演并通过 W3C SHACL 约束校验；企图封闭医院唯一急救通道将被瞬间回滚并留下拒绝审计。',
     'page.point3Title': '3. 单事务在线演进 (v1.0 → v1.1)',
     'page.point3Text':
       '无需停机重建数据库：单事务创建 hydro_ext 内涝监测表、运行 SHACL 正反双例自检并热切换本体，3D 场景、Wiki 与智能体工具栏实时长出新能力。',
@@ -117,7 +117,7 @@ export const CITY_DICT = {
     'ui.tabQueries': '查询洞察',
     'ui.tabAgent': '智能体与动作',
     'ui.tabEvolution': '演进与审计',
-    'ui.wikiSearchPh': '搜索实体打开 Wiki（医院 / 路段 / 泵站…）',
+    'ui.wikiSearchPh': '搜索实体打开 Wiki（树木 / 路灯 / 医院…）',
     'ui.wikiShortcuts': '核心业务链实体 Wiki',
     'ui.playbooksHead': '选剧本运行 → 查看 3D 与 SHACL 校验 → 确认',
     'ui.byokHead': '接自己的模型',
@@ -149,7 +149,7 @@ export const CITY_DICT = {
     'db.stageDdl': '正在初始化多 Schema DDL…',
     'db.stageSeed': '正在注入城市 7 天数据…',
     'db.stageHydrating': '正在准备当日事件索引…',
-    'db.stageShacl': '正在校验 SHACL 护栏…',
+    'db.stageShacl': '正在执行 SHACL 约束校验…',
     'db.stageCityReady': 'v1.0 · PGlite 就绪',
     'db.errorFallback': 'PGlite 初始化异常（回退只读模式）',
 
@@ -225,7 +225,7 @@ export const CITY_DICT = {
     'page.title': 'VKG × Urban data fusion',
     'page.label': 'Browser-Native PGlite WASM · Dynamic Ontology × LLM Wiki',
     'page.description':
-      'Click any 3D building, road, intersection, ambulance, or pump to open its live Entity Wiki dossier with YAML ontology metadata, real PGlite time-series sparklines, and bidirectional [[WikiLinks]]. Scrub the 7-day timeline, run Agent playbooks or guardrailed actions, and evolve the ontology live (v1.0 → v1.1 flood sensors).',
+      'Click a 3D tree, lamp, building, road, intersection, ambulance, or pump to open its live Entity Wiki dossier with YAML ontology metadata, real PGlite time-series sparklines, and bidirectional [[WikiLinks]]. Scrub the 7-day timeline, run Agent playbooks or guardrailed actions, and evolve the ontology live (v1.0 → v1.1 flood sensors).',
     'page.scene': 'Interactive scene',
     'page.footnote':
       'Fictional district simulated deterministically in-browser over an in-memory PGlite WASM multi-schema PostgreSQL database (session resets on reload). Actions run real transactions, W3C SHACL validation, and SHA-256 PROV-O hash chaining.',
@@ -241,12 +241,12 @@ export const CITY_DICT = {
     'page.sourcesDescription':
       'Each urban source maps to an isolated PostgreSQL schema (gis, traffic, mobility, iot, weather, commerce, hr, community), joined by ops (live kinetic state & indexed time-series) and audit (PROV-O chain). v1.1 online evolution adds hydro_ext.',
     'page.refresh': 'Updated: ',
-    'page.mappingTitle': 'Dynamic Ontology, R2RML Mappings & W3C SHACL Guardrails',
+    'page.mappingTitle': 'Dynamic Ontology, R2RML Mappings & W3C SHACL Validation',
     'page.mappingDescription':
       'Active semantic bundle artifacts evaluated inside transactions; hot-switches cleanly during v1.0 ↔ v1.1 evolution.',
     'page.mappingLabel': 'R2RML / Ontop Mappings',
     'page.ontologyLabel': 'OWL Ontology (Turtle)',
-    'page.shaclLabel': 'W3C SHACL Guardrails (shapes.ttl)',
+    'page.shaclLabel': 'W3C SHACL Validation (shapes.ttl)',
     'page.schemaLabel': 'Live PGlite Schema Introspection (information_schema)',
     'page.liveSqlLabel': 'Actual Parameterized PGlite SQL for Active Query',
     'page.liveSqlWaiting': '-- Waiting for PGlite WASM query execution…',
@@ -331,7 +331,7 @@ export const CITY_DICT = {
     'ui.tabQueries': 'Queries',
     'ui.tabAgent': 'Agent',
     'ui.tabEvolution': 'Evolution',
-    'ui.wikiSearchPh': 'Search entity Wiki (hospital, road, pump…)',
+    'ui.wikiSearchPh': 'Search entity Wiki (tree, lamp, hospital…)',
     'ui.wikiShortcuts': 'Operational Chain Entity Wikis',
     'ui.playbooksHead': 'Run → Review 3D & SHACL → Confirm',
     'ui.byokHead': 'Connect a model',

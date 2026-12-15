@@ -30,7 +30,7 @@
     rr:subjectMap [ rr:template "https://vkg.city/entity/sensor/{id}" ; rr:class city:EnvSensor ] .
 
 <#MapWeatherObs> a rr:TriplesMap ;
-    rr:logicalTable [ rr:sqlQuery "SELECT ts, temperature, humidity, precipitation FROM weather.observations" ] ;
+    rr:logicalTable [ rr:sqlQuery "SELECT sim_time AS ts, temperature, humidity, precipitation FROM weather.observations" ] ;
     rr:subjectMap [ rr:template "https://vkg.city/entity/weather/{ts}" ; rr:class city:WeatherObservation ] .
 
 <#MapShop> a rr:TriplesMap ;
@@ -72,3 +72,54 @@
     rr:subjectMap [ rr:template "https://vkg.city/entity/water_obs/{sensor_id}/{sim_time}" ; rr:class city:WaterDepthObservation ] ;
     rr:predicateObjectMap [ rr:predicate sosa:madeBySensor ; rr:objectMap [ rr:template "https://vkg.city/entity/flood_sensor/{sensor_id}" ] ] ;
     rr:predicateObjectMap [ rr:predicate sosa:hasSimpleResult ; rr:objectMap [ rr:column "depth_cm" ; rr:datatype xsd:double ] ] .
+
+# Urban greenery, lighting and transit
+
+<#MapUrbanTree> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM gis.plantings WHERE kind = 'tree'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/tree/{id}" ; rr:class city:UrbanTree ] ;
+    rr:predicateObjectMap [ rr:predicate city:onRoad ; rr:objectMap [ rr:template "https://vkg.city/entity/edge/{road_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:inPark ; rr:objectMap [ rr:template "https://vkg.city/entity/park/{park_slug}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:nearSensor ; rr:objectMap [ rr:template "https://vkg.city/entity/sensor/{sensor_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:weatherStation ; rr:objectMap [ rr:template "https://vkg.city/entity/weather/{weather_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:species ; rr:objectMap [ rr:column "species_zh" ; rr:language "zh" ] ] .
+
+<#MapUrbanShrub> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM gis.plantings WHERE kind = 'shrub'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/shrub/{id}" ; rr:class city:UrbanShrub ] ;
+    rr:predicateObjectMap [ rr:predicate city:onRoad ; rr:objectMap [ rr:template "https://vkg.city/entity/edge/{road_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:inPark ; rr:objectMap [ rr:template "https://vkg.city/entity/park/{park_slug}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:nearSensor ; rr:objectMap [ rr:template "https://vkg.city/entity/sensor/{sensor_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:weatherStation ; rr:objectMap [ rr:template "https://vkg.city/entity/weather/{weather_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:species ; rr:objectMap [ rr:column "species_zh" ; rr:language "zh" ] ] .
+
+<#MapStreetLight> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM gis.street_lights" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/lamp/{id}" ; rr:class city:StreetLight ] ;
+    rr:predicateObjectMap [ rr:predicate city:onRoad ; rr:objectMap [ rr:template "https://vkg.city/entity/edge/{road_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:nearSensor ; rr:objectMap [ rr:template "https://vkg.city/entity/sensor/{sensor_id}" ] ] .
+
+<#MapPark> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT c.slug AS id, p.name_zh, c.station_id, c.weather_id, c.pump_id FROM gis.park_context c JOIN gis.parks p ON p.id = c.park_id" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/park/{id}" ; rr:class city:Park ] ;
+    rr:predicateObjectMap [ rr:predicate city:nearStation ; rr:objectMap [ rr:template "https://vkg.city/entity/station/{station_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:weatherStation ; rr:objectMap [ rr:template "https://vkg.city/entity/weather/{weather_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:drainedBy ; rr:objectMap [ rr:template "https://vkg.city/entity/pump/{pump_id}" ] ] .
+
+<#MapWaterBody> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM gis.water_bodies" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/lake/{id}" ; rr:class city:WaterBody ] ;
+    rr:predicateObjectMap [ rr:predicate city:inPark ; rr:objectMap [ rr:template "https://vkg.city/entity/park/{park_slug}" ] ] .
+
+<#MapStation> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM gis.stations" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/station/{id}" ; rr:class city:Station ] .
+
+<#MapBusStop> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM gis.bus_stops" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/stop/{id}" ; rr:class city:BusStop ] ;
+    rr:predicateObjectMap [ rr:predicate city:atIntersection ; rr:objectMap [ rr:template "https://vkg.city/entity/node/{id}" ] ] .
+
+<#MapWeatherStation> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM weather.stations" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/weather/{id}" ; rr:class city:WeatherStation ] .

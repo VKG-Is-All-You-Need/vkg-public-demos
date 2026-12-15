@@ -369,6 +369,86 @@ CREATE TABLE IF NOT EXISTS audit.semantic_versions (
   evolved_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS weather.stations (
+  id TEXT PRIMARY KEY, name_zh TEXT NOT NULL, name_en TEXT NOT NULL,
+  x REAL NOT NULL, y REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gis.park_context (
+  slug TEXT PRIMARY KEY, park_id INTEGER UNIQUE REFERENCES gis.parks,
+  station_id INTEGER NOT NULL REFERENCES gis.stations,
+  weather_id TEXT NOT NULL REFERENCES weather.stations,
+  pump_id TEXT NOT NULL REFERENCES ops.drainage_pumps
+);
+
+CREATE TABLE IF NOT EXISTS gis.water_bodies (
+  id TEXT PRIMARY KEY, park_slug TEXT NOT NULL REFERENCES gis.park_context,
+  name_zh TEXT NOT NULL, name_en TEXT NOT NULL, area_m2 INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gis.plantings (
+  kind TEXT CHECK (kind IN ('tree', 'shrub')), id INTEGER,
+  x REAL NOT NULL, y REAL NOT NULL,
+  species_zh TEXT NOT NULL, species_en TEXT NOT NULL, role_zh TEXT NOT NULL, role_en TEXT NOT NULL,
+  dbh_cm INTEGER NOT NULL, height_m REAL NOT NULL, radius_m REAL NOT NULL, planted INTEGER NOT NULL,
+  healthy BOOLEAN NOT NULL, drip BOOLEAN NOT NULL,
+  road_id INTEGER REFERENCES gis.roads, park_slug TEXT REFERENCES gis.park_context,
+  weather_id TEXT NOT NULL REFERENCES weather.stations, sensor_id TEXT NOT NULL REFERENCES iot.devices,
+  PRIMARY KEY (kind, id), CHECK ((road_id IS NULL) <> (park_slug IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_plantings_road ON gis.plantings (road_id);
+
+CREATE TABLE IF NOT EXISTS gis.street_lights (
+  id INTEGER PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL,
+  road_id INTEGER NOT NULL REFERENCES gis.roads, sensor_id TEXT NOT NULL REFERENCES iot.devices,
+  rated_watts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS iot.lamp_schedule (
+  second_of_day INTEGER PRIMARY KEY, brightness_pct INTEGER NOT NULL CHECK (brightness_pct BETWEEN 0 AND 100)
+);
+CREATE OR REPLACE VIEW iot.lamp_readings AS
+  SELECT l.id AS lamp_id, s.second_of_day, s.brightness_pct,
+    l.rated_watts * s.brightness_pct / 100.0 AS power_w
+  FROM gis.street_lights l CROSS JOIN iot.lamp_schedule s;
+
+CREATE TABLE IF NOT EXISTS gis.bus_stops (
+  id INTEGER PRIMARY KEY REFERENCES gis.intersections, x REAL NOT NULL, y REAL NOT NULL
+);
+
+-- Bilingual titles used by search, dossiers and both ends of Wiki links.
+CREATE OR REPLACE VIEW gis.urban_index AS
+  SELECT kind || ':' || id AS key, species_zh || ' · ' || role_zh || ' ' || id AS zh,
+    species_en || ' · ' || role_en || ' ' || id AS en,
+    CASE WHEN kind = 'tree' THEN ':UrbanTree' ELSE ':UrbanShrub' END AS cls
+    FROM gis.plantings
+  UNION ALL SELECT 'lamp:' || id, '智慧路灯 ' || id, 'Smart streetlamp ' || id, ':StreetLight' FROM gis.street_lights
+  UNION ALL SELECT 'park:' || c.slug, p.name_zh, p.name_en, ':Park' FROM gis.parks p JOIN gis.park_context c ON p.id = c.park_id
+  UNION ALL SELECT 'lake:' || id, name_zh, name_en, ':WaterBody' FROM gis.water_bodies
+  UNION ALL SELECT 'station:' || id, name_zh, name_en, ':Station' FROM gis.stations
+  UNION ALL SELECT 'weather:' || id, name_zh || ' ' || id, name_en || ' ' || id, ':WeatherStation' FROM weather.stations
+  UNION ALL SELECT 'stop:' || id, '公交站 ' || id, 'Bus stop ' || id, ':BusStop' FROM gis.bus_stops;
+-- Edges are derived from foreign keys so reverse lookups cannot go stale.
+CREATE OR REPLACE VIEW gis.urban_links AS
+  WITH sites AS (
+    SELECT 'park:' || slug AS key, station_id, weather_id, pump_id FROM gis.park_context
+    UNION ALL SELECT 'lake:' || w.id, c.station_id, c.weather_id, c.pump_id
+      FROM gis.water_bodies w JOIN gis.park_context c ON c.slug = w.park_slug
+  )
+  SELECT kind || ':' || id AS src, COALESCE('edge:' || road_id, 'park:' || park_slug) AS dst FROM gis.plantings
+  UNION ALL SELECT kind || ':' || id, 'sensor:' || sensor_id FROM gis.plantings
+  UNION ALL SELECT kind || ':' || id, 'weather:' || weather_id FROM gis.plantings
+  UNION ALL SELECT 'lamp:' || id, 'edge:' || road_id FROM gis.street_lights
+  UNION ALL SELECT 'lamp:' || id, 'sensor:' || sensor_id FROM gis.street_lights
+  UNION ALL SELECT 'stop:' || id, 'node:' || id FROM gis.bus_stops
+  UNION ALL SELECT 'lake:' || id, 'park:' || park_slug FROM gis.water_bodies
+  UNION ALL SELECT 'lake:' || w.id, p.kind || ':' || p.id FROM gis.water_bodies w
+    JOIN gis.park_context c ON w.park_slug = c.slug JOIN gis.parks g ON g.id = c.park_id
+    JOIN gis.plantings p ON p.park_slug = c.slug
+    WHERE ((p.x - g.lake_x) / 90)^2 + ((p.y - g.lake_y) / 75)^2 < 1
+  UNION ALL SELECT key, 'station:' || station_id FROM sites
+  UNION ALL SELECT key, 'weather:' || weather_id FROM sites
+  UNION ALL SELECT key, 'pump:' || pump_id FROM sites;
+
 CREATE TABLE IF NOT EXISTS audit.runtime_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

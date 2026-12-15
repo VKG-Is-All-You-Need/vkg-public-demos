@@ -22,8 +22,10 @@ import {
   sessionsOf,
   tapsOf,
 } from '../lib/city/records';
-import { gates, isGate, nodeById, roads, rushAt, speedAt } from '../lib/city/roads';
-import { ENV_SENSORS, FAULTS, readingAt } from '../lib/city/sensors';
+import { platformOf } from '../lib/city/plans';
+import { brightnessAt, lampSpots, plantings } from '../lib/city/urban';
+import { BUS_LOOP, gates, isGate, nodeById, roads, rushAt, speedAt } from '../lib/city/roads';
+import { ENV_SENSORS, STATION, FAULTS, readingAt } from '../lib/city/sensors';
 import { DAY, DAY_COUNT, DAY_END, DAY_START, at, hours } from '../lib/city/time';
 import { tripsOf } from '../lib/city/traffic';
 import { vehicles } from '../lib/city/vehicles';
@@ -429,6 +431,37 @@ export function buildCityBaseSeedSql(): string[] {
       pumpRows,
       'ON CONFLICT (id) DO NOTHING',
     ),
+  );
+
+  // Spatial inventory shares its IDs and coordinates with the instanced GLBs.
+  const { lake, id: parkId } = city.parks[0];
+  statements.push(
+    ...batchInsert('weather.stations', ['id', 'name_zh', 'name_en', 'x', 'y'], [
+      `(${sqlStr(STATION.id)}, ${sqlStr(STATION.name)}, ${sqlStr(termIn(STATION.name, 'en'))}, ${STATION.at.x}, ${STATION.at.y})`,
+    ], 'ON CONFLICT DO NOTHING'),
+    `INSERT INTO gis.park_context VALUES ('lakeside', ${parkId}, 2, ${sqlStr(STATION.id)}, 'PUMP-03') ON CONFLICT DO NOTHING;`,
+    `INSERT INTO gis.water_bodies VALUES ('lakeside', 'lakeside', '湖滨人工湖', 'Lakeside Lake', ${Math.round(Math.PI * lake.rx * lake.ry)}) ON CONFLICT DO NOTHING;`,
+    ...batchInsert('gis.plantings',
+      ['kind', 'id', 'x', 'y', 'species_zh', 'species_en', 'role_zh', 'role_en', 'dbh_cm', 'height_m',
+       'radius_m', 'planted', 'healthy', 'drip', 'road_id', 'park_slug', 'weather_id', 'sensor_id'],
+      plantings.map((a) => `(${sqlStr(a.type)}, ${a.id}, ${a.p.x}, ${a.p.y},
+        ${sqlStr(a.speciesZh)}, ${sqlStr(a.speciesEn)}, ${sqlStr(a.roleZh)}, ${sqlStr(a.roleEn)},
+        ${a.dbh}, ${a.height.toFixed(2)}, ${a.radius.toFixed(2)}, ${a.planted}, ${a.id % 17 !== 0},
+        ${a.id % 3 !== 0}, ${sqlNum(a.edgeId)}, ${sqlStr(a.edgeId ? null : 'lakeside')},
+        ${sqlStr(STATION.id)}, ${sqlStr(a.sensorId)})`),
+      'ON CONFLICT DO NOTHING'),
+    ...batchInsert('gis.street_lights', ['id', 'x', 'y', 'road_id', 'sensor_id', 'rated_watts'],
+      lampSpots.map((a) => `(${a.id}, ${a.p.x}, ${a.p.y}, ${a.edgeId}, ${sqlStr(a.sensorId)}, ${a.ratedWatts})`),
+      'ON CONFLICT DO NOTHING'),
+    ...batchInsert('iot.lamp_schedule', ['second_of_day', 'brightness_pct'],
+      Array.from({ length: (DAY_END - DAY_START) / 600 }, (_, i) => {
+        const t = DAY_START + i * 600;
+        return `(${t}, ${brightnessAt(t)})`;
+      }), 'ON CONFLICT DO NOTHING'),
+    ...batchInsert('gis.bus_stops', ['id', 'x', 'y'], BUS_LOOP.map((id) => {
+      const p = platformOf(id);
+      return `(${id}, ${p.x}, ${p.y})`;
+    }), 'ON CONFLICT DO NOTHING'),
   );
 
   // 12. ops.entity_observations_ts (30-min cadence across all 7 days for hero Wiki sparklines)

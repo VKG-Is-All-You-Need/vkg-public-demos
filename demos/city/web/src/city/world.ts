@@ -12,7 +12,8 @@ import {
   type BuildingKind,
   type City,
 } from '../lib/geo/city';
-import { pointInPolygon, rectCenter, seededRandom, type Point, type Rect } from '../lib/geo/spatial';
+import { rectCenter, type Point, type Rect } from '../lib/geo/spatial';
+import { plantings, type UrbanSelection } from '../lib/city/urban';
 import type { LoadedGlbAsset } from '../render/glbLoader';
 
 export type Mode = 'day' | 'night';
@@ -129,6 +130,7 @@ export interface BuildingEntry {
 }
 
 export interface World {
+  urbanPicks: Map<THREE.Object3D, UrbanSelection[]>;
   entries: Map<number, BuildingEntry>;
   buildingGroup: THREE.Group;
   buildingPickObjects: THREE.Object3D[];
@@ -150,6 +152,7 @@ export function createWorld(
   assets: Map<string, LoadedGlbAsset>,
 ): World {
   const { scene } = stage;
+  const urbanPicks = new Map<THREE.Object3D, UrbanSelection[]>();
   const matrix = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
   const posVec = new THREE.Vector3();
@@ -246,75 +249,12 @@ export function createWorld(
   lake.rotation.x = -Math.PI / 2;
   lake.position.y = BLOCK_HEIGHT + 0.08;
   scene.add(lake);
+  urbanPicks.set(parkMesh, [{ type: 'park', id: 'lakeside' }]);
+  urbanPicks.set(lake, [{ type: 'lake', id: 'lakeside' }]);
 
   // Nature (GLB InstancedMeshes for trees and lakeside shrubs)
-  const treeRandom = seededRandom(42);
-  const treeSpots: { p: Point; height: number; modelId: string; rot: number; tint: number }[] = [];
-  const nearBuilding = (p: Point, gap: number) =>
-    city.buildings.some(
-      ({ footprint: f }) =>
-        p.x > f.x - gap && p.x < f.x + f.w + gap && p.y > f.y - gap && p.y < f.y + f.h + gap,
-    );
-
-  const parkTreeIds = ['tree-oak', 'tree-pine'];
-  let parkCount = 0;
-  while (parkCount < 90) {
-    const p = { x: 652 + treeRandom() * 296, y: 372 + treeRandom() * 336 };
-    const lakeDistance =
-      ((p.x - park.lake.center.x) / (park.lake.rx + 10)) ** 2 +
-      ((p.y - park.lake.center.y) / (park.lake.ry + 10)) ** 2;
-    if (!pointInPolygon(p, park.area) || lakeDistance < 1 || nearBuilding(p, 8)) continue;
-    const s = 4 + treeRandom() * 3;
-    treeSpots.push({
-      p,
-      height: s * 2.1,
-      modelId: parkTreeIds[parkCount % parkTreeIds.length],
-      rot: treeRandom() * Math.PI * 2,
-      tint: 0.9 + treeRandom() * 0.14,
-    });
-    parkCount++;
-  }
-
-  // Lakeside ornamental shrubs
-  for (let i = 0; i < 28; i++) {
-    const a = (i / 28) * Math.PI * 2 + treeRandom() * 0.15;
-    const rFactor = 1.07 + treeRandom() * 0.09;
-    const p = {
-      x: park.lake.center.x + Math.cos(a) * park.lake.rx * rFactor,
-      y: park.lake.center.y + Math.sin(a) * park.lake.ry * rFactor,
-    };
-    if (!pointInPolygon(p, park.area) || nearBuilding(p, 6)) continue;
-    treeSpots.push({
-      p,
-      height: 2.2 + treeRandom() * 1.1,
-      modelId: 'bush-large',
-      rot: treeRandom() * Math.PI * 2,
-      tint: 0.92 + treeRandom() * 0.12,
-    });
-  }
-
-  // Street trees along city blocks
-  let streetIdx = 0;
-  for (const block of city.blocks) {
-    for (let x = block.x + 10; x < block.x + block.w - 6; x += 22) {
-      for (const y of [block.y + 3, block.y + block.h - 3]) {
-        if (!nearBuilding({ x, y }, 3)) {
-          const s = 2.6 + treeRandom() * 1.2;
-          treeSpots.push({
-            p: { x, y },
-            height: s * 2.15,
-            modelId: streetIdx % 3 === 0 ? 'tree-pine' : 'tree-oak',
-            rot: treeRandom() * Math.PI * 2,
-            tint: 0.92 + treeRandom() * 0.12,
-          });
-          streetIdx++;
-        }
-      }
-    }
-  }
-
-  const natureGroups = new Map<string, typeof treeSpots>();
-  for (const spot of treeSpots) {
+  const natureGroups = new Map<string, typeof plantings>();
+  for (const spot of plantings) {
     const bucket = natureGroups.get(spot.modelId) ?? [];
     bucket.push(spot);
     natureGroups.set(spot.modelId, bucket);
@@ -340,6 +280,7 @@ export function createWorld(
     inst.castShadow = true;
     inst.receiveShadow = true;
     scene.add(inst);
+    urbanPicks.set(inst, items.map(({ type, id }) => ({ type, id })));
     natureBatches.push({ mesh: inst, material: asset.material });
   }
 
@@ -474,6 +415,7 @@ export function createWorld(
     stationShelters.castShadow = true;
     stationShelters.receiveShadow = true;
     scene.add(stationShelters);
+    urbanPicks.set(stationShelters, city.stations.map(({ id }) => ({ type: 'station', id })));
   }
 
   city.stations.forEach((station, idx) => {
@@ -487,6 +429,7 @@ export function createWorld(
     base.castShadow = pillar.castShadow = true;
     scene.add(base, pillar, beacon);
     stationMeshes.push(base, pillar);
+    for (const mesh of [base, pillar, beacon]) urbanPicks.set(mesh, [{ type: 'station', id: station.id }]);
 
     if (stationShelters && shelterAsset) {
       const s = 14 / Math.max(0.05, shelterAsset.size.x);
@@ -522,6 +465,7 @@ export function createWorld(
   let lastBuildingScale = 1;
 
   return {
+    urbanPicks,
     entries,
     buildingGroup,
     buildingPickObjects,

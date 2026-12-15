@@ -35,6 +35,12 @@ Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preser
 
 ---
 
+## 树木、照明和湖滨公园 / Urban landscape
+
+在场景中点选一棵树，或在右侧搜索“树”“银杏”“公园”“湖”“路灯”。沿 Wiki 链接可以查看所属道路、公园、附近的温湿度传感器和气象站。拖动时间轴可观察树冠降温、降雨后土壤含水率与湖面水位的变化。路灯从 17:30 渐亮，22:00 起节能调光。
+
+Select a tree or search for **tree**, **park**, **lake** or **lamp**. The same deterministic inventory feeds the instanced meshes and GIS tables. Environmental curves are illustrative estimates based on ten-minute weather observations. Nearby sensors report air humidity separately from estimated soil moisture. Lamp power and 3D lighting share the same daily schedule.
+
 ## 智能体与动作 / Agent
 
 在「智能体与动作」中点击「运行」，查看 3D 标记、影响指标和 W3C SHACL 校验结果。前三个剧本可点「确认执行（写入 PGlite）」并从回执打开对象 Wiki 或审计记录。第四个剧本只能验证回滚并记录拒绝审计。点击「取消」或换剧本会撤销待确认的提案。刷新页面会重置整个内存数据库，包括审计记录。
@@ -50,6 +56,7 @@ npm install
 npm run typecheck -w demos/city/web
 npm run test -w demos/city/web
 npm run build:site
+npm run verify:browser -- --city-nature-only --screenshots-dir .runtime/city-nature
 npm run verify:browser -- --city-agent-only --screenshots-dir .runtime/city-agent
 npm run dev -w demos/city/web       # http://127.0.0.1:19500
 npm run build -w demos/city/web     # outputs demos/city/web/dist/ (base: './')

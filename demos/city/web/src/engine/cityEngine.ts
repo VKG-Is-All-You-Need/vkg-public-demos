@@ -65,7 +65,7 @@ export interface CityEngine {
   runQuery(queryId: CityQueryId, ctx: CityContext): Promise<PgCityQueryResult>;
   getEntityWiki(
     entityKey: string,
-    opts: { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean },
+    opts: { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean; previousKey?: string },
   ): Promise<EntityWikiDossier>;
   searchEntities(query: string): Promise<WikiSearchItem[]>;
   getTimeSeries(
@@ -188,6 +188,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     runQuery: (queryId, ctx) => runPgCityQuery(pg, queryId, ctx, activeVersion),
     getEntityWiki: (entityKey, opts) =>
       generateEntityWiki(pg, entityKey, {
+        previousKey: opts.previousKey,
         simTime: opts.simTime,
         sources: opts.sources,
         activeVersion,
