@@ -1344,6 +1344,155 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
   }
 }
 
+async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({ viewport: { width: 1540, height: 960 } });
+  const mon = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
+  const click = selector => page.locator(selector).click({ timeout: 15_000 });
+  const agent = '[data-workbench-tab="agent"]';
+  const lang = 'header [data-lang-toggle]';
+  const stage = () => page.locator('[data-city-stage]').evaluate(el =>
+    el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+  const shot = async name => {
+    if (!screenshotsDir) return;
+    await page.mouse.move(4, 4);
+    await stage();
+    await saveScreenshot(page, screenshotsDir, name, 1300);
+  };
+  const cards = async () => {
+    const state = await page.locator('[data-playbook-btn]').evaluateAll(items => items.map(el => {
+      const css = getComputedStyle(el);
+      return {
+        height: el.offsetHeight, border: parseFloat(css.borderLeftWidth), bg: css.backgroundColor,
+        align: css.textAlign, cursor: css.cursor, overflow: el.scrollWidth > el.clientWidth,
+        run: el.querySelector('.playbook-run')?.textContent.trim(),
+      };
+    }));
+    if (state.length !== 4 || state.some(c => c.height < 54 || c.height > 69 || !c.border ||
+      c.bg === 'rgba(0, 0, 0, 0)' || c.align !== 'left' || c.cursor !== 'pointer' || c.overflow || !c.run)) {
+      throw new Error('city playbook cards ' + JSON.stringify(state));
+    }
+  };
+  const visibleButton = async selector => {
+    await page.waitForFunction(sel => {
+      const el = document.querySelector(sel);
+      if (!el || el.disabled) return false;
+      const r = el.getBoundingClientRect();
+      return r.top > 0 && r.bottom < innerHeight &&
+        el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }, selector, { timeout: 15_000 });
+  };
+  const audit = () => page.evaluate(async () => {
+    const debug = window.__CITY_DEBUG__;
+    const { records, verification } = await debug.getAuditChain();
+    return { revision: debug.getStateRevision(), count: verification.length, valid: verification.valid,
+      status: records[0]?.status, hash: records[0]?.entryHash };
+  });
+  try {
+    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await stage();
+    await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__?.ready,
+      null, { timeout: 60_000 }));
+    await page.evaluate(() => {
+      window.__CITY_DEBUG__.endTour();
+      window.__agentMarker = true;
+    });
+    if (await page.locator('html').getAttribute('data-theme') !== 'light') await click('[data-theme-toggle]');
+    await click(agent);
+    await cards();
+    await shot('01-agent-tab-light-initial.png');
+    await click('[data-playbook-btn="hospital_signal_opt"]');
+    await click('[data-proposal-dismiss]');
+    await page.locator('[data-proposal-card]').waitFor({ state: 'hidden' });
+    const books = ['hospital_signal_opt', 'emergency_bypass', 'stormwater_pump', 'guardrail_block_hospital'];
+    const actions = ['signal_optimized', 'green_wave', 'pump_active', 'guardrail_blocked'];
+    for (const [index, id] of books.entries()) {
+      const before = await audit();
+      const rejected = index === 3;
+      await click(`[data-playbook-btn="${id}"]`);
+      await visibleButton('[data-proposal-approve]');
+      await page.locator(`[data-city-viewport][data-action="${actions[index]}"] .pin-action`).first().waitFor();
+      if (await page.locator('.agent-stages li').count() !== 4) throw new Error('Missing tool stages for ' + id);
+      if (rejected) await page.locator('.is-blocked .proposal-rule').filter({ hasText: 'HospitalLifelineAccessShape' }).waitFor();
+      if (index === 0) {
+        await shot('02-playbook1-proposal-3d.png');
+        await click(lang);
+        await cards();
+        assertNoCjk('city EN proposal', await page.locator('[data-workbench-panel="agent"]').innerText());
+        await click(lang);
+      }
+      await click('[data-proposal-approve]');
+      await visibleButton('[data-result-audit]');
+      const after = await audit();
+      if (!after.valid || after.count !== before.count + 1 || after.revision !== before.revision + Number(!rejected)
+        || after.status !== (rejected ? 'rejected' : 'committed')) {
+        throw new Error('city audit mismatch ' + JSON.stringify({ id, before, after }));
+      }
+      if (index === 0) {
+        await shot('03-playbook1-committed-receipt.png');
+        await click('[data-result-wiki]');
+        await page.locator('[data-city-card][data-active-entity-key="node:7"]:visible').waitFor();
+        await click('[data-card-close]');
+      }
+      if (index === 1) await shot('04-playbook2-corridor-committed.png');
+      if (rejected) await shot('05-playbook4-shacl-rejected.png');
+      await click('[data-result-audit]');
+      await page.locator('.audit-item.is-linked:visible').filter({ hasText: after.hash }).waitFor({ timeout: 5000 });
+      await click(agent);
+      console.log('[verify-browser] city agent', id, after.status, after.count);
+    }
+    await click('[data-theme-toggle]');
+    await cards();
+    await click(lang);
+    await cards();
+    assertNoCjk('city EN receipt', await page.locator('[data-workbench-panel="agent"]').innerText());
+    if (!await page.evaluate(() => window.__agentMarker && document.documentElement.dataset.theme === 'dark')) {
+      throw new Error('city lost in-place agent state');
+    }
+    await click('[data-proposal-dismiss]');
+    await page.locator('[data-proposal-card]').waitFor({ state: 'hidden' });
+    await shot('06-agent-tab-dark-en.png');
+    for (const chip of await page.locator('[data-prompt-chip]').all()) {
+      await chip.click();
+      if (await page.locator('[data-byok-prompt]').inputValue() !== await chip.textContent()) throw new Error('city BYOK chip');
+    }
+    await click('[data-byok-send]');
+    await page.locator('[data-byok-output]').filter({ hasText: 'API settings' }).waitFor();
+    await click('[data-byok-config-btn]');
+    await click('[data-byok-close]');
+    await click('[data-playbook-btn="stormwater_pump"]');
+    await click('[data-result-evolve]');
+    await click('[data-evolve-v11]');
+    await page.locator('[data-switch-v10]:visible').waitFor();
+    await click(agent);
+    await click('[data-playbook-btn="stormwater_pump"]');
+    await page.locator('.proposal-title').filter({ hasText: 'FS-01' }).waitFor();
+    await click('[data-proposal-approve]');
+    await click('[data-result-audit]');
+    await click(agent);
+    const tools = await page.locator('[data-direct-tool]').evaluateAll(items => items.map(el => el.dataset.directTool));
+    if (tools.length !== 9) throw new Error('city v1.1 registry incomplete');
+    for (const tool of tools) {
+      await click(`[data-direct-tool="${tool}"]`);
+      await page.locator('.trace-badge:visible').filter({ hasText: tool }).waitFor({ timeout: 10_000 });
+      if (await page.locator('[data-proposal-card]').isVisible()) await click('[data-proposal-dismiss]');
+    }
+    await click('[data-workbench-tab="evolution"]');
+    await click('[data-switch-v10]');
+    await page.locator('[data-evolve-v11]:visible').waitFor();
+    if (!await page.evaluate(() => window.__CITY_DEBUG__.getVersion() === 'v1.0')) throw new Error('city switch back');
+    await click(agent);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await cards();
+    await click('[data-playbook-btn="guardrail_block_hospital"]');
+    await visibleButton('[data-proposal-approve]');
+    await click('[data-proposal-dismiss]');
+    mon.assertClean('city agent');
+    console.log('[verify-browser] city agent passed desktop, mobile, v1.1 tools and v1.0 switch back');
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   const expectedOrigin = new URL(baseUrl).origin;
   const demoUrl = `${baseUrl}city/`;
@@ -2259,6 +2408,16 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-agent-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityAgent(browser, baseUrl, screenshotsDir);
+        await verifyCityByokIsolated(browser, baseUrl);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     await runWithNetworkRetry('portal', async () => {
       const browser = await launchBrowser();
       try {
@@ -2281,6 +2440,7 @@ async function main() {
       const browser = await launchBrowser();
       try {
         await verifyCityDemo(browser, baseUrl, screenshotsDir);
+        await verifyCityAgent(browser, baseUrl, screenshotsDir);
       } finally {
         await browser.close();
       }

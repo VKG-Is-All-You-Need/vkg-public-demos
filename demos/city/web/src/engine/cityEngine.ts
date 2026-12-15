@@ -81,6 +81,7 @@ export interface CityEngine {
     opts: { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean },
   ): Promise<ToolInvocationResult>;
   executeProposal(proposalId: string, actor?: string): Promise<ActionExecutionResult>;
+  cancelProposal(id: string): Promise<void>;
   getProposal(proposalId: string): ActionProposal | null;
   runPlaybook(
     playbookId: PlaybookId,
@@ -205,6 +206,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
       stateRevision = res.stateRevision;
       return res;
     },
+    cancelProposal: (id) => actionEngine.cancelProposal(id),
     getProposal: (id) => actionEngine.getProposal(id),
     runPlaybook: (playbookId, opts) =>
       runBuiltInPlaybook(playbookId, createToolContext(opts)),

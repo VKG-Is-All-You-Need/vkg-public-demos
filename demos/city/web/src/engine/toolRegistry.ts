@@ -736,8 +736,8 @@ function proposalToToolResult(toolId: ActionToolId, proposal: ActionProposal): T
     ? 'SHACL PASS (ready for human approval)'
     : `SHACL BLOCKED (${proposal.shaclReport.violationCount} violation: ${formatShaclViolation(firstViolation, 'en')})`;
   const verdictZh = proposal.conforms
-    ? 'SHACL 校验通过（等待人工确认提交）'
-    : `SHACL 护栏拦截（${proposal.shaclReport.violationCount} 项违例：${formatShaclViolation(firstViolation, 'zh')}）`;
+    ? 'W3C SHACL 约束校验通过（等待人工确认）'
+    : `SHACL 拦截（${proposal.shaclReport.violationCount} 项违例：${formatShaclViolation(firstViolation, 'zh')}）`;
 
   return {
     toolId,

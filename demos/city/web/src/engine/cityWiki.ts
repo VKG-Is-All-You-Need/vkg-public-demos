@@ -456,6 +456,7 @@ export async function generateEntityWiki(
 
     const states = statesAt(simTime);
     const waiting = [...states.entries()].filter(([, s]) => s.waiting && s.node === sel.id);
+    const queue = timeSeries.metric === 'queue_vehicles' ? timeSeries.currentValue : null;
     facts.push({
       source: 'gis',
       connected: sources.has('gis'),
@@ -471,10 +472,10 @@ export async function generateEntityWiki(
       labelEn: 'Signal & Queue',
       valueZh: row?.is_gate
         ? '无信号灯出入口'
-        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s（${formatOperationalStatus(row?.signal_mode ?? 'normal', 'zh')}）· 等灯 ${waiting.length} 辆`,
+        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s（${formatOperationalStatus(row?.signal_mode ?? 'normal', 'zh')}）· ${queue === null ? '等灯' : '平均排队'} ${queue ?? waiting.length} 辆`,
       valueEn: row?.is_gate
         ? 'Unsignalized gate'
-        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s (${formatOperationalStatus(row?.signal_mode ?? 'normal', 'en')}) · ${waiting.length} queued`,
+        : `NS ${row?.green_ns_sec ?? 25}s / EW ${row?.green_ew_sec ?? 25}s (${formatOperationalStatus(row?.signal_mode ?? 'normal', 'en')}) · ${queue ?? waiting.length} ${queue === null ? 'queued' : 'queued on average'}`,
     });
 
     for (const { edge } of roads.adjacency.get(sel.id) ?? []) {

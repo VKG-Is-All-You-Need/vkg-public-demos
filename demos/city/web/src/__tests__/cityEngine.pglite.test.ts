@@ -14,6 +14,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
+import { renderAgentResult } from '../city/agentView';
+import { CITY_PLAYBOOKS } from '../engine/playbooks';
 import { setLang } from '../i18n/runtime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
 import { at } from '../lib/city/time';
@@ -166,6 +168,8 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
       sources: fullSources,
       detail: true,
     });
+    expect(wikiAfter.timeSeries.currentValue).toBe(pb1.proposal!.afterState.queue);
+    expect(wikiAfter.facts.find(f => f.source === 'traffic')?.valueEn).toContain(String(pb1.proposal!.afterState.queue));
     expect(wikiAfter.notes.some((n) => n.status === 'committed')).toBe(true);
   });
 
@@ -205,6 +209,43 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
     expect(records.some((r) => r.status === 'rejected' && r.actionType === 'close_road_corridor')).toBe(
       true,
     );
+  });
+
+  it('runs each playbook in sequence with fresh revisions, localized receipts and a verified rollback', async () => {
+    let rev = engine.getStateRevision();
+    let count = (await engine.listAudit()).verification.length;
+    for (const book of CITY_PLAYBOOKS) {
+      const options = { simTime: book.recommendedSimTime, sources: fullSources, detail: true };
+      const first = await engine.runPlaybook(book.id, options);
+      await engine.cancelProposal(first.proposal!.proposalId);
+      await expect(engine.executeProposal(first.proposal!.proposalId)).rejects.toThrow(/cancelled/);
+      const { proposal, steps } = await engine.runPlaybook(book.id, options);
+      expect(proposal?.stateRevision).toBe(rev);
+      expect(proposal?.proposalId).not.toBe(first.proposal!.proposalId);
+      expect(steps.map(step => step.kind)).toEqual(expect.arrayContaining(['read', 'function', 'action']));
+      const blocked = !!book.isNegativeGuardrailDemo;
+      const preview = renderAgentResult(proposal!, null, steps, 'zh');
+      expect(preview).toContain(blocked ? '验证回滚并记录拒绝审计' : '确认执行（写入 PGlite）');
+      expect(renderAgentResult(proposal!, null, steps, 'en')).not.toMatch(/[\u4e00-\u9fff]/);
+      const result = await engine.executeProposal(proposal!.proposalId);
+      expect(result.rolledBack).toBe(blocked);
+      expect(result.committed).toBe(!blocked);
+      expect(result.auditRecord.status).toBe(blocked ? 'rejected' : 'committed');
+      if (blocked) expect(result.auditRecord.beforeState).toEqual(result.auditRecord.afterState);
+      else rev++;
+      expect(result.stateRevision).toBe(rev);
+      expect(result.chainVerification).toMatchObject({ valid: true, length: ++count });
+      const en = renderAgentResult(proposal!, result, steps, 'en');
+      expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(en).toContain(blocked ? 'HospitalLifelineAccessShape' : 'View Wiki');
+      expect(renderAgentResult(proposal!, result, steps, 'zh')).toContain(blocked ? '业务零变更' : '已生效');
+      const wiki = await engine.getEntityWiki(proposal!.targetEntity, options);
+      expect(wiki.notes.some(n => n.auditId === result.auditRecord.id)).toBe(true);
+    }
+    const overlay = await engine.getOperationalOverlay(null);
+    expect(overlay.activeCorridorRoads).toEqual(expect.arrayContaining([2, 14]));
+    expect(overlay.drainagePumps.find(p => p.id === 'PUMP-01')?.status).toBe('active');
+    expect(overlay.openAmbulanceRoutes).toBe(1);
   });
 
   it('handles v1.0 -> v1.1 failure rollback, atomic commit, idempotent repeat, and safe v1.1 -> v1.0 switch back', async () => {

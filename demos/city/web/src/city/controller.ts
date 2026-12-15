@@ -23,7 +23,8 @@ import type { CityEvolutionResult } from '../engine/cityEvolution';
 import type { OperationalSnapshotOverlay, PgCityQueryResult } from '../engine/cityQueriesPg';
 import type { EntityWikiDossier, WikiSearchItem, WikiSelection } from '../engine/cityWiki';
 import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
-import type { PlaybookId, PlaybookStepLog } from '../engine/playbooks';
+import { renderAgentResult } from './agentView';
+import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookStepLog } from '../engine/playbooks';
 import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
 import { tCity, type CityMessageKey } from '../i18n/dict';
 import {
@@ -31,7 +32,6 @@ import {
   formatProvActionLabel,
   formatProvRecordSummary,
   formatProvStatusBadge,
-  formatShaclViolation,
 } from '../i18n/domain';
 import { currentLang, subscribeLocale, tr } from '../i18n/runtime';
 import { shopById } from '../lib/city/commerce';
@@ -349,6 +349,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let lastWikiSearchItems: WikiSearchItem[] = [];
   let lastByokOutput:
     | null
+    | { kind: 'hint'; key: CityMessageKey }
     | { kind: 'loading' }
     | { kind: 'error'; errorMessage: string }
     | { kind: 'reply'; text: string } = null;
@@ -712,72 +713,95 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
             data-direct-args="${escapeHtml(JSON.stringify(defaultsByTool[tool.toolId] ?? {}))}"
           >
             <span class="dt-kind">${escapeHtml(tool.kind === 'function' ? tr('函数', 'FN') : tr('动作', 'ACTION'))}</span>
-            <span>${escapeHtml(tr(tool.labelZh, tool.labelEn))}</span>
+            <span>${escapeHtml(tr(tool.labelZh, tool.labelEn).replace(/^(函数|动作|Fn|Action)[:：]\s*/, ''))}</span>
           </button>`,
           )
           .join('')}
       </div>`;
   };
 
+  const notice = root.querySelector<HTMLElement>('[data-agent-notice]')!;
+  const toast = root.querySelector<HTMLElement>('[data-agent-toast]')!;
+  let toastTimer = 0;
+  let activePlaybook: PlaybookId | null = null;
+  let agentBusy = false;
+  let showAgentScene = false;
+  let agentError = false;
+
+  const syncAgentControls = () => {
+    const ready = Boolean(engine?.isReady());
+    const key = dbBootFailed ? 'db.errorFallback' : !ready ? 'agent.loading'
+      : agentError ? 'agent.error' : agentBusy && !activeProposal ? 'agent.busy' : null;
+    notice.hidden = !key;
+    notice.textContent = key ? tCity(currentLang(), key) : '';
+    for (const btn of playbookButtons) {
+      const active = btn.dataset.playbookBtn === activePlaybook;
+      btn.disabled = agentBusy || !ready;
+      btn.setAttribute('aria-pressed', String(active));
+      const status = !active ? 'agent.run' : agentBusy ? 'agent.busy'
+        : !activeProposal?.conforms ? 'agent.blocked' : activeProposalExecution ? 'agent.done' : 'agent.pending';
+      btn.querySelector('.playbook-run')!.textContent = tCity(currentLang(), status);
+    }
+    for (const btn of [byokSendBtn, evolveV11Btn, switchV10Btn, ...root.querySelectorAll<HTMLButtonElement>(
+      '[data-direct-tool], [data-proposal-card] button, [data-wiki-tool]',
+    )]) btn.disabled = agentBusy || !ready;
+    if (!toast.hidden) toast.textContent = tCity(currentLang(), activeProposalExecution?.committed ? 'agent.saved' : 'agent.record');
+  };
+
+  const reveal = (el: HTMLElement) => {
+    if (el.offsetHeight) el.scrollIntoView({ block: 'nearest', behavior: reduced ? 'instant' : 'smooth' });
+  };
+
   const renderProposalCard = (proposal: ActionProposal | null, execution?: ActionExecutionResult) => {
     activeProposal = proposal;
     activeProposalExecution = execution ?? null;
-    if (!proposal) {
-      proposalCard.hidden = true;
-      proposalCard.innerHTML = '';
-      return;
+    proposalCard.hidden = !proposal;
+    proposalCard.className = 'proposal-box ' + (!proposal?.conforms ? 'is-blocked' : execution ? 'is-committed' : 'is-pass');
+    proposalCard.innerHTML = proposal
+      ? renderAgentResult(proposal, execution ?? null, lastAgentTrace?.steps ?? [], currentLang()) : '';
+    syncAgentControls();
+  };
+
+  const resetAgent = async () => {
+    const previous = activeProposal;
+    activePlaybook = null;
+    agentError = false;
+    guardrailFlashRoadId = null;
+    toast.hidden = true;
+    scene?.showAction(null);
+    renderProposalCard(null);
+    renderAgentTrace('', '', [], '', '');
+    if (previous?.status === 'pending') await engine?.cancelProposal(previous.proposalId);
+  };
+
+  const withAgentLock = async (work: () => Promise<void>) => {
+    if (!engine?.isReady() || agentBusy) return;
+    agentBusy = true;
+    agentError = false;
+    syncAgentControls();
+    try {
+      await work();
+    } catch (err) {
+      console.error('[city] agent operation failed', err);
+      agentError = true;
+      if (!activeProposal) activePlaybook = null;
+      reveal(notice);
+    } finally {
+      agentBusy = false;
+      syncAgentControls();
     }
-    const lang = currentLang();
-    const isBlocked = !proposal.conforms;
-    const statusText = execution
-      ? execution.committed
-        ? tr('已人工批准并原子提交', 'Approved & Atomically Committed')
-        : tr('SHACL 拦截已回滚 · 已写入拒绝审计', 'SHACL Blocked & Rolled Back · Rejection Audited')
-      : isBlocked
-        ? tr('预演发现 SHACL 护栏违例（严禁提交）', 'Dry-Run Caught SHACL Violation')
-        : tr('预演通过 SHACL 护栏 · 等待人工批准', 'Dry-Run Passed SHACL · Awaiting Human Approval');
+  };
 
-    const violationHtml =
-      proposal.shaclReport.results.length > 0
-        ? `<ul class="proposal-violations">${proposal.shaclReport.results
-            .map((r) => `<li>${escapeHtml(formatShaclViolation(r, lang))}</li>`)
-            .join('')}</ul>`
-        : '';
-
-    const actionsHtml =
-      !execution && proposal.status === 'pending'
-        ? `<div class="proposal-actions">
-            <button type="button" class="${isBlocked ? 'btn-proposal-block-test' : 'btn-proposal-approve'}" data-proposal-approve="${escapeHtml(proposal.proposalId)}">
-              ${escapeHtml(
-                isBlocked
-                  ? tr('验证回滚并记录拒绝审计', 'Verify Rollback & Log Rejection Audit')
-                  : tr('批准并执行提交', 'Approve & Execute Commit'),
-              )}
-            </button>
-            <button type="button" class="btn-proposal-dismiss" data-proposal-dismiss>${escapeHtml(tr('取消', 'Dismiss'))}</button>
-          </div>`
-        : `<div class="proposal-actions">
-            <button type="button" class="btn-proposal-dismiss" data-proposal-dismiss>${escapeHtml(tr('收起卡片', 'Clear'))}</button>
-          </div>`;
-
-    proposalCard.className = `proposal-box ${execution ? (execution.committed ? 'is-committed' : 'is-blocked') : isBlocked ? 'is-blocked' : 'is-pass'}`;
-    proposalCard.innerHTML = `
-      <div class="proposal-head">
-        <span class="proposal-verdict">${escapeHtml(tCity(lang, isBlocked ? 'proposal.verdictBlocked' : 'proposal.verdictPass'))}</span>
-        <code>${escapeHtml(proposal.proposalId)}</code>
-      </div>
-      <h4 class="proposal-title">${escapeHtml(tr(proposal.titleZh, proposal.titleEn))}</h4>
-      <p class="proposal-desc">${escapeHtml(statusText)}</p>
-      <p class="proposal-delta">${escapeHtml(tr(proposal.deltaSummaryZh, proposal.deltaSummaryEn))}</p>
-      ${violationHtml}
-      ${
-        execution
-          ? `<p class="proposal-audit-note">${escapeHtml(tr(execution.messageZh, execution.messageEn))}</p>`
-          : ''
-      }
-      ${actionsHtml}
-    `;
-    proposalCard.hidden = false;
+  const presentAction = (proposal: ActionProposal, execution?: ActionExecutionResult) => {
+    setView('city');
+    infoTarget = null;
+    select(null);
+    const effect = proposal.visualEffect;
+    guardrailFlashRoadId = !proposal.conforms && effect.kind === 'guardrail_blocked' ? effect.roadId : null;
+    renderProposalCard(proposal, execution);
+    if (showAgentScene) scene?.showAction(proposal, execution?.committed);
+    requestSnapshot(false);
+    reveal(proposalCard);
   };
 
   const renderAgentTrace = (
@@ -788,12 +812,16 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     narrativeEn: string,
   ) => {
     if (steps.length === 0 && !narrativeZh && !narrativeEn) {
+      agentTraceEl.innerHTML = '';
       lastAgentTrace = null;
       agentTraceEl.hidden = true;
       return;
     }
     lastAgentTrace = { titleZh, titleEn, steps, narrativeZh, narrativeEn };
+    const open = agentTraceEl.querySelector('details')?.open ?? false;
     agentTraceEl.innerHTML = `
+      <details ${open || steps.length <= 1 ? 'open' : ''}>
+      <summary>${tCity(currentLang(), 'agent.trace')} · ${steps.length}</summary>
       <p class="panel-label">${escapeHtml(tr(titleZh, titleEn))}</p>
       <p class="trace-narrative">${escapeHtml(tr(narrativeZh, narrativeEn))}</p>
       <ol class="trace-steps">
@@ -806,14 +834,16 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
           </li>`,
           )
           .join('')}
-      </ol>`;
+      </ol>
+      <pre>${escapeHtml(JSON.stringify(steps.map(({toolId, args, impactedEntities}) => ({toolId, args, impactedEntities})), null, 2))}</pre>
+      </details>`;
     agentTraceEl.hidden = false;
   };
 
   const renderAuditPanel = async () => {
     if (!engine) return;
-    const locale = currentLang();
     const { records, verification } = await engine.listAudit(15);
+    const locale = currentLang();
     auditChainBadge.textContent = verification.valid
       ? tCity(locale, 'audit.chainValid', { count: verification.length })
       : tCity(locale, 'audit.chainBroken');
@@ -828,14 +858,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     auditListEl.innerHTML = records
       .map(
         (rec) => `
-      <article class="audit-item is-${escapeHtml(rec.status)}">
+      <article data-audit-seq="${rec.seq}" class="audit-item is-${escapeHtml(rec.status)}">
         <div class="audit-item-head">
           <span class="wiki-badge is-${escapeHtml(rec.status)}">${escapeHtml(formatProvStatusBadge(rec.status, locale))}</span>
           <strong>#${rec.seq} · ${escapeHtml(formatProvActionLabel(rec.actionType, locale))}</strong>
           <span>${escapeHtml(rec.semanticVersion)}</span>
         </div>
         <p class="audit-summary">${escapeHtml(formatProvRecordSummary(rec, locale))}</p>
-        <p class="audit-hash"><code>hash: ${escapeHtml(rec.entryHash.slice(0, 18))}…</code> · <code>prev: ${escapeHtml(rec.prevHash.slice(0, 12))}…</code></p>
+        <p class="audit-hash"><code>SHA-256 · ${escapeHtml(rec.entryHash)}</code> · <code>prev: ${escapeHtml(rec.prevHash.slice(0, 12))}…</code></p>
       </article>`,
       )
       .join('');
@@ -846,7 +876,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (engine && engine.isReady()) {
       const [pgRes, overlay, wiki] = await Promise.all([
         engine.runQuery(activeQueryId, { t, sources: activeSourcesSet, detail }),
-        engine.getOperationalOverlay(guardrailFlashRoadId),
+        engine.getOperationalOverlay(showAgentScene ? guardrailFlashRoadId : null),
         !infoTarget && selection
           ? engine.getEntityWiki(selectionToEntityKey(selection as WikiSelection), {
               simTime: t,
@@ -866,7 +896,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       renderResult(pgRes, pgRes.provenance);
       scene?.setOperationalOverlay(overlay);
       scene?.showResult(pgRes, fresh);
-      if (wiki) renderWikiCard(wiki);
+      if (wiki && selection && wiki.entityKey === selectionToEntityKey(selection as WikiSelection)) renderWikiCard(wiki);
       else renderFallbackCard();
     } else {
       // Pre-DB first-paint path using deterministic TS baseline
@@ -1100,6 +1130,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const switchWorkbenchTab = (tabId: string) => {
+    queriesPanel.scrollTop = 0;
+    if (tabId === 'agent') endTour();
+    if (tabId !== 'evolution' && showAgentScene !== (tabId === 'agent')) {
+      showAgentScene = tabId === 'agent';
+      if (activeProposal) {
+        scene?.showAction(showAgentScene ? activeProposal : null, activeProposalExecution?.committed);
+        requestSnapshot(false);
+      }
+    }
     for (const btn of workbenchTabs) {
       btn.setAttribute('aria-selected', String(btn.dataset.workbenchTab === tabId));
     }
@@ -1189,8 +1228,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const handleActionToolInvocation = async (toolId: string, args: Record<string, unknown>) => {
     if (!engine || !engine.isReady()) return;
-    try {
-      const res = await engine.invokeTool(toolId, args, {
+    await withAgentLock(async () => {
+      await resetAgent();
+      const res = await engine!.invokeTool(toolId, args, {
         simTime: t,
         sources: activeSourcesSet,
         detail,
@@ -1202,6 +1242,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         [
           {
             stepIndex: 1,
+            args,
             toolId: res.toolId,
             kind: res.kind,
             summaryZh: res.summaryZh,
@@ -1212,19 +1253,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         res.summaryZh,
         res.summaryEn,
       );
-      if (res.proposal) {
-        guardrailFlashRoadId = res.proposal.conforms
-          ? null
-          : res.proposal.visualEffect.kind === 'guardrail_blocked'
-            ? res.proposal.visualEffect.roadId
-            : 14;
-        renderProposalCard(res.proposal);
+      if (res.proposal) presentAction(res.proposal);
+      else {
         requestSnapshot(false);
+        reveal(agentTraceEl);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      renderAgentTrace('工具校验错误', 'Tool Validation Error', [], msg, msg);
-    }
+    });
   };
 
   card.addEventListener(
@@ -1343,74 +1377,59 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   // Playbooks, Proposals, Direct Tools, Evolution
   playbookButtons.forEach((btn) =>
-    btn.addEventListener(
-      'click',
-      async () => {
-        if (!engine || !engine.isReady()) return;
-        const pbId = btn.dataset.playbookBtn as PlaybookId;
-        const targetPb = await (async () => {
-          const { CITY_PLAYBOOKS } = await import('../engine/playbooks');
-          return CITY_PLAYBOOKS.find((p) => p.id === pbId);
-        })();
-        if (targetPb) {
-          setPlaying(false);
-          t = targetPb.recommendedSimTime;
-          syncTime();
-        }
-        const runRes = await engine.runPlaybook(pbId, {
-          simTime: t,
-          sources: activeSourcesSet,
-          detail,
-        });
-        guardrailFlashRoadId =
-          runRes.proposal && !runRes.proposal.conforms
-            ? runRes.proposal.visualEffect.kind === 'guardrail_blocked'
-              ? runRes.proposal.visualEffect.roadId
-              : 14
-            : null;
-        renderAgentTrace(
-          runRes.playbook.titleZh,
-          runRes.playbook.titleEn,
-          runRes.steps,
-          runRes.narrativeZh,
-          runRes.narrativeEn,
-        );
-        renderProposalCard(runRes.proposal);
-        await openEntityByKey(runRes.focusEntityKey);
-      },
-      { signal },
-    ),
+    btn.addEventListener('click', () => void withAgentLock(async () => {
+      const playbook = CITY_PLAYBOOKS.find(p => p.id === btn.dataset.playbookBtn)!;
+      const cleared = resetAgent();
+      activePlaybook = playbook.id;
+      syncAgentControls();
+      endTour();
+      t = playbook.recommendedSimTime;
+      setPlaying(false);
+      await cleared;
+      const run = await engine!.runPlaybook(playbook.id, { simTime: t, sources: activeSourcesSet, detail });
+      renderAgentTrace(playbook.titleZh, playbook.titleEn, run.steps, run.narrativeZh, run.narrativeEn);
+      if (!run.proposal) throw new Error('Missing playbook proposal');
+      presentAction(run.proposal);
+    }), { signal }),
   );
 
-  proposalCard.addEventListener(
-    'click',
-    async (event) => {
-      const target = event.target as Element;
-      const approveBtn = target.closest<HTMLButtonElement>('[data-proposal-approve]');
-      if (approveBtn?.dataset.proposalApprove && engine) {
-        approveBtn.disabled = true;
-        try {
-          const execRes = await engine.executeProposal(approveBtn.dataset.proposalApprove);
-          stateRevision = execRes.stateRevision;
-          guardrailFlashRoadId =
-            !execRes.committed && execRes.visualEffect.kind === 'guardrail_blocked'
-              ? execRes.visualEffect.roadId
-              : null;
-          renderProposalCard(activeProposal, execRes);
-          await syncVersionUi();
-          requestSnapshot(false);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          renderAgentTrace('提案执行受阻', 'Proposal Execution Blocked', [], msg, msg);
-        }
-      } else if (target.closest('[data-proposal-dismiss]')) {
-        guardrailFlashRoadId = null;
-        renderProposalCard(null);
+  proposalCard.addEventListener('click', (event) => {
+    const target = event.target as Element;
+    const proposal = activeProposal;
+    if (!proposal || agentBusy) return;
+    if (target.closest('[data-proposal-approve]')) {
+      void withAgentLock(async () => {
+        const result = await engine!.executeProposal(proposal.proposalId);
+        stateRevision = result.stateRevision;
+        presentAction(proposal, result);
+        window.clearTimeout(toastTimer);
+        toast.hidden = false;
+        syncAgentControls();
+        toastTimer = window.setTimeout(() => { toast.hidden = true; }, 3600);
+        await syncVersionUi();
+      });
+    } else if (target.closest('[data-proposal-dismiss]')) {
+      void withAgentLock(async () => {
+        await resetAgent();
         requestSnapshot(false);
+        reveal(queriesPanel.querySelector('.workbench-tabs')!);
+      });
+    } else if (target.closest('[data-result-wiki]')) {
+      cardCollapsed = false;
+      void openEntityByKey(proposal.targetEntity);
+    } else if (target.closest('[data-result-audit]')) {
+      switchWorkbenchTab('evolution');
+      const item = auditListEl.querySelector<HTMLElement>(`[data-audit-seq="${activeProposalExecution?.auditRecord.seq}"]`);
+      if (item) {
+        item.classList.add('is-linked');
+        reveal(item);
       }
-    },
-    { signal },
-  );
+    } else if (target.closest('[data-result-evolve]')) {
+      switchWorkbenchTab('evolution');
+      reveal(evolveV11Btn);
+      evolveV11Btn.focus({ preventScroll: true });
+    }
+  }, { signal });
 
   directToolsEl.addEventListener(
     'click',
@@ -1449,15 +1468,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     'click',
     async () => {
       if (!engine || !engine.isReady()) return;
-      evolveV11Btn.disabled = true;
-      try {
-        const res = await engine.evolveToV11(t);
+      await withAgentLock(async () => {
+        await resetAgent();
+        const res = await engine!.evolveToV11(t);
         renderEvolutionSteps(res);
         await syncVersionUi();
         await openEntityByKey('flood_sensor:FS-01');
-      } finally {
-        evolveV11Btn.disabled = false;
-      }
+      });
     },
     { signal },
   );
@@ -1466,9 +1483,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     'click',
     async () => {
       if (!engine || !engine.isReady()) return;
-      switchV10Btn.disabled = true;
-      try {
-        const res = await engine.switchVersion('v1.0', t);
+      await withAgentLock(async () => {
+        await resetAgent();
+        const res = await engine!.switchVersion('v1.0', t);
         renderEvolutionSteps(res);
         if (activeQueryId === 'floodRiskCorridors') {
           activeQueryId = 'queues';
@@ -1478,9 +1495,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         }
         await syncVersionUi();
         requestSnapshot(false);
-      } finally {
-        switchV10Btn.disabled = false;
-      }
+      });
     },
     { signal },
   );
@@ -1522,7 +1537,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     byokOutputEl.hidden = false;
     const lang = currentLang();
-    if (lastByokOutput.kind === 'loading') {
+    if (lastByokOutput.kind === 'hint') {
+      byokOutputEl.textContent = tCity(lang, lastByokOutput.key);
+    } else if (lastByokOutput.kind === 'loading') {
       byokOutputEl.textContent = tr(
         '正在通过 BYOK 接口调用本体工具…',
         'Calling BYOK OpenAI-compatible endpoint…',
@@ -1560,12 +1577,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   byokSaveBtn.addEventListener(
     'click',
     () => {
+      if (!byokBaseUrlInput.reportValidity() || !byokModelInput.reportValidity()) return;
       saveByokConfig({
         baseUrl: byokBaseUrlInput.value,
         model: byokModelInput.value,
       });
       setByokApiKey(byokKeyInput.value);
       lastByokDialogStatus = { kind: 'saved' };
+      lastByokOutput = null;
+      renderByokOutput();
       renderByokStatus();
       byokDialog.close();
     },
@@ -1590,21 +1610,34 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     { signal },
   );
 
+  for (const chip of root.querySelectorAll<HTMLButtonElement>('[data-prompt-chip]')) {
+    chip.addEventListener('click', () => {
+      byokPromptInput.value = chip.textContent ?? '';
+      byokPromptInput.focus();
+    }, { signal });
+  }
+
   const sendByokPrompt = async () => {
     const promptText = byokPromptInput.value.trim();
-    if (!promptText || !engine || !engine.isReady()) return;
+    if (agentBusy || !engine?.isReady()) return;
     const cfg = loadByokConfig();
     const apiKey = getByokApiKey();
-    byokSendBtn.disabled = true;
+    if (!apiKey || !cfg.baseUrl || !cfg.model || !promptText) {
+      lastByokOutput = { kind: 'hint', key: !apiKey || !cfg.baseUrl || !cfg.model ? 'agent.setup' : 'agent.ask' };
+      renderByokOutput();
+      reveal(byokOutputEl);
+      return;
+    }
     lastByokOutput = { kind: 'loading' };
     renderByokOutput();
 
-    try {
+    await withAgentLock(async () => {
+      await resetAgent();
       const res = await runByokAgentTurn({
         prompt: promptText,
         config: cfg,
         apiKey,
-        ctx: engine.createToolContext({ simTime: t, sources: activeSourcesSet, detail }),
+        ctx: engine!.createToolContext({ simTime: t, sources: activeSourcesSet, detail }),
         allowLocalhostHttp: isLocalhostTestAllowed(),
       });
 
@@ -1626,11 +1659,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         res.replyText,
         res.replyText,
       );
-      if (res.proposal) {
-        renderProposalCard(res.proposal);
-      }
       if (selection) {
-        await engine.appendAgentNote({
+        await engine!.appendAgentNote({
           entityKey: selectionToEntityKey(selection as WikiSelection),
           simTime: t,
           authorLabel: `BYOK Agent (${cfg.model})`,
@@ -1640,9 +1670,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         });
         requestSnapshot(false);
       }
-    } finally {
-      byokSendBtn.disabled = false;
-    }
+      if (res.proposal) presentAction(res.proposal);
+    });
   };
 
   byokSendBtn.addEventListener('click', () => void sendByokPrompt(), { signal });
@@ -1789,7 +1818,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         setView('city');
         setAllSources();
         showQuery(byId('queues'));
-        if (!reduced) setPlaying(true);
+        if (activeProposal) return;
+      if (!reduced) setPlaying(true);
         scene?.tour({ layer: 'overview' });
       },
     },
@@ -2288,12 +2318,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         return;
       }
       engine = created;
+      syncAgentControls();
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.dbReady = true;
       await syncVersionUi();
       requestSnapshot(false);
     } catch (err) {
       console.error('[city] PGlite boot failed:', err);
       dbBootFailed = true;
+      syncAgentControls();
       syncDbStatusPill();
     }
   };
@@ -2326,7 +2358,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       lastSelectionKey = '';
-      requestSnapshot(true);
+      if (showAgentScene && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.committed);
+      requestSnapshot(!activeProposal);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
       requestAnimationFrame(() => startDbBoot());
       if (!reduced) setPlaying(true);
@@ -2341,6 +2374,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
   };
 
+  syncAgentControls();
   const unsubscribeLocale = subscribeLocale((nextLocale) => {
     syncDbStatusPill();
     if (topbarVerPill) {
@@ -2356,6 +2390,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     syncSources();
     syncTourLocale();
     renderDirectTools();
+    syncAgentControls();
     if (lastAgentTrace) {
       renderAgentTrace(
         lastAgentTrace.titleZh,
@@ -2367,6 +2402,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     if (activeProposal) {
       renderProposalCard(activeProposal, activeProposalExecution ?? undefined);
+      if (showAgentScene) scene?.showAction(activeProposal, activeProposalExecution?.committed, false);
     }
     if (lastEvolutionResult) {
       renderEvolutionSteps(lastEvolutionResult);

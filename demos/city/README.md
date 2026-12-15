@@ -24,16 +24,22 @@ Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preser
      1. 晚高峰医院周边信号配时优化 (`adjust_signal_timing`)
      2. 主干道拥堵急救绿色通道绕行 (`activate_emergency_corridor`)
      3. 暴雨积水应急启泵排涝 (`dispatch_drainage_pump` / `v1.1 dispatch_flood_sensor_pump`)
-     4. 高危越权拦截负例 (`close_road_corridor` 封闭医院唯一急救生命线 `edge:14` → 触发 `HospitalLifelineAccessShape` SHACL 拦截，事务完整回滚、业务表零修改，并在新事务中写入 `rejected` PROV-O 审计与 Wiki 警告)
+     4. SHACL 约束校验负例 (`close_road_corridor` 封闭医院唯一急救生命线 `edge:14` → 触发 `HospitalLifelineAccessShape` SHACL 拦截，事务完整回滚、业务表零修改，并在新事务中写入 `rejected` PROV-O 审计与 Wiki 警告)
    - **BYOK（Bring Your Own Key）OpenAI 兼容接口安全保障**：
      - API Key **仅保存在页面内存中**（绝不写入 `localStorage` / `sessionStorage`，不记录日志）；仅可持久化 `baseUrl` 与 `model`；
      - 拒绝非 HTTPS 接口（除显式本地测试模式下的环回地址）、传递 `redirect: 'error'`、限制最多 6 轮工具调用与超时；
-     - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，提交门控严格保留在人工点击“批准”按钮。
+     - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，只有手动点击“确认执行（写入 PGlite）”才会提交。
 
 4. **单事务在线本体演进（`v1.0 ↔ v1.1`）**
    - 一键原子创建 `hydro_ext.flood_sensors` / `hydro_ext.flood_readings`（4 处内涝水位传感器 `city:FloodSensor`）、运行正/反双例 W3C SHACL 自检、写入 PROV-O 演进审计并热切换语义包；失败自动回滚并保持 `v1.0`；切回 `v1.0` 时保留 `hydro_ext` 数据与完整哈希链，仅按语义版本门控隐藏 `v1.1` 能力。
 
 ---
+
+## 智能体与动作 / Agent
+
+在「智能体与动作」中点击「运行」，查看 3D 标记、影响指标和 W3C SHACL 校验结果。前三个剧本可点「确认执行（写入 PGlite）」并从回执打开对象 Wiki 或审计记录。第四个剧本只能验证回滚并记录拒绝审计。点击「取消」或换剧本会撤销待确认的提案。刷新页面会重置整个内存数据库，包括审计记录。
+
+Choose **Run** in the **Agent** tab to preview the 3D markers, impact metrics and W3C SHACL result. For the first three playbooks, **Confirm & write to PGlite** applies the action and opens a receipt with Wiki and audit links. The fourth playbook only allows a rollback check and rejection audit. Cancelling or switching playbooks discards a pending proposal. Reloading clears the in-memory database, including audit records.
 
 ## Quickstart & Testing
 
@@ -43,6 +49,8 @@ Run from repository root (`vkg-public-demos`):
 npm install
 npm run typecheck -w demos/city/web
 npm run test -w demos/city/web
+npm run build:site
+npm run verify:browser -- --city-agent-only --screenshots-dir .runtime/city-agent
 npm run dev -w demos/city/web       # http://127.0.0.1:19500
 npm run build -w demos/city/web     # outputs demos/city/web/dist/ (base: './')
 ```

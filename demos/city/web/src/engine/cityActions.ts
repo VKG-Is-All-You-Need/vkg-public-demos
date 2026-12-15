@@ -41,7 +41,7 @@ export interface ActionProposal {
   simTime: number;
   semanticVersion: SemanticVersionId;
   stateRevision: number;
-  status: 'pending' | 'committed' | 'rejected';
+  status: 'pending' | 'cancelled' | 'committed' | 'rejected';
   conforms: boolean;
   shaclReport: ShaclReport;
   beforeState: Record<string, unknown>;
@@ -112,6 +112,15 @@ async function applyActionMutationInTx(
   const dayStartSlot = Math.floor(simTime / 1800) * 1800;
   const dayEnd = (dayOf(simTime) + 1) * DAY;
 
+  // Read the same half-hour sample the mutation touches, including on repeat runs.
+  const sample = async (key: string, metric: string) => {
+    const result = await tx.query<{ value: number }>(
+      'SELECT value FROM ops.entity_observations_ts WHERE entity_id = $1 AND metric = $2 AND sim_time = $3',
+      [key, metric, dayStartSlot],
+    );
+    return result.rows[0]?.value ?? null;
+  };
+
   switch (toolId) {
     case 'adjust_signal_timing': {
       const intersectionId = Number(args.intersectionId);
@@ -132,6 +141,7 @@ async function applyActionMutationInTx(
         throw new Error(`Intersection node:${intersectionId} not found.`);
       }
       const beforeRow = beforeRes.rows[0];
+      const queueBefore = await sample(`node:${intersectionId}`, 'queue_vehicles');
 
       const execSql = `UPDATE gis.intersections SET green_ns_sec = $1, green_ew_sec = $2, pedestrian_clearance_sec = $3, signal_mode = 'optimized' WHERE id = $4`;
       await tx.query(execSql, [greenNsSec, greenEwSec, pedSec, intersectionId]);
@@ -148,6 +158,8 @@ async function applyActionMutationInTx(
         [dayStartSlot, dayEnd],
       );
 
+      const queueAfter = await sample(`node:${intersectionId}`, 'queue_vehicles');
+      const queue = queueBefore === null ? '' : `${queueBefore} → ${queueAfter}`;
       const afterRes = await tx.query<Record<string, unknown>>(
         'SELECT id, green_ns_sec, green_ew_sec, pedestrian_clearance_sec, signal_mode FROM gis.intersections WHERE id = $1',
         [intersectionId],
@@ -157,15 +169,15 @@ async function applyActionMutationInTx(
         targetEntity: `node:${intersectionId}`,
         impactedEntities: [`node:${intersectionId}`, 'building:10', 'edge:14'],
         candidateCorridorIds: [],
-        beforeState: { intersection: beforeRow },
-        afterState: { intersection: afterRes.rows[0] },
+        beforeState: { intersection: beforeRow, queue: queueBefore },
+        afterState: { intersection: afterRes.rows[0], queue: queueAfter },
         executedSql: execSql,
         titleZh: `优化 ${beforeRow.name_zh} 信号配时`,
         titleEn: `Optimize Signal Timing at ${beforeRow.name_en}`,
         summaryZh: `将南北向绿灯由 ${beforeRow.green_ns_sec}s 调整为 ${greenNsSec}s（东西向 ${greenEwSec}s，行人清道 ${pedSec}s），缓解医院周边晚高峰排队。`,
         summaryEn: `Adjust N-S green from ${beforeRow.green_ns_sec}s to ${greenNsSec}s (E-W ${greenEwSec}s, pedestrian ${pedSec}s) to clear rush-hour queues near City Hospital.`,
-        deltaSummaryZh: `绿灯 ${beforeRow.green_ns_sec}s → ${greenNsSec}s · 排队 -58%`,
-        deltaSummaryEn: `Green ${beforeRow.green_ns_sec}s → ${greenNsSec}s · Queue -58%`,
+        deltaSummaryZh: `绿灯 ${beforeRow.green_ns_sec}s → ${greenNsSec}s${queue ? ' · 排队 ' + queue + ' 辆' : ''}`,
+        deltaSummaryEn: `Green ${beforeRow.green_ns_sec}s → ${greenNsSec}s${queue ? ' · Queue ' + queue : ''}`,
         visualEffect: { kind: 'signal_optimized', nodeId: intersectionId },
       };
     }
@@ -235,8 +247,8 @@ async function applyActionMutationInTx(
         titleEn: `Activate Emergency Green-Wave Corridor for ${vehicleId}`,
         summaryZh: `为 ${vehicleId} 沿路段 [${roadIds.map((id) => `#${id}`).join(', ')}] 开启绿波优先，预计到达时间从 ${evBefore.eta_minutes} 分钟缩短至 ${newEta} 分钟。`,
         summaryEn: `Enable green-wave priority along roads [${roadIds.map((id) => `#${id}`).join(', ')}] for ${vehicleId}, reducing ETA from ${evBefore.eta_minutes}m to ${newEta}m.`,
-        deltaSummaryZh: `ETA ${evBefore.eta_minutes}m → ${newEta}m · 走廊畅通`,
-        deltaSummaryEn: `ETA ${evBefore.eta_minutes}m → ${newEta}m · Corridor active`,
+        deltaSummaryZh: `ETA ${evBefore.eta_minutes}m → ${newEta}m · ${vehicleId}`,
+        deltaSummaryEn: `ETA ${evBefore.eta_minutes}m → ${newEta}m · ${vehicleId}`,
         visualEffect: { kind: 'green_wave', vehicleId, roadIds },
       };
     }
@@ -276,6 +288,7 @@ async function applyActionMutationInTx(
       }
       const pumpBefore = pumpRes.rows[0];
       const roadId = Number(pumpBefore.target_road_id);
+      const depthBefore = await sample(`edge:${roadId}`, 'flood_depth_cm');
 
       const execSql = `UPDATE ops.drainage_pumps SET status = 'active', power_pct = $1 WHERE id = $2`;
       await tx.query(execSql, [targetPowerPct, pumpId]);
@@ -317,6 +330,8 @@ async function applyActionMutationInTx(
         }
       }
 
+      const depthAfter = await sample(`edge:${roadId}`, 'flood_depth_cm');
+      const depth = depthBefore === null ? '' : `${depthBefore} → ${depthAfter} cm`;
       const pumpAfter = await tx.query<Record<string, unknown>>(
         'SELECT id, status, power_pct, grid_headroom_ok FROM ops.drainage_pumps WHERE id = $1',
         [pumpId],
@@ -329,8 +344,8 @@ async function applyActionMutationInTx(
         targetEntity: sensorId ? `flood_sensor:${sensorId}` : `pump:${pumpId}`,
         impactedEntities: impacted,
         candidateCorridorIds: [],
-        beforeState: { pump: pumpBefore, ...(sensorBefore ?? {}) },
-        afterState: { pump: pumpAfter.rows[0], ...(sensorAfter ?? {}) },
+        beforeState: { pump: pumpBefore, depth: depthBefore, ...(sensorBefore ?? {}) },
+        afterState: { pump: pumpAfter.rows[0], depth: depthAfter, ...(sensorAfter ?? {}) },
         executedSql: execSql,
         titleZh: sensorId
           ? `v1.1 联动 ${sensorId} 启动 ${pumpBefore.name_zh}`
@@ -340,8 +355,8 @@ async function applyActionMutationInTx(
           : `Dispatch ${pumpBefore.name_en}`,
         summaryZh: `将 ${pumpId} 功率由 ${pumpBefore.power_pct}% 提升至 ${targetPowerPct}%，排除路段 #${roadId} 积水并恢复涵洞正常通行。`,
         summaryEn: `Ramp ${pumpId} power from ${pumpBefore.power_pct}% to ${targetPowerPct}%, draining floodwater on road #${roadId}.`,
-        deltaSummaryZh: `泵站功率 ${pumpBefore.power_pct}% → ${targetPowerPct}% · 积水降至 6.2 cm`,
-        deltaSummaryEn: `Pump ${pumpBefore.power_pct}% → ${targetPowerPct}% · Flood cleared to 6.2 cm`,
+        deltaSummaryZh: `泵站功率 ${pumpBefore.power_pct}% → ${targetPowerPct}%${depth ? ' · 积水 ' + depth : ''}`,
+        deltaSummaryEn: `Pump ${pumpBefore.power_pct}% → ${targetPowerPct}%${depth ? ' · Water ' + depth : ''}`,
         visualEffect: { kind: 'pump_active', pumpId, roadId, ...(sensorId ? { sensorId } : {}) },
       };
     }
@@ -709,6 +724,18 @@ export function createCityActionEngine(pg: PgRuntime) {
   return {
     proposeAction,
     executeProposal,
+    async cancelProposal(id: string) {
+      await pg.runExclusive(async () => {
+        const proposal = proposalsById.get(id);
+        if (proposal?.status !== 'pending') return;
+        await pg.query(
+          "UPDATE ops.action_proposals SET status = 'cancelled', consumed_at = $1 WHERE proposal_id = $2 AND status = 'pending'",
+          [new Date().toISOString(), id],
+        );
+        proposal.status = 'cancelled';
+        proposalsById.delete(id);
+      });
+    },
     getProposal: (id: string) => proposalsById.get(id) ?? null,
     listProposals: () => [...proposalsById.values()].reverse(),
   };

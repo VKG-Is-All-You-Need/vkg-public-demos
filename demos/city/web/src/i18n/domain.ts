@@ -217,8 +217,8 @@ export function formatProvRecordSummary(
           : `护栏拦截：优化 ${nameZh} 信号配时 — ${msg}`;
       }
       return locale === 'en'
-        ? `Optimize Signal Timing at ${nameEn} (Green ${bNs}s → ${aNs}s · Queue -58%)`
-        : `优化 ${nameZh} 信号配时（绿灯 ${bNs}s → ${aNs}s · 排队 -58%）`;
+        ? `Optimize Signal Timing at ${nameEn} (Green ${bNs}s → ${aNs}s${before?.queue != null ? ' · Queue ' + before.queue + ' → ' + after?.queue : ''})`
+        : `优化 ${nameZh} 信号配时（绿灯 ${bNs}s → ${aNs}s${before?.queue != null ? ' · 排队 ' + before.queue + ' → ' + after?.queue : ''}）`;
     }
 
     case 'activate_emergency_corridor': {
@@ -256,12 +256,12 @@ export function formatProvRecordSummary(
       }
       if (sensorId) {
         return locale === 'en'
-          ? `v1.1 Sensor-Triggered Pump Dispatch (${sensorId} → ${pumpId}) (Pump ${bPct}% → ${aPct}% · Flood cleared to 6.2 cm)`
-          : `v1.1 联动 ${sensorId} 启动 ${nameZh}（泵站功率 ${bPct}% → ${aPct}% · 积水降至 6.2 cm）`;
+          ? `v1.1 Sensor-Triggered Pump Dispatch (${sensorId} → ${pumpId}) (Pump ${bPct}% → ${aPct}%${before?.depth != null ? ' · Water ' + before.depth + ' → ' + after?.depth + ' cm' : ''})`
+          : `v1.1 联动 ${sensorId} 启动 ${nameZh}（泵站功率 ${bPct}% → ${aPct}%${before?.depth != null ? ' · 积水 ' + before.depth + ' → ' + after?.depth + ' cm' : ''}）`;
       }
       return locale === 'en'
-        ? `Dispatch ${nameEn} (Pump ${bPct}% → ${aPct}% · Flood cleared to 6.2 cm)`
-        : `启动 ${nameZh} 应急排涝（泵站功率 ${bPct}% → ${aPct}% · 积水降至 6.2 cm）`;
+        ? `Dispatch ${nameEn} (Pump ${bPct}% → ${aPct}%${before?.depth != null ? ' · Water ' + before.depth + ' → ' + after?.depth + ' cm' : ''})`
+        : `启动 ${nameZh} 应急排涝（泵站功率 ${bPct}% → ${aPct}%${before?.depth != null ? ' · 积水 ' + before.depth + ' → ' + after?.depth + ' cm' : ''}）`;
     }
 
     case 'close_road_corridor': {

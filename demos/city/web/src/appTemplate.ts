@@ -209,11 +209,12 @@ export function renderCityPage(lang: Locale): string {
       <button
         type="button"
         class="playbook-card${pb.isNegativeGuardrailDemo ? ' is-danger' : ''}"
-        data-playbook-btn="${pb.id}"
+        data-playbook-btn="${pb.id}" aria-pressed="false"
       >
-        <span class="playbook-badge">${escapeHtml(lang === 'en' ? pb.badgeEn : pb.badgeZh)}</span>
+        <span class="playbook-copy"><span class="playbook-badge">${escapeHtml(lang === 'en' ? pb.badgeEn : pb.badgeZh)}</span>
         <strong class="playbook-title">${escapeHtml(lang === 'en' ? pb.titleEn : pb.titleZh)}</strong>
-        <span class="playbook-desc">${escapeHtml(lang === 'en' ? pb.summaryEn : pb.summaryZh)}</span>
+        <span class="playbook-desc">${escapeHtml(lang === 'en' ? pb.summaryEn : pb.summaryZh)}</span></span>
+        <span class="playbook-run">${escapeHtml(tCity(lang, 'agent.run'))}</span>
       </button>`,
   ).join('');
 
@@ -291,6 +292,7 @@ export function renderCityPage(lang: Locale): string {
                   <span class="hud-db" data-city-db-status>${escapeHtml(tCity(lang, 'ui.dbBoot'))}</span>
                 </div>
               </div>
+              <div class="agent-toast" data-agent-toast role="status" hidden></div>
               <div class="detail-card" data-city-card hidden aria-live="polite"></div>
             </div>
 
@@ -321,10 +323,11 @@ export function renderCityPage(lang: Locale): string {
               </div>
 
               <div class="workbench-pane" data-workbench-panel="agent" hidden>
-                <p class="panel-label" data-i18n="ui.playbooksHead">${escapeHtml(tCity(lang, 'ui.playbooksHead'))}</p>
+                <p class="agent-guide" data-i18n="ui.playbooksHead">${escapeHtml(tCity(lang, 'ui.playbooksHead'))}</p>
                 <div class="playbooks-grid">${playbooksHtml}</div>
 
-                <div class="proposal-box" data-proposal-card hidden></div>
+                <p class="agent-notice" role="status" data-agent-notice hidden></p>
+                <div class="proposal-box" data-proposal-card aria-live="polite" hidden></div>
                 <div class="agent-trace" data-agent-trace hidden></div>
 
                 <div class="byok-box">
@@ -332,11 +335,17 @@ export function renderCityPage(lang: Locale): string {
                     <span class="panel-label" data-i18n="ui.byokHead">${escapeHtml(tCity(lang, 'ui.byokHead'))}</span>
                     <button type="button" class="byok-config-btn" data-byok-config-btn data-i18n="ui.byokConfigBtn">${escapeHtml(tCity(lang, 'ui.byokConfigBtn'))}</button>
                   </div>
+                  <p data-i18n="agent.connect">${escapeHtml(tCity(lang, 'agent.connect'))}</p>
+                  <div class="byok-chips">
+                    ${(['agent.prompt1', 'agent.prompt2', 'agent.prompt3'] as const).map(key =>
+                      `<button type="button" data-prompt-chip data-i18n="${key}">${escapeHtml(tCity(lang, key))}</button>`
+                    ).join('')}
+                  </div>
                   <div class="byok-input-row">
                     <input type="text" class="byok-input" data-byok-prompt data-i18n-placeholder="ui.byokPromptPh" placeholder="${escapeHtml(tCity(lang, 'ui.byokPromptPh'))}" />
                     <button type="button" class="byok-send-btn" data-byok-send data-i18n="ui.byokSend">${escapeHtml(tCity(lang, 'ui.byokSend'))}</button>
                   </div>
-                  <div class="byok-output" data-byok-output hidden></div>
+                  <div class="byok-output" data-byok-output role="status" hidden></div>
                 </div>
 
                 <div class="direct-tools" data-direct-tools></div>

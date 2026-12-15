@@ -402,8 +402,11 @@ export function buildCityBaseSeedSql(): string[] {
 
   // 11. ops.emergency_vehicles & ops.drainage_pumps
   const hospCenter = rectCenter(city.buildings.find((b) => b.id === HOSPITAL_BUILDING_ID)!.footprint);
+  // AMB-01 waits on the hospital access road, outside the hospital footprint.
+  const access = roads.edges.find(edge => edge.id === HOSPITAL_LIFELINE_EDGE_ID)!;
+  const ambulanceX = nodeById.get(access.a)!.x + 4;
   const evRows = [
-    `('AMB-01', '急救 01 号', '沪A·12001', 'SH-A 12001', 10, 14, ${hospCenter.x - 16}, ${hospCenter.y + 18}, 'standby', 6.8, '[]')`,
+    `('AMB-01', '急救 01 号', '沪A·12001', 'SH-A 12001', 10, 14, ${ambulanceX}, ${hospCenter.y - 12}, 'standby', 6.8, '[]')`,
     `('AMB-02', '应急 02 号', '沪A·12002', 'SH-A 12002', 10, 16, 480, 336, 'standby', 7.4, '[]')`,
   ];
   statements.push(

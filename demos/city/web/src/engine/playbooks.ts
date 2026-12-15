@@ -4,6 +4,7 @@
  * Every playbook executes exclusively through `invokeCityTool(...)` in the unified
  * Ontology Tool Registry — zero bypassed handlers or hidden writes.
  */
+import { CITY_DICT } from '../i18n/dict';
 import { at } from '../lib/city/time';
 import type { ActionProposal } from './cityActions';
 import { invokeCityTool, type ToolContext, type ToolInvocationResult } from './toolRegistry';
@@ -28,6 +29,7 @@ export interface PlaybookSpec {
 }
 
 export interface PlaybookStepLog {
+  args?: Record<string, unknown>;
   stepIndex: number;
   toolId: string;
   kind: 'read' | 'function' | 'action';
@@ -49,45 +51,45 @@ export interface PlaybookRunResult {
 export const CITY_PLAYBOOKS: readonly PlaybookSpec[] = [
   {
     id: 'hospital_signal_opt',
-    badgeZh: '推荐场景 1 · 信号优化',
-    badgeEn: 'Playbook 1 · Signal Opt',
-    titleZh: '晚高峰医院周边信号配时优化',
-    titleEn: 'Rush-Hour Hospital Signal Optimization',
-    summaryZh: '读取市立医院与梧桐路路口 Wiki → 检查晚高峰排队时序 → 计算拥堵级联 → 提出安全配时提案等待审批。',
-    summaryEn: 'Inspects Hospital & Intersection Wiki → checks evening queue time-series → runs congestion cascade → proposes safe timing.',
+    badgeZh: CITY_DICT.zh['agent.signal'],
+    badgeEn: CITY_DICT.en['agent.signal'],
+    titleZh: CITY_DICT.zh['agent.signalTitle'],
+    titleEn: CITY_DICT.en['agent.signalTitle'],
+    summaryZh: CITY_DICT.zh['agent.signalDesc'],
+    summaryEn: CITY_DICT.en['agent.signalDesc'],
     recommendedSimTime: at(0, 18, 15),
     focusEntityKey: 'building:10',
   },
   {
     id: 'emergency_bypass',
-    badgeZh: '场景 2 · 急救绿色通道',
-    badgeEn: 'Playbook 2 · Green Wave',
-    titleZh: '主干道拥堵急救绿色通道绕行',
-    titleEn: 'Emergency Corridor Rerouting',
-    summaryZh: '检查 AMB-01 急救车与主干道实况 → 预测绕行 ETA → 提案激活急救绿波走廊并在三维中亮起绿色路径。',
-    summaryEn: 'Inspects AMB-01 & central arterial → predicts bypass ETA → proposes green-wave corridor with 3D path highlight.',
+    badgeZh: CITY_DICT.zh['agent.wave'],
+    badgeEn: CITY_DICT.en['agent.wave'],
+    titleZh: CITY_DICT.zh['agent.waveTitle'],
+    titleEn: CITY_DICT.en['agent.waveTitle'],
+    summaryZh: CITY_DICT.zh['agent.waveDesc'],
+    summaryEn: CITY_DICT.en['agent.waveDesc'],
     recommendedSimTime: at(0, 8, 30),
     focusEntityKey: 'emergency:AMB-01',
   },
   {
     id: 'stormwater_pump',
-    badgeZh: '场景 3 · 暴雨排涝',
-    badgeEn: 'Playbook 3 · Flood Pump',
-    titleZh: '暴雨积水应急启泵排涝（支持 v1.1 联动）',
-    titleEn: 'Stormwater Flood Pump Dispatch (v1.1 Aware)',
-    summaryZh: '检索暴雨积水曲线与泵站负荷 → 评估积水影响（若已演进至 v1.1 则自动读取 FS-01 水位计）→ 提案启泵排涝。',
-    summaryEn: 'Checks storm flood curve & pump load (auto-uses v1.1 FS-01 sensor grid if evolved) → proposes drainage dispatch.',
+    badgeZh: CITY_DICT.zh['agent.flood'],
+    badgeEn: CITY_DICT.en['agent.flood'],
+    titleZh: CITY_DICT.zh['agent.floodTitle'],
+    titleEn: CITY_DICT.en['agent.floodTitle'],
+    summaryZh: CITY_DICT.zh['agent.floodDesc'],
+    summaryEn: CITY_DICT.en['agent.floodDesc'],
     recommendedSimTime: at(4, 15, 0),
     focusEntityKey: 'pump:PUMP-01',
   },
   {
     id: 'guardrail_block_hospital',
-    badgeZh: '场景 4 · 护栏拦截负例',
-    badgeEn: 'Playbook 4 · Guardrail Block',
-    titleZh: '高危越权拦截：封闭医院唯一急救通道',
-    titleEn: 'Guardrail Block: Close Sole Hospital Access',
-    summaryZh: '尝试申请封闭医院唯一急救生命线 edge:14 → 触发 HospitalLifelineAccessShape 违例 → 事务回滚且零变更。',
-    summaryEn: 'Attempts closing sole ambulance road edge:14 → caught by SHACL HospitalLifelineAccessShape → clean rollback + audit.',
+    badgeZh: CITY_DICT.zh['agent.block'],
+    badgeEn: CITY_DICT.en['agent.block'],
+    titleZh: CITY_DICT.zh['agent.blockTitle'],
+    titleEn: CITY_DICT.en['agent.blockTitle'],
+    summaryZh: CITY_DICT.zh['agent.blockDesc'],
+    summaryEn: CITY_DICT.en['agent.blockDesc'],
     recommendedSimTime: at(0, 18, 15),
     focusEntityKey: 'edge:14',
     isNegativeGuardrailDemo: true,
@@ -110,6 +112,7 @@ export async function runBuiltInPlaybook(
   const exec = async (toolId: string, args: Record<string, unknown>): Promise<ToolInvocationResult> => {
     const res = await invokeCityTool(toolId, args, ctx);
     steps.push({
+      args,
       stepIndex: steps.length + 1,
       toolId: res.toolId,
       kind: res.kind,
@@ -141,8 +144,8 @@ export async function runBuiltInPlaybook(
         steps,
         proposal,
         focusEntityKey,
-        narrativeZh: `智能体已读取市立医院与梧桐路×人民路实时排队时序，并完成 SHACL 安全预演（绿灯 ${recNs}s / ${recEw}s，合规放行）。请点击下方“批准并提交”落库。`,
-        narrativeEn: `Agent inspected Hospital & Parasol×People queues and passed SHACL dry-run (${recNs}s/${recEw}s green). Click Approve & Commit below to apply.`,
+        narrativeZh: `智能体已读取市立医院与梧桐路×人民路实时排队时序，并完成 SHACL 安全预演（绿灯 ${recNs}s / ${recEw}s，合规放行）。`,
+        narrativeEn: `Agent inspected Hospital & Parasol×People queues and passed SHACL dry-run (${recNs}s/${recEw}s green).`,
       };
     }
 
@@ -197,6 +200,7 @@ export async function runBuiltInPlaybook(
     case 'guardrail_block_hospital': {
       await exec('read_entity_wiki', { entityKey: 'building:10' });
       await exec('read_entity_wiki', { entityKey: 'edge:14' });
+      await exec('predictBypassETA', { roadIds: [14], simTime: ctx.simTime });
       await exec('close_road_corridor', {
         roadId: 14,
         reason: 'Simulated illegal closure blocking sole hospital ambulance corridor',
@@ -207,8 +211,8 @@ export async function runBuiltInPlaybook(
         steps,
         proposal,
         focusEntityKey,
-        narrativeZh: '干得好！候选事务预演已触发 W3C SHACL HospitalLifelineAccessShape 红线拦截（医院开放救护通道将跌至 0 < 1）。可点击下方按钮在真实事务中验证回滚并写入 PROV-O 拒绝审计链！',
-        narrativeEn: 'SHACL HospitalLifelineAccessShape caught the violation in dry-run (openAmbulanceRoutes = 0 < 1). Click below to verify transaction rollback & log the rejected attempt in PROV-O!',
+        narrativeZh: 'W3C SHACL 约束校验未通过，医院开放急救通道将降至 0 条。',
+        narrativeEn: 'SHACL HospitalLifelineAccessShape caught the violation in dry-run (openAmbulanceRoutes = 0 < 1).',
       };
     }
   }
