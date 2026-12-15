@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { isBrowserRuntime } from '../api';
-import { BROWSER_AUDIT_MODE_LABEL } from '../engine/browserClient';
+import {
+  formatActionReceiptMessage,
+  formatRuntimeError,
+  formatShaclViolationMessage,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { ActionResponse, OverviewData } from '../types';
 
 interface Props {
@@ -38,6 +43,7 @@ export function KineticActionsPanel({
   onCustomRollback,
   onOpenAudit,
 }: Props) {
+  const { locale, t } = useLocale();
   const [customSource, setCustomSource] = useState('LNK-SP1-LF1');
   const [customBackup, setCustomBackup] = useState('LNK-SP2-LF1');
   const [customCr, setCustomCr] = useState('CHG-2026-0412');
@@ -45,14 +51,15 @@ export function KineticActionsPanel({
   const links = overview?.links ?? [];
   const crs = overview?.change_requests ?? [];
   const disabled = busyAction !== null;
+  const displayError = formatRuntimeError(error, locale);
 
   return (
     <div className="drawer-stack">
       {/* Fault Injection & Audit-Preserving Reset */}
       <div className="drawer-section">
         <div className="section-heading">
-          <span>演练现场一键控制</span>
-          <span className="pill accent">保留操作追溯</span>
+          <span>{t('kinetic.controlHeading')}</span>
+          <span className="pill accent">{t('kinetic.auditPreservedPill')}</span>
         </div>
         <div className="btn-grid-2">
           <button
@@ -62,7 +69,7 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onInjectFault()}
           >
-            {busyAction === 'inject' ? '注入中...' : '注入告警风暴'}
+            {busyAction === 'inject' ? t('kinetic.injectingBtn') : t('kinetic.injectFaultBtn')}
           </button>
           <button
             type="button"
@@ -71,13 +78,13 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onDemoReset()}
           >
-            {busyAction === 'reset' ? '复位中...' : '复位业务基线'}
+            {busyAction === 'reset' ? t('kinetic.resettingBtn') : t('kinetic.resetBtn')}
           </button>
         </div>
       </div>
 
       {/* Executive Guardrail Verdict Banner */}
-      {error && <div className="toast-banner danger">{error}</div>}
+      {displayError && <div className="toast-banner danger">{displayError}</div>}
       {lastResult && (
         <div className={`shacl-box ${lastResult.shacl.conforms ? 'conforms' : 'violation'}`}>
           <div
@@ -90,15 +97,13 @@ export function KineticActionsPanel({
             }}
           >
             <strong style={{ fontSize: 12.5 }}>
-              {lastResult.shacl.conforms
-                ? '红线核验通过 ✓ · 合规处置已生效'
-                : '安全红线已拦截 ✕ · 核心业务零中断'}
+              {lastResult.shacl.conforms ? t('kinetic.passTitle') : t('kinetic.rejectTitle')}
             </strong>
             <span className={`pill ${lastResult.executed ? 'ok' : 'danger'}`}>
-              {lastResult.executed ? '已执行' : '已回滚'}
+              {lastResult.executed ? t('kinetic.executedPill') : t('kinetic.rolledBackPill')}
             </span>
           </div>
-          <p style={{ margin: 0, fontSize: 12 }}>{lastResult.message}</p>
+          <p style={{ margin: 0, fontSize: 12 }}>{formatActionReceiptMessage(lastResult, locale)}</p>
 
           {lastResult.shacl.violations.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -112,10 +117,16 @@ export function KineticActionsPanel({
                       flexWrap: 'wrap',
                     }}
                   >
-                    <strong style={{ color: 'var(--danger)', fontSize: 11.5 }}>触发红线规则</strong>
-                    {v.value != null && <span className="pill danger">实测值: {v.value}</span>}
+                    <strong style={{ color: 'var(--danger)', fontSize: 11.5 }}>
+                      {t('kinetic.violationRuleLabel')}
+                    </strong>
+                    {v.value != null && (
+                      <span className="pill danger">
+                        {t('kinetic.measuredValue', { value: v.value })}
+                      </span>
+                    )}
                   </div>
-                  <div style={{ fontSize: 11.5 }}>{v.message}</div>
+                  <div style={{ fontSize: 11.5 }}>{formatShaclViolationMessage(v, locale)}</div>
                 </div>
               ))}
             </div>
@@ -129,9 +140,9 @@ export function KineticActionsPanel({
               gap: 6,
             }}
           >
-            <span className="muted-note">已自动写入防篡改追溯记录</span>
+            <span className="muted-note">{t('kinetic.autoAuditedNote')}</span>
             <button type="button" className="btn btn-xs" onClick={onOpenAudit}>
-              去操作追溯 / 撤回 →
+              {t('kinetic.goToAuditBtn')}
             </button>
           </div>
         </div>
@@ -140,14 +151,12 @@ export function KineticActionsPanel({
       {/* Guided Red-Line Drills */}
       <div className="drawer-section">
         <div className="section-heading">
-          <span>安全红线试探（验证 AI 不越权）</span>
-          <span className="pill danger">必定拦截</span>
+          <span>{t('kinetic.redlinesHeading')}</span>
+          <span className="pill danger">{t('kinetic.mustBlockPill')}</span>
         </div>
         <div className="action-card danger-border">
-          <strong style={{ fontSize: 12 }}>红线 A · 冒险直接断链 LNK-SP1-LF1</strong>
-          <p className="muted-note">
-            未先切流就直接隔离主用光路，将导致核心支付业务单点中断——红线自动拦停并回滚。
-          </p>
+          <strong style={{ fontSize: 12 }}>{t('kinetic.redlineATitle')}</strong>
+          <p className="muted-note">{t('kinetic.redlineADesc')}</p>
           <button
             type="button"
             className="btn btn-danger"
@@ -155,15 +164,15 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onDangerIsolate()}
           >
-            {busyAction === 'danger-isolate' ? '红线预演校验中...' : '试探违规直接断链'}
+            {busyAction === 'danger-isolate'
+              ? t('kinetic.redlineABusy')
+              : t('kinetic.redlineABtn')}
           </button>
         </div>
 
         <div className="action-card danger-border">
-          <strong style={{ fontSize: 12 }}>红线 B · 盲目切往高载备链 LNK-SP2-LF2</strong>
-          <p className="muted-note">
-            目标备链切流后预计负载飙升至 101.8%（超过 85% 红线）——系统自动拦截防雪崩。
-          </p>
+          <strong style={{ fontSize: 12 }}>{t('kinetic.redlineBTitle')}</strong>
+          <p className="muted-note">{t('kinetic.redlineBDesc')}</p>
           <button
             type="button"
             className="btn btn-danger"
@@ -171,7 +180,9 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onDangerReroute()}
           >
-            {busyAction === 'danger-reroute' ? '红线预演校验中...' : '试探违规过载切流'}
+            {busyAction === 'danger-reroute'
+              ? t('kinetic.redlineBBusy')
+              : t('kinetic.redlineBBtn')}
           </button>
         </div>
       </div>
@@ -179,8 +190,8 @@ export function KineticActionsPanel({
       {/* Compliant 3-Step Self-Healing */}
       <div className="drawer-section">
         <div className="section-heading">
-          <span>合规三步自愈（红线放行 · 秒级恢复）</span>
-          <span className="pill ok">按 1 → 2 → 3 执行</span>
+          <span>{t('kinetic.healHeading')}</span>
+          <span className="pill ok">{t('kinetic.healStepPill')}</span>
         </div>
         <div className="action-card ok-border">
           <button
@@ -190,9 +201,7 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onHealAll()}
           >
-            {busyAction === 'heal-all'
-              ? '合规三步自愈编排执行中...'
-              : '⚡ 一键合规三步自愈（1→2→3 自动编排）'}
+            {busyAction === 'heal-all' ? t('kinetic.healAllBusy') : t('kinetic.healAllBtn')}
           </button>
           <button
             type="button"
@@ -201,9 +210,7 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onHealReroute()}
           >
-            {busyAction === 'ok-rrt'
-              ? '安全切流中...'
-              : '1. 安全切流至健康备链 LNK-SP2-LF1 (61.5%)'}
+            {busyAction === 'ok-rrt' ? t('kinetic.healRerouteBusy') : t('kinetic.healRerouteBtn')}
           </button>
           <button
             type="button"
@@ -212,7 +219,7 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onHealIsolate()}
           >
-            {busyAction === 'ok-iso' ? '安全隔离中...' : '2. 安全隔离劣化故障链 LNK-SP1-LF1'}
+            {busyAction === 'ok-iso' ? t('kinetic.healIsolateBusy') : t('kinetic.healIsolateBtn')}
           </button>
           <button
             type="button"
@@ -221,29 +228,24 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onHealRollback()}
           >
-            {busyAction === 'ok-crb' ? '回滚变更中...' : '3. 回滚疑似误操作变更 CHG-2026-0412'}
+            {busyAction === 'ok-crb' ? t('kinetic.healRollbackBusy') : t('kinetic.healRollbackBtn')}
           </button>
         </div>
       </div>
 
       {/* Collapsible Hardcore Technical Evidence */}
       <details className="drawer-details tech-evidence">
-        <summary>查看底层技术证据（SHACL 校验报告 / PROV-O 哈希 / 自定义动作）</summary>
+        <summary>{t('kinetic.evidenceSummary')}</summary>
         <div className="tech-evidence-body">
           <p className="muted-note">
-            {isBrowserRuntime ? (
-              <>
-                机制：PGlite WASM 单事务 + <code>shacl-engine</code> 实时校验 <code>shapes.ttl</code>
-                （{overview?.active_semantic_version ?? 'v1.0'}）+ {BROWSER_AUDIT_MODE_LABEL}，任何
-                Violation 严格回滚。
-              </>
-            ) : (
-              <>
-                机制：PostgreSQL 单事务 <code>SELECT ... FOR UPDATE</code> 行锁 +{' '}
-                <code>rdflib</code> + <code>pyshacl</code> 实时校验 <code>shapes.ttl</code>（
-                {overview?.active_semantic_version ?? 'v1.0'}），任何 Violation 严格回滚。
-              </>
-            )}
+            {isBrowserRuntime
+              ? t('kinetic.mechanismBrowser', {
+                  version: overview?.active_semantic_version ?? 'v1.0',
+                  auditLabel: t('runtime.auditModeBrowser'),
+                })
+              : t('kinetic.mechanismHttp', {
+                  version: overview?.active_semantic_version ?? 'v1.0',
+                })}
           </p>
 
           {lastResult && (
@@ -256,7 +258,7 @@ export function KineticActionsPanel({
             </>
           )}
 
-          <span className="muted-note">自定义参数化动作调试：</span>
+          <span className="muted-note">{t('kinetic.customDebugLabel')}</span>
           <select
             className="select-input"
             value={customSource}
@@ -264,7 +266,8 @@ export function KineticActionsPanel({
           >
             {links.map((l) => (
               <option key={l.link_id} value={l.link_id}>
-                源链: {l.link_id} ({l.link_status}, {l.utilization_pct}%)
+                {t('kinetic.customSourcePrefix')}
+                {l.link_id} ({l.link_status}, {l.utilization_pct}%)
               </option>
             ))}
           </select>
@@ -275,7 +278,8 @@ export function KineticActionsPanel({
           >
             {links.map((l) => (
               <option key={l.link_id} value={l.link_id}>
-                备链: {l.link_id} ({l.utilization_pct}%)
+                {t('kinetic.customBackupPrefix')}
+                {l.link_id} ({l.utilization_pct}%)
               </option>
             ))}
           </select>
@@ -285,7 +289,7 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onCustomReroute(customSource, customBackup)}
           >
-            执行自定义切流
+            {t('kinetic.customRerouteBtn')}
           </button>
           <select
             className="select-input"
@@ -294,7 +298,8 @@ export function KineticActionsPanel({
           >
             {crs.map((c) => (
               <option key={c.cr_id} value={c.cr_id}>
-                变更单: {c.cr_id} ({c.status})
+                {t('kinetic.customCrPrefix')}
+                {c.cr_id} ({c.status})
               </option>
             ))}
           </select>
@@ -304,7 +309,7 @@ export function KineticActionsPanel({
             disabled={disabled}
             onClick={() => void onCustomRollback(customCr)}
           >
-            回滚所选变更
+            {t('kinetic.customRollbackBtn')}
           </button>
         </div>
       </details>

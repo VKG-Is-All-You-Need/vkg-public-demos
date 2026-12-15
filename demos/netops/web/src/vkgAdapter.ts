@@ -2,8 +2,10 @@
  * Thin business adapter bridging demo-netops NORIA-O / PostgreSQL / Ontop SPARQL data
  * to the shared `vkg-3d-layers` engine (derived verbatim from VKG-Is-All-You-Need @ 9b4614b / 699c3cc).
  */
+import type { Locale } from 'vkg-i18n';
 import { api, isBrowserRuntime } from './api';
-import { BROWSER_QUERY_MODE_LABEL } from './engine/browserClient';
+import { tNetOps } from './i18n/dict';
+import { formatApplicationName, formatApplicationNameByText } from './i18n/domain';
 import type {
   NetworkDevice,
   NetworkLink,
@@ -78,11 +80,21 @@ export function getDeviceRackHeight(role: NetworkDevice['device_role']): number 
 
 export const RDMA_RACK_HEIGHT = 74;
 
-const BASE_SOURCES: readonly VkgSourceSpec[] = [
+interface BilingualSourceMeta {
+  id: string;
+  catalog: string;
+  label: { zh: string; en: string };
+  color: string;
+  enabled: boolean;
+  isNew?: boolean;
+  tables: readonly string[];
+}
+
+const BASE_SOURCES: readonly BilingualSourceMeta[] = [
   {
     id: 'cmdb',
     catalog: 'cmdb',
-    label: '资产与业务切片',
+    label: { zh: '资产与业务切片', en: 'Assets & App Slices' },
     color: '#49bbdd',
     enabled: true,
     tables: [
@@ -96,7 +108,7 @@ const BASE_SOURCES: readonly VkgSourceSpec[] = [
   {
     id: 'telemetry',
     catalog: 'telemetry',
-    label: '实时监控与告警',
+    label: { zh: '实时监控与告警', en: 'Telemetry & Alarms' },
     color: '#f05a5b',
     enabled: true,
     tables: ['telemetry.event_records', 'telemetry.metric_samples'],
@@ -104,22 +116,34 @@ const BASE_SOURCES: readonly VkgSourceSpec[] = [
   {
     id: 'itsm',
     catalog: 'itsm',
-    label: '变更与故障工单',
+    label: { zh: '变更与故障工单', en: 'Changes & Tickets' },
     color: '#e6c07b',
     enabled: true,
     tables: ['itsm.change_requests', 'itsm.trouble_tickets', 'itsm.sre_teams'],
   },
 ];
 
-const V11_AI_FABRIC_SOURCE: VkgSourceSpec = {
+const V11_AI_FABRIC_SOURCE: BilingualSourceMeta = {
   id: 'ai_fabric',
   catalog: 'ai_fabric',
-  label: '智算 RDMA GPU',
+  label: { zh: '智算 RDMA GPU', en: 'AI Fabric RDMA' },
   color: '#a78bfa',
   enabled: true,
   isNew: true,
   tables: ['ai_fabric.rdma_gpu_slices'],
 };
+
+function toSourceSpec(meta: BilingualSourceMeta, locale: Locale): VkgSourceSpec {
+  return {
+    id: meta.id,
+    catalog: meta.catalog,
+    label: meta.label[locale],
+    color: meta.color,
+    enabled: meta.enabled,
+    isNew: meta.isNew,
+    tables: meta.tables,
+  };
+}
 
 const BASE_CLASSES: readonly VkgClassSpec[] = [
   { id: ':Resource', label: ':Resource', isParent: true },
@@ -244,12 +268,14 @@ export function buildAmbientAnchors(overview: OverviewData | null): VkgAmbientAn
 
 export function buildNetOpsVkgConfig(
   overview: OverviewData | null,
-  options?: { mode?: VkgMode; initialView?: VkgView; drawerOpen?: boolean },
+  options?: { mode?: VkgMode; initialView?: VkgView; drawerOpen?: boolean; locale?: Locale },
 ): VkgLayerConfig {
+  const locale: Locale = options?.locale ?? 'zh';
+  const isEn = locale === 'en';
   const v11 = isV11Active(overview);
   const sources: VkgSourceSpec[] = v11
-    ? [...BASE_SOURCES.map((s) => ({ ...s })), { ...V11_AI_FABRIC_SOURCE }]
-    : BASE_SOURCES.map((s) => ({ ...s }));
+    ? [...BASE_SOURCES.map((s) => toSourceSpec(s, locale)), toSourceSpec(V11_AI_FABRIC_SOURCE, locale)]
+    : BASE_SOURCES.map((s) => toSourceSpec(s, locale));
 
   const classes: VkgClassSpec[] = v11
     ? [...BASE_CLASSES, { ...V11_RDMA_CLASS }]
@@ -261,24 +287,39 @@ export function buildNetOpsVkgConfig(
 
   return {
     bounds: { ...NETOPS_VKG_BOUNDS },
+    locale,
     layerLabels: {
       ontology: {
-        title: '业务规则与概念',
+        title: isEn ? 'Ontology & Business Rules' : '业务规则与概念',
         note: v11
-          ? '核心网络、业务切片与智算 GPU 规则 (v1.1)'
-          : '核心网络、业务切片与安全红线规则 (v1.0)',
+          ? isEn
+            ? 'Core fabric, slices & AI GPU rules (v1.1)'
+            : '核心网络、业务切片与智算 GPU 规则 (v1.1)'
+          : isEn
+            ? 'Core fabric, slices & SHACL guardrails (v1.0)'
+            : '核心网络、业务切片与安全红线规则 (v1.0)',
       },
       graph: {
-        title: '虚拟业务一张图',
-        note: '告警、变更与业务按同一实体实时融合',
+        title: isEn ? 'Virtual Knowledge Graph' : '虚拟业务一张图',
+        note: isEn
+          ? 'Alarms, changes & apps fused on shared IRI'
+          : '告警、变更与业务按同一实体实时融合',
       },
       mapping: {
-        title: '跨系统语义翻译',
-        note: '提问实时翻译为各库语句，零拷贝对齐',
+        title: isEn ? 'Semantic R2RML Mapping' : '跨系统语义翻译',
+        note: isEn
+          ? 'Live SPARQL -> multi-schema SQL, zero copy'
+          : '提问实时翻译为各库语句，零拷贝对齐',
       },
       data: {
-        title: '原有运维系统 · 数据不搬家',
-        note: v11 ? '资产库 / 监控库 / 工单库 / 智算 GPU 库' : '资产库 / 监控库 / 工单库（原库直连）',
+        title: isEn ? 'Source Systems · Zero ETL' : '原有运维系统 · 数据不搬家',
+        note: v11
+          ? isEn
+            ? 'CMDB / Telemetry / ITSM / AI Fabric'
+            : '资产库 / 监控库 / 工单库 / 智算 GPU 库'
+          : isEn
+            ? 'CMDB / Telemetry / ITSM (Direct Query)'
+            : '资产库 / 监控库 / 工单库（原库直连）',
       },
     },
     sources,
@@ -299,6 +340,7 @@ export function buildNetOpsVkgConfig(
 export function buildSelectionChainForEntity(
   entity: SelectedEntity | null,
   overview: OverviewData | null,
+  _locale: Locale = 'zh',
 ): VkgSelectionChain | null {
   if (!entity || !overview) return null;
   const v11 = isV11Active(overview);
@@ -437,8 +479,10 @@ export function buildQueryOverlayFromResult(
   result: VkgQueryResult | null,
   overview: OverviewData | null,
   presetId?: string | null,
+  locale: Locale = 'zh',
 ): VkgQueryOverlay | null {
   if (!result || !overview || result.rows.length === 0) return null;
+  const isEn = locale === 'en';
 
   const v11 = isV11Active(overview);
   const allowedClasses = new Set<string>([
@@ -503,7 +547,7 @@ export function buildQueryOverlayFromResult(
       const stormId = `EVT-STORM-${linkId ?? 'CORE'}`;
       addEntity({
         id: stormId,
-        label: `级联告警风暴 (${alarmCnt}条)`,
+        label: isEn ? `Alarm Storm (${alarmCnt})` : `级联告警风暴 (${alarmCnt}条)`,
         cls: ':EventRecord',
         classes: [':EventRecord', ':DynamicElement'],
         sources: ['telemetry', 'cmdb'],
@@ -533,7 +577,7 @@ export function buildQueryOverlayFromResult(
           : { x: mid.x + 140, z: mid.z - 160 };
         addEntity({
           id: crId,
-          label: `${crId} · 疑似根因变更`,
+          label: isEn ? `${crId} · Suspected Root CR` : `${crId} · 疑似根因变更`,
           cls: ':ChangeRequest',
           classes: [':ChangeRequest', ':ProcedureExecution'],
           sources: ['itsm', 'cmdb'],
@@ -565,7 +609,7 @@ export function buildQueryOverlayFromResult(
           const appPos = toWorldXZ(app.x_pos, app.z_pos);
           addEntity({
             id: app.app_id,
-            label: `${app.app_name} (${app.current_status})`,
+            label: `${formatApplicationName(app, locale)} (${app.current_status})`,
             cls: ':Application',
             classes: [':Application', ':Resource'],
             sources: ['cmdb', 'telemetry'],
@@ -616,7 +660,7 @@ export function buildQueryOverlayFromResult(
         if (shouldLabel) labeledCount++;
         addEntity({
           id: appId,
-          label: `${row.appName ?? appId} (${row.appStatus ?? 'OK'})`,
+          label: `${formatApplicationNameByText(appId, row.appName, locale)} (${row.appStatus ?? 'OK'})`,
           cls: ':Application',
           classes: [':Application', ':Resource'],
           sources: isDegraded ? ['cmdb', 'telemetry', 'itsm'] : ['cmdb', 'telemetry'],
@@ -793,7 +837,7 @@ export function buildQueryOverlayFromResult(
         const appPos = toWorldXZ(app.x_pos, app.z_pos);
         addEntity({
           id: app.app_id,
-          label: app.app_name,
+          label: formatApplicationName(app, locale),
           cls: ':Application',
           classes: [':Application', ':Resource'],
           sources: ['cmdb', 'itsm'],
@@ -991,7 +1035,7 @@ export function buildQueryOverlayFromResult(
         if (showLabel) genericLabeled++;
         addEntity({
           id: app.app_id,
-          label: app.app_name,
+          label: formatApplicationName(app, locale),
           cls: ':Application',
           classes: [':Application', ':Resource'],
           sources: sqlSchemas,
@@ -1078,6 +1122,26 @@ export function buildQueryOverlayFromResult(
   return finalizeOverlay(Array.from(entityMap.values()), relations, allowedClasses);
 }
 
+export function buildQueryOverlayLabelMaps(overlay: VkgQueryOverlay | null): {
+  entityLabels: Record<string, string>;
+  relationLabels: Record<string, string>;
+} {
+  const entityLabels: Record<string, string> = {};
+  const relationLabels: Record<string, string> = {};
+  if (!overlay) return { entityLabels, relationLabels };
+
+  for (const e of overlay.entities) {
+    entityLabels[e.id] = e.label;
+  }
+  overlay.relations.forEach((rel, idx) => {
+    relationLabels[`${rel.from}|${rel.to}|${idx}`] = rel.label;
+    if (!(`${rel.from}|${rel.to}` in relationLabels)) {
+      relationLabels[`${rel.from}|${rel.to}`] = rel.label;
+    }
+  });
+  return { entityLabels, relationLabels };
+}
+
 export interface VkgInfoDetail {
   badge: string;
   title: string;
@@ -1092,11 +1156,14 @@ export interface VkgInfoDetail {
 export function describeVkgInfoTarget(
   target: VkgInfoTarget,
   overview: OverviewData | null,
+  locale: Locale = 'zh',
 ): VkgInfoDetail {
+  const isEn = locale === 'en';
   const v11 = isV11Active(overview);
   if (target.type === 'source') {
     const allSources = v11 ? [...BASE_SOURCES, V11_AI_FABRIC_SOURCE] : [...BASE_SOURCES];
     const spec = allSources.find((s) => s.id === target.id);
+    const rbacVal = isEn ? 'ontop_ro (SELECT Read-Only)' : 'ontop_ro (SELECT 只读)';
     const counts: Record<string, string> =
       target.id === 'cmdb'
         ? {
@@ -1104,7 +1171,7 @@ export function describeVkgInfoTarget(
             devices: String(overview?.devices.length ?? 12),
             links: String(overview?.links.length ?? 15),
             applications: String(overview?.applications.length ?? 4),
-            rbac: 'ontop_ro (SELECT 只读)',
+            rbac: rbacVal,
           }
         : target.id === 'telemetry'
           ? {
@@ -1112,7 +1179,7 @@ export function describeVkgInfoTarget(
               active_alarms: String(overview?.kpis.active_alarm_count ?? 0),
               total_events: String(overview?.kpis.total_alarm_count ?? 0),
               worst_rx_dbm: `${overview?.kpis.worst_optical_dbm ?? '-3.1'} dBm`,
-              rbac: 'ontop_ro (SELECT 只读)',
+              rbac: rbacVal,
             }
           : target.id === 'itsm'
             ? {
@@ -1120,24 +1187,30 @@ export function describeVkgInfoTarget(
                 change_requests: String(overview?.change_requests.length ?? 0),
                 trouble_tickets: String(overview?.trouble_tickets.length ?? 0),
                 open_p1: String(overview?.kpis.open_p1_tickets ?? 0),
-                rbac: 'ontop_ro (SELECT 只读)',
+                rbac: rbacVal,
               }
             : {
-                schema: 'PostgreSQL · ai_fabric (v1.1 演化新增)',
+                schema: isEn
+                  ? 'PostgreSQL · ai_fabric (v1.1 evolved)'
+                  : 'PostgreSQL · ai_fabric (v1.1 演化新增)',
                 rdma_slices: String(overview?.rdma_slices.length ?? 0),
                 total_gpus: `${overview?.kpis.rdma_gpu_count ?? 0} × H200`,
-                protocol: 'RoCEv2 无损智算网络',
-                rbac: 'ontop_ro (SELECT 只读)',
+                protocol: isEn ? 'RoCEv2 Lossless AI Fabric' : 'RoCEv2 无损智算网络',
+                rbac: rbacVal,
               };
 
     return {
       badge: isBrowserRuntime
         ? `PGLITE MULTI-SCHEMA · ${target.id.toUpperCase()}`
         : `POSTGRESQL SCHEMA · ${target.id.toUpperCase()}`,
-      title: spec ? `${spec.catalog} · ${spec.label}` : target.id,
+      title: spec ? `${spec.catalog} · ${spec.label[locale]}` : target.id,
       description: isBrowserRuntime
-        ? '浏览器内嵌入式 PGlite WASM 通过独立 Schema 隔离业务孤岛，由 Ontop 预编译改写 SQL 实时直查多 Schema 表。'
-        : '单一 PostgreSQL 16 实例通过独立 Schema 隔离业务孤岛，由 Ontop 5.2.1 实时改写为跨 Schema 原生 SQL。',
+        ? isEn
+          ? 'Embedded in-browser PGlite WASM isolates business silos via dedicated PostgreSQL schemas, queried live via Ontop precompiled SQL.'
+          : '浏览器内嵌入式 PGlite WASM 通过独立 Schema 隔离业务孤岛，由 Ontop 预编译改写 SQL 实时直查多 Schema 表。'
+        : isEn
+          ? 'A single PostgreSQL 16 instance isolates operational silos by schema, queried live via Ontop 5.2.1 federated cross-schema SQL.'
+          : '单一 PostgreSQL 16 实例通过独立 Schema 隔离业务孤岛，由 Ontop 5.2.1 实时改写为跨 Schema 原生 SQL。',
       properties: {
         ...counts,
         tables: spec?.tables?.join(', ') ?? '—',
@@ -1146,55 +1219,86 @@ export function describeVkgInfoTarget(
   }
 
   if (target.type === 'layer') {
+    const activeVer = overview?.active_semantic_version ?? 'v1.0';
     const layerInfo: Record<VkgLayerKey, VkgInfoDetail> = {
       ontology: {
         badge: 'VKG LAYER 3 · TBOX',
-        title: `本体层 (NORIA-O ${overview?.active_semantic_version ?? 'v1.0'})`,
-        description: 'OWL 2 QL 本体定义网络资源、遥测告警、运维流程类及 rdfs:subClassOf 推理层次，查询 Phase 0 先在此展开子类。',
+        title: isEn ? `Ontology Layer (NORIA-O ${activeVer})` : `本体层 (NORIA-O ${activeVer})`,
+        description: isEn
+          ? 'OWL 2 QL ontology defining network resources, telemetry events, procedural records, and rdfs:subClassOf reasoning hierarchies expanded in Phase 1.'
+          : 'OWL 2 QL 本体定义网络资源、遥测告警、运维流程类及 rdfs:subClassOf 推理层次，查询 Phase 0 先在此展开子类。',
         properties: {
           standard: 'NORIA-O + OTel + PROV-O',
-          active_version: overview?.active_semantic_version ?? 'v1.0',
-          classes: v11 ? '10 类 (含 v1.1 :RdmaGpuSlice)' : '9 类 (3 父类 + 6 子类)',
-          phase: 'Phase 1 · 本体推理',
+          active_version: activeVer,
+          classes: v11
+            ? isEn
+              ? '10 classes (incl. v1.1 :RdmaGpuSlice)'
+              : '10 类 (含 v1.1 :RdmaGpuSlice)'
+            : isEn
+              ? '9 classes (3 super + 6 sub)'
+              : '9 类 (3 父类 + 6 子类)',
+          phase: isEn ? 'Phase 1 · Ontology Reasoning' : 'Phase 1 · 本体推理',
         },
       },
       graph: {
         badge: 'VKG LAYER 2 · VIRTUAL GRAPH',
-        title: '虚拟知识图谱层 (零物化融合)',
-        description: '不复制数据到三元组库；每次查询按需生成 RDF 实体，带双色/三色外环的节点表示同一 IRI 跨多 Schema 实时融合。',
+        title: isEn ? 'Virtual Knowledge Graph (Zero Materialization)' : '虚拟知识图谱层 (零物化融合)',
+        description: isEn
+          ? 'Zero triple-store duplication: RDF entities materialize on demand per query; multi-color outer halos mark shared IRIs fused across schemas.'
+          : '不复制数据到三元组库；每次查询按需生成 RDF 实体，带双色/三色外环的节点表示同一 IRI 跨多 Schema 实时融合。',
         properties: {
           materialization: 'Virtual (On-Demand)',
           ambient_anchors: String(buildAmbientAnchors(overview).length),
-          fusion_ring: 'sources ≥ 2 自动渲染跨源融合外环',
-          phase: 'Phase 4 · 返回结果与持续回流',
+          fusion_ring: isEn
+            ? 'sources >= 2 renders multi-source fusion ring'
+            : 'sources ≥ 2 自动渲染跨源融合外环',
+          phase: isEn ? 'Phase 4 · Fused Results & Stream' : 'Phase 4 · 返回结果与持续回流',
         },
       },
       mapping: {
         badge: 'VKG LAYER 1 · R2RML / OBDA',
         title: isBrowserRuntime
-          ? 'R2RML 映射改写层 (Ontop 预编译 SQL)'
-          : 'R2RML 映射改写层 (Ontop 5.2.1)',
+          ? isEn
+            ? 'R2RML Semantic Mapping (Ontop Precompiled SQL)'
+            : 'R2RML 映射改写层 (Ontop 预编译 SQL)'
+          : isEn
+            ? 'R2RML Semantic Mapping (Ontop 5.2.1)'
+            : 'R2RML 映射改写层 (Ontop 5.2.1)',
         description: isBrowserRuntime
-          ? '通过 Ontop 离线预编译的 R2RML 真实改写 SQL 直接查询本地多 Schema PGlite，并在 SQL 透视窗完整展示原 SPARQL 与 SQL。'
-          : '通过 R2RML TriplesMap 将本体类与关系实时改写为多 Schema PostgreSQL JOIN SQL，并在下方 SQL 透视窗完整展示。',
+          ? isEn
+            ? 'Executes offline Ontop-precompiled R2RML SQL directly against multi-schema PGlite WASM while exposing full SPARQL & SQL lineage.'
+            : '通过 Ontop 离线预编译的 R2RML 真实改写 SQL 直接查询本地多 Schema PGlite，并在 SQL 透视窗完整展示原 SPARQL 与 SQL。'
+          : isEn
+            ? 'Translates ontology classes and relations via R2RML TriplesMaps into federated multi-schema PostgreSQL JOIN SQL on the fly.'
+            : '通过 R2RML TriplesMap 将本体类与关系实时改写为多 Schema PostgreSQL JOIN SQL，并在下方 SQL 透视窗完整展示。',
         properties: {
-          engine: isBrowserRuntime ? BROWSER_QUERY_MODE_LABEL : 'Ontop 5.2.1 (/ontop/reformulate)',
-          mappings: v11 ? 'DeviceMap / LinkMap / EventRecordMap / RdmaGpuSliceMap ...' : 'DeviceMap / LinkMap / ApplicationMap / EventRecordMap ...',
-          phase: 'Phase 2 · 映射改写',
+          engine: isBrowserRuntime
+            ? tNetOps(locale, 'runtime.queryModeBrowser')
+            : 'Ontop 5.2.1 (/ontop/reformulate)',
+          mappings: v11
+            ? 'DeviceMap / LinkMap / EventRecordMap / RdmaGpuSliceMap ...'
+            : 'DeviceMap / LinkMap / ApplicationMap / EventRecordMap ...',
+          phase: isEn ? 'Phase 2 · Semantic Rewriting' : 'Phase 2 · 映射改写',
         },
       },
       data: {
         badge: 'VKG LAYER 0 · DATA SOURCES',
         title: isBrowserRuntime
-          ? '底层物理机房 & 本地多 Schema (PGlite WASM)'
-          : '底层物理机房 & PostgreSQL 多 Schema',
-        description: '底部展示物理 Clos 机房 3D 沙盘，前方三层叠盘柱体代表实时被联邦改写访问的 PostgreSQL Schema 数据源。',
+          ? isEn
+            ? 'Physical Fabric & Local Multi-Schema (PGlite WASM)'
+            : '底层物理机房 & 本地多 Schema (PGlite WASM)'
+          : isEn
+            ? 'Physical Fabric & PostgreSQL Multi-Schema'
+            : '底层物理机房 & PostgreSQL 多 Schema',
+        description: isEn
+          ? 'Bottom plane hosts the 3D Clos fabric; front 3-disc pillars represent isolated PostgreSQL schemas queried live by federated OBDA SQL.'
+          : '底部展示物理 Clos 机房 3D 沙盘，前方三层叠盘柱体代表实时被联邦改写访问的 PostgreSQL Schema 数据源。',
         properties: {
           instance: isBrowserRuntime
             ? 'PGlite WASM (in-browser PostgreSQL)'
             : 'PostgreSQL 16 (127.0.0.1:19203)',
           schemas: v11 ? 'cmdb, telemetry, itsm, ai_fabric' : 'cmdb, telemetry, itsm',
-          phase: 'Phase 3 · 跨 Schema SQL 执行',
+          phase: isEn ? 'Phase 3 · Cross-Schema SQL' : 'Phase 3 · 跨 Schema SQL 执行',
         },
       },
     };
@@ -1204,60 +1308,94 @@ export function describeVkgInfoTarget(
   // target.type === 'class'
   const classMeta: Record<string, { mapping: string; count: string; desc: string }> = {
     ':Resource': {
-      mapping: '抽象父类 (Structural + Functional)',
-      count: String((overview?.devices.length ?? 0) + (overview?.links.length ?? 0) + (overview?.applications.length ?? 0)),
-      desc: 'NORIA-O 顶层资源父类，涵盖网络设备、光链路、业务 SLA 切片及 v1.1 智算 RDMA 切片。',
+      mapping: isEn
+        ? 'Abstract Superclass (Structural + Functional)'
+        : '抽象父类 (Structural + Functional)',
+      count: String(
+        (overview?.devices.length ?? 0) +
+          (overview?.links.length ?? 0) +
+          (overview?.applications.length ?? 0),
+      ),
+      desc: isEn
+        ? 'NORIA-O top-level resource superclass covering network devices, optical links, Tier-1/2 SLA slices, and v1.1 RDMA slices.'
+        : 'NORIA-O 顶层资源父类，涵盖网络设备、光链路、业务 SLA 切片及 v1.1 智算 RDMA 切片。',
     },
     ':DynamicElement': {
-      mapping: '抽象父类 (Dynamic)',
+      mapping: isEn ? 'Abstract Superclass (Dynamic)' : '抽象父类 (Dynamic)',
       count: String(overview?.kpis.total_alarm_count ?? 0),
-      desc: 'NORIA-O 动态遥测父类，聚合 OpenTelemetry 指标异常与级联告警事件。',
+      desc: isEn
+        ? 'NORIA-O dynamic telemetry superclass aggregating OpenTelemetry metric anomalies and cascade alarm events.'
+        : 'NORIA-O 动态遥测父类，聚合 OpenTelemetry 指标异常与级联告警事件。',
     },
     ':ProcedureExecution': {
-      mapping: '抽象父类 (Procedural)',
-      count: String((overview?.change_requests.length ?? 0) + (overview?.trouble_tickets.length ?? 0)),
-      desc: 'NORIA-O 运维流程父类，统一管理变更发布单、P1 故障工单与 PROV-O 审计动作。',
+      mapping: isEn ? 'Abstract Superclass (Procedural)' : '抽象父类 (Procedural)',
+      count: String(
+        (overview?.change_requests.length ?? 0) + (overview?.trouble_tickets.length ?? 0),
+      ),
+      desc: isEn
+        ? 'NORIA-O procedural superclass unifying change requests, P1 trouble tickets, and PROV-O audited operations.'
+        : 'NORIA-O 运维流程父类，统一管理变更发布单、P1 故障工单与 PROV-O 审计动作。',
     },
     ':NetworkDevice': {
       mapping: 'map:DeviceMap -> cmdb.network_devices',
       count: String(overview?.devices.length ?? 12),
-      desc: 'Clos 架构边界网关、400G Spine、Leaf 汇聚交换机与 K8s 计算节点。',
+      desc: isEn
+        ? 'Clos fabric border gateways, 400G Spine switches, Leaf switches, and K8s compute nodes.'
+        : 'Clos 架构边界网关、400G Spine、Leaf 汇聚交换机与 K8s 计算节点。',
     },
     ':NetworkLink': {
       mapping: 'map:LinkMap -> cmdb.network_links',
       count: String(overview?.links.length ?? 15),
-      desc: '400G/100G 光纤互连链路，融合光功率 Rx dBm、丢包率、P99 时延与主备冗余角色。',
+      desc: isEn
+        ? '400G/100G optical fiber interconnects combining Rx dBm, packet loss, P99 latency, and primary/backup roles.'
+        : '400G/100G 光纤互连链路，融合光功率 Rx dBm、丢包率、P99 时延与主备冗余角色。',
     },
     ':Application': {
       mapping: 'map:ApplicationMap -> cmdb.applications',
       count: String(overview?.applications.length ?? 4),
-      desc: 'Tier-1/Tier-2 业务 SLA 切片（支付网关、大模型推理、5G UPF、遥测湖）。',
+      desc: isEn
+        ? 'Tier-1/Tier-2 business SLA slices (Payment Gateway, LLM Inference, 5G UPF, Telemetry Lake).'
+        : 'Tier-1/Tier-2 业务 SLA 切片（支付网关、大模型推理、5G UPF、遥测湖）。',
     },
     ':EventRecord': {
       mapping: 'map:EventRecordMap -> telemetry.event_records',
-      count: `${overview?.kpis.active_alarm_count ?? 0} 活跃 / ${overview?.kpis.total_alarm_count ?? 0} 总计`,
-      desc: '带 OpenTelemetry Trace ID 的级联告警事件记录，支持根因归并溯源。',
+      count: isEn
+        ? `${overview?.kpis.active_alarm_count ?? 0} active / ${overview?.kpis.total_alarm_count ?? 0} total`
+        : `${overview?.kpis.active_alarm_count ?? 0} 活跃 / ${overview?.kpis.total_alarm_count ?? 0} 总计`,
+      desc: isEn
+        ? 'Cascade alarm records stamped with OpenTelemetry Trace IDs supporting single root-cause correlation.'
+        : '带 OpenTelemetry Trace ID 的级联告警事件记录，支持根因归并溯源。',
     },
     ':ChangeRequest': {
       mapping: 'map:ChangeRequestMap -> itsm.change_requests',
       count: String(overview?.change_requests.length ?? 0),
-      desc: 'ITSM 变更发布单，与光模块衰减告警自动关联锁定根因变更 CHG-2026-0412。',
+      desc: isEn
+        ? 'ITSM change requests correlated with optical attenuation alarms to flag suspected root-cause change CHG-2026-0412.'
+        : 'ITSM 变更发布单，与光模块衰减告警自动关联锁定根因变更 CHG-2026-0412。',
     },
     ':TroubleTicket': {
       mapping: 'map:TroubleTicketMap -> itsm.trouble_tickets',
-      count: `${overview?.kpis.open_p1_tickets ?? 0} 未关闭 P1 / ${overview?.trouble_tickets.length ?? 0} 总计`,
-      desc: 'ITSM 故障工单，贯穿受影响业务 SLA、根因光链路与值班 SRE 班组。',
+      count: isEn
+        ? `${overview?.kpis.open_p1_tickets ?? 0} open P1 / ${overview?.trouble_tickets.length ?? 0} total`
+        : `${overview?.kpis.open_p1_tickets ?? 0} 未关闭 P1 / ${overview?.trouble_tickets.length ?? 0} 总计`,
+      desc: isEn
+        ? 'ITSM trouble tickets linking affected Tier-1 SLAs, root-cause optical links, and on-call SRE squads.'
+        : 'ITSM 故障工单，贯穿受影响业务 SLA、根因光链路与值班 SRE 班组。',
     },
     ':RdmaGpuSlice': {
       mapping: 'map:RdmaGpuSliceMap -> ai_fabric.rdma_gpu_slices',
-      count: `${overview?.rdma_slices.length ?? 0} 切片 (${overview?.kpis.rdma_gpu_count ?? 0}×H200)`,
-      desc: 'v1.1 动态本体演化热切新增类，纳管 RoCEv2 无损智算训练切片与 0.010% ECN 零丢包护栏。',
+      count: isEn
+        ? `${overview?.rdma_slices.length ?? 0} slices (${overview?.kpis.rdma_gpu_count ?? 0}×H200)`
+        : `${overview?.rdma_slices.length ?? 0} 切片 (${overview?.kpis.rdma_gpu_count ?? 0}×H200)`,
+      desc: isEn
+        ? 'Class added via v1.1 dynamic ontology hot-switch governing RoCEv2 lossless AI training slices & 0.010% ECN zero-drop guardrail.'
+        : 'v1.1 动态本体演化热切新增类，纳管 RoCEv2 无损智算训练切片与 0.010% ECN 零丢包护栏。',
     },
   };
   const info = classMeta[target.id] ?? {
     mapping: 'NORIA-O Ontology Class',
     count: '—',
-    desc: 'NORIA-O 本体语义类节点。',
+    desc: isEn ? 'NORIA-O ontology semantic class node.' : 'NORIA-O 本体语义类节点。',
   };
   const parent = CLASS_PARENT_MAP[target.id];
 
@@ -1267,7 +1405,7 @@ export function describeVkgInfoTarget(
     description: info.desc,
     properties: {
       iri_class: target.id,
-      subClassOf: parent ?? 'owl:Thing (父类)',
+      subClassOf: parent ?? (isEn ? 'owl:Thing (Root)' : 'owl:Thing (父类)'),
       r2rml_mapping: info.mapping,
       live_instances: info.count,
     },
@@ -1380,6 +1518,79 @@ export interface NetOpsTourDrivers {
   resetToV10Baseline: (actor: string, signal?: AbortSignal) => Promise<OverviewData | null>;
 }
 
+const TOUR_MARKERS: Readonly<Record<string, { zh: string; en: string }>> = {
+  'fw-sense': {
+    zh: '告警风暴根因链路 LNK-SP1-LF1',
+    en: 'Root-Cause Link LNK-SP1-LF1',
+  },
+  'fw-guard': {
+    zh: '实测红线拦截冒险隔离 LNK-SP1-LF1',
+    en: 'Test SHACL Block on Unsafe LNK-SP1-LF1 Isolation',
+  },
+  'fw-act': {
+    zh: '点击高亮按钮执行合规 1→2→3 自愈',
+    en: 'Click Highlighted Button for Compliant 1->2->3 Heal',
+  },
+  'fw-evolve': {
+    zh: '可随时一键撤回并即时刷新 3D 现场',
+    en: 'One-Click Undo with Live 3D Reconciliation',
+  },
+  'rdma-sense': {
+    zh: '东侧新上架智算 RDMA GPU 区',
+    en: 'East-Bay AI Fabric RDMA GPU Zone',
+  },
+  'rdma-reason': {
+    zh: '自动扩展新业务概念 :RdmaGpuSlice',
+    en: 'Auto-Extended Class :RdmaGpuSlice',
+  },
+  'rdma-evolve': {
+    zh: '批准后此处长出紫色智算数据源与 H200 机柜',
+    en: 'Purple AI Fabric Pillar & H200 Racks Emerge Here',
+  },
+  'guard-single-point': {
+    zh: '红线 1：拦截核心支付单点中断风险',
+    en: 'Guardrail 1: Block Payment Single-Point Outage',
+  },
+  'guard-overload': {
+    zh: '红线 2：拦截 101.8% 过载切流',
+    en: 'Guardrail 2: Block 101.8% Overload Reroute',
+  },
+  'guard-heal': {
+    zh: '安全备链 LNK-SP2-LF1 (61.5%)',
+    en: 'Safe Backup Link LNK-SP2-LF1 (61.5%)',
+  },
+  'guard-undo': {
+    zh: '点击右侧一键撤回验证可逆留痕',
+    en: 'Click Undo to Verify Reversible PROV-O Lineage',
+  },
+  'val-data': {
+    zh: '原有运维系统 · 数据不搬家',
+    en: 'Source Systems · Zero Data Movement',
+  },
+  'val-mapping': {
+    zh: '跨系统实时语义翻译',
+    en: 'Live Cross-System Semantic Mapping',
+  },
+  'val-graph': {
+    zh: '告警、变更与业务一张图融合',
+    en: 'Alarms, Changes & Apps Fused in One Graph',
+  },
+  'val-ontology': {
+    zh: '业务规则与安全红线大脑',
+    en: 'Ontology Rules & Guardrail Brain',
+  },
+};
+
+export function getNetOpsTourCameraMarker(
+  _scenarioId: string | null,
+  stepId: string | null,
+  locale: Locale,
+): string | null {
+  if (!stepId) return null;
+  const entry = TOUR_MARKERS[stepId];
+  return entry ? entry[locale] : null;
+}
+
 /**
  * 4 Executive Presentation Tour Scenarios:
  * 1. 数据飞轮与 AI 自愈闭环 (推荐 · 6 步)
@@ -1387,7 +1598,11 @@ export interface NetOpsTourDrivers {
  * 3. 为什么敢把变更权限交给 AI：红线专题 (安全兜底 · 4 步)
  * 4. 零搬家全局指挥：四层直观解构 (商业价值 · 5 步)
  */
-export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourScenario[] {
+export function createNetOpsTourScenarios(
+  drivers: NetOpsTourDrivers,
+  locale: Locale = 'zh',
+): VkgTourScenario[] {
+  const isEn = locale === 'en';
   const faultFocus = getFaultLinkTourFocus();
   const rdmaFocus = getRdmaBayTourFocus();
   const autoInsets = getNetOpsStageInsets(false, { touringBottom: true });
@@ -1399,25 +1614,32 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
     // =========================================================================
     {
       id: 'flywheel-loop',
-      label: '数据飞轮与 AI 自愈',
-      tag: '推荐',
-      summary:
-        '从告警风暴触发、1 秒跨库定根因、红线拦截冒险断链，到合规自愈与全程追溯的完整 5 环业务闭环。',
+      label: isEn ? 'Data Flywheel & AI Self-Heal' : '数据飞轮与 AI 自愈',
+      tag: isEn ? 'Featured' : '推荐',
+      summary: isEn
+        ? 'End-to-end 5-stage closed loop: alarm storm sensing, 1s federated root cause, SHACL redline blocking, compliant healing, and tamper-evident undo.'
+        : '从告警风暴触发、1 秒跨库定根因、红线拦截冒险断链，到合规自愈与全程追溯的完整 5 环业务闭环。',
       steps: [
         {
           id: 'fw-sense',
-          badge: '第 1 环 · 感知触发',
+          badge: isEn ? 'Stage 1 · Sense' : '第 1 环 · 感知触发',
           flywheelStage: 'sense',
-          title: '告警风暴瞬间唤醒 AI Agent',
-          text: '核心 400G 光路突发严重光衰与路由误变更，1 秒内引爆 24 条级联告警并冲击核心支付与大模型推理业务——传统人工跨系统排查常耗时半小时以上。',
-          loadingText: '正在复位业务基线并触发核心光路故障风暴…',
+          title: isEn
+            ? 'Alarm Storm Wakes the AI Operations Agent'
+            : '告警风暴瞬间唤醒 AI Agent',
+          text: isEn
+            ? 'Severe optical attenuation on a 400G core fiber plus a misconfigured BGP change triggers 24 cascade alarms within 1 second, degrading Tier-1 Payment and LLM Inference slices.'
+            : '核心 400G 光路突发严重光衰与路由误变更，1 秒内引爆 24 条级联告警并冲击核心支付与大模型推理业务——传统人工跨系统排查常耗时半小时以上。',
+          loadingText: isEn
+            ? 'Resetting operational baseline and injecting optical fault storm...'
+            : '正在复位业务基线并触发核心光路故障风暴…',
           duration: 9,
           async enter({ signal }) {
             drivers.setInsets(autoInsets);
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 350 },
-              marker: '告警风暴根因链路 LNK-SP1-LF1',
+              marker: getNetOpsTourCameraMarker('flywheel-loop', 'fw-sense', locale) ?? undefined,
             });
 
             const { overview: ov, ticketId, alarmsGenerated } =
@@ -1427,26 +1649,49 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             const degradedApps = ov?.kpis.tier1_degraded ?? 2;
             const worstDbm = ov?.kpis.worst_optical_dbm ?? -16.8;
 
-            return {
+            const project = (loc: Locale) => ({
               agentBanner: {
-                status: 'triggered',
-                text: `AI 运维 Agent 已被唤醒：捕获 ${activeAlarms} 条级联告警与 P1 工单 ${ticketId}，立即启动跨系统定因`,
+                status: 'triggered' as const,
+                text:
+                  loc === 'en'
+                    ? `AI Ops Agent triggered: captured ${activeAlarms} cascade alarms and P1 ticket ${ticketId}; starting cross-system correlation`
+                    : `AI 运维 Agent 已被唤醒：捕获 ${activeAlarms} 条级联告警与 P1 工单 ${ticketId}，立即启动跨系统定因`,
               },
               metrics: [
-                { label: '活跃告警', value: `${activeAlarms} 条`, tone: 'danger' },
-                { label: '受影响核心业务', value: `${degradedApps} 个切片`, tone: 'danger' },
-                { label: '最差光功率', value: `${worstDbm} dBm`, tone: 'warn' },
+                {
+                  label: loc === 'en' ? 'Active Alarms' : '活跃告警',
+                  value: loc === 'en' ? `${activeAlarms}` : `${activeAlarms} 条`,
+                  tone: 'danger' as const,
+                },
+                {
+                  label: loc === 'en' ? 'Impacted Tier-1' : '受影响核心业务',
+                  value: loc === 'en' ? `${degradedApps} slices` : `${degradedApps} 个切片`,
+                  tone: 'danger' as const,
+                },
+                {
+                  label: loc === 'en' ? 'Worst Optical Rx' : '最差光功率',
+                  value: `${worstDbm} dBm`,
+                  tone: 'warn' as const,
+                },
               ],
-            };
+            });
+
+            return { ...project(locale), projectForLocale: project };
           },
         },
         {
           id: 'fw-reason',
-          badge: '第 2 环 · 语义认知',
+          badge: isEn ? 'Stage 2 · Reason' : '第 2 环 · 语义认知',
           flywheelStage: 'reason',
-          title: '数据不搬家，跨三套运维系统 1 秒锁定唯一根因',
-          text: '无需建数仓、不搬动原有资产库/监控库/工单库：AI 通过动态本体实时翻译业务提问，1 秒内将 24 条表面告警收敛为唯一劣化光路与高危变更单。',
-          loadingText: '正在跨资产、监控、工单三套原库实时定位唯一根因…',
+          title: isEn
+            ? 'Zero Data Movement: Pinpoint Single Root Cause Across 3 Schemas'
+            : '数据不搬家，跨三套运维系统 1 秒锁定唯一根因',
+          text: isEn
+            ? 'No warehouse or ETL pipeline needed: the dynamic ontology translates one semantic question across Telemetry, CMDB, and ITSM to converge 24 alarms onto one optical link and change request.'
+            : '无需建数仓、不搬动原有资产库/监控库/工单库：AI 通过动态本体实时翻译业务提问，1 秒内将 24 条表面告警收敛为唯一劣化光路与高危变更单。',
+          loadingText: isEn
+            ? 'Running federated query across Telemetry, CMDB, and ITSM schemas...'
+            : '正在跨资产、监控、工单三套原库实时定位唯一根因…',
           duration: 10,
           async enter({ signal }) {
             drivers.setInsets(autoInsets);
@@ -1460,37 +1705,70 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             const alarmCnt = row?.activeAlarmCount ?? '24';
             const ms = res ? `${res.elapsed_ms} ms` : '< 100 ms';
 
-            return {
+            const project = (loc: Locale) => ({
               agentBanner: {
-                status: 'info',
-                text: `三库联查一步锁定唯一根因：劣化光路 ${linkId} ← 疑似误变更 ${crId}`,
+                status: 'info' as const,
+                text:
+                  loc === 'en'
+                    ? `3-schema join pinpointed single root cause: ${linkId} <- suspected change ${crId}`
+                    : `三库联查一步锁定唯一根因：劣化光路 ${linkId} ← 疑似误变更 ${crId}`,
               },
               metrics: [
-                { label: '跨三库耗时', value: ms, tone: 'ok' },
-                { label: '告警收敛', value: `${alarmCnt} 条 → 1 根因`, tone: 'ok' },
-                { label: '根因变更单', value: crId, tone: 'warn' },
+                {
+                  label: loc === 'en' ? '3-Schema Latency' : '跨三库耗时',
+                  value: ms,
+                  tone: 'ok' as const,
+                },
+                {
+                  label: loc === 'en' ? 'Alarm Reduction' : '告警收敛',
+                  value: loc === 'en' ? `${alarmCnt} -> 1 root` : `${alarmCnt} 条 → 1 根因`,
+                  tone: 'ok' as const,
+                },
+                {
+                  label: loc === 'en' ? 'Suspected Change' : '根因变更单',
+                  value: crId,
+                  tone: 'warn' as const,
+                },
               ],
-            };
+            });
+
+            return { ...project(locale), projectForLocale: project };
           },
         },
         {
           id: 'fw-guard',
-          badge: '第 3 环 · 红线决策 · 互动',
+          badge: isEn ? 'Stage 3 · Guard · Interactive' : '第 3 环 · 红线决策 · 互动',
           flywheelStage: 'guard',
-          title: '安全红线拦截 AI 冒险隔离（零业务中断）',
-          text: '面对故障光路，若直接隔离断链，核心支付网关将失去唯一通道。请点击高亮的「试探违规直接断链」或下方按钮，实测安全红线当场拦截并回滚事务。',
-          loadingText: '正在校准故障演练现场并打开安全红线工作台…',
+          title: isEn
+            ? 'SHACL Guardrail Blocks Risky Isolation (Zero Disruption)'
+            : '安全红线拦截 AI 冒险隔离（零业务中断）',
+          text: isEn
+            ? 'Directly isolating the degraded fiber before rerouting cuts the sole active uplink for the Payment Gateway. Click the highlighted "Probe Unsafe Isolation" button to verify in-transaction SHACL blocking.'
+            : '面对故障光路，若直接隔离断链，核心支付网关将失去唯一通道。请点击高亮的「试探违规直接断链」或下方按钮，实测安全红线当场拦截并回滚事务。',
+          loadingText: isEn
+            ? 'Preparing fault scenario and opening SHACL guardrail workbench...'
+            : '正在校准故障演练现场并打开安全红线工作台…',
           duration: 0,
           targetSelector: '[data-tour-target="action-danger-isolate"]',
-          targetHint: '点击试探危险直接断链，验证安全红线当场拦截回滚',
-          ctaLabel: '试探违规直接断链（触发红线拦截）',
+          targetHint: isEn
+            ? 'Click to probe unsafe direct isolation and verify instant SHACL rollback'
+            : '点击试探危险直接断链，验证安全红线当场拦截回滚',
+          ctaLabel: isEn
+            ? 'Probe Unsafe Isolation (Trigger SHACL Block)'
+            : '试探违规直接断链（触发红线拦截）',
           agentBanner: {
             status: 'info',
-            text: '已高亮右侧「试探违规直接断链」：点击体验 SHACL 护栏在落库前拦截冒险隔离',
+            text: isEn
+              ? 'Highlighted "Probe Unsafe Isolation": click to verify SHACL blocks risky isolation before commit'
+              : '已高亮右侧「试探违规直接断链」：点击体验 SHACL 护栏在落库前拦截冒险隔离',
           },
           metrics: [
-            { label: '目标链路', value: 'LNK-SP1-LF1', tone: 'warn' },
-            { label: '保护红线', value: '核心支付防单点中断', tone: 'danger' },
+            { label: isEn ? 'Target Link' : '目标链路', value: 'LNK-SP1-LF1', tone: 'warn' },
+            {
+              label: isEn ? 'Active Guardrail' : '保护红线',
+              value: isEn ? 'Tier-1 Redundancy' : '核心支付防单点中断',
+              tone: 'danger',
+            },
           ],
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1498,7 +1776,7 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 360 },
-              marker: '实测红线拦截冒险隔离 LNK-SP1-LF1',
+              marker: getNetOpsTourCameraMarker('flywheel-loop', 'fw-guard', locale) ?? undefined,
             });
             await drivers.ensureFaultReady(signal);
           },
@@ -1506,22 +1784,34 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'fw-act',
-          badge: '第 4 环 · 受控执行 · 互动',
+          badge: isEn ? 'Stage 4 · Act · Interactive' : '第 4 环 · 受控执行 · 互动',
           flywheelStage: 'act',
-          title: '合规三步自愈：3D 告警红灯秒变青绿',
-          text: '安全备链 LNK-SP2-LF1 切流后负载仅 61.5%（≤ 85%）。点击高亮的「一键合规三步自愈」或下方快捷按钮，亲眼见证 3D 流量平滑迁移至健康备链、24 条告警全部清零。',
-          loadingText: '正在准备故障链路现场以便演练合规三步自愈…',
+          title: isEn
+            ? 'Compliant 3-Step Self-Heal: 3D Alarms Turn Green'
+            : '合规三步自愈：3D 告警红灯秒变青绿',
+          text: isEn
+            ? 'Backup LNK-SP2-LF1 reaches only 61.5% loading (<= 85%). Click "One-Click Compliant Self-Heal" to watch traffic shift smoothly onto the backup link and clear all 24 cascade alarms.'
+            : '安全备链 LNK-SP2-LF1 切流后负载仅 61.5%（≤ 85%）。点击高亮的「一键合规三步自愈」或下方快捷按钮，亲眼见证 3D 流量平滑迁移至健康备链、24 条告警全部清零。',
+          loadingText: isEn
+            ? 'Preparing fault topology for compliant 3-step self-healing...'
+            : '正在准备故障链路现场以便演练合规三步自愈…',
           duration: 0,
           targetSelector: '[data-tour-target="action-heal-all"]',
-          targetHint: '点击一键执行合规 1→2→3 自愈，看 3D 红灯秒变青绿',
-          ctaLabel: '执行合规三步自愈（1→2→3）',
+          targetHint: isEn
+            ? 'Click to run compliant 1->2->3 self-healing and clear 3D fault alarms'
+            : '点击一键执行合规 1→2→3 自愈，看 3D 红灯秒变青绿',
+          ctaLabel: isEn
+            ? 'Run Compliant Self-Heal (1->2->3)'
+            : '执行合规三步自愈（1→2→3）',
           agentBanner: {
             status: 'info',
-            text: '等待执行合规 1→2→3 自愈：安全切流至 LNK-SP2-LF1 → 隔离故障链 → 回滚误变更',
+            text: isEn
+              ? 'Ready for 1->2->3 self-heal: reroute to LNK-SP2-LF1 -> isolate degraded link -> roll back change'
+              : '等待执行合规 1→2→3 自愈：安全切流至 LNK-SP2-LF1 → 隔离故障链 → 回滚误变更',
           },
           metrics: [
-            { label: '安全备链', value: 'LNK-SP2-LF1', tone: 'ok' },
-            { label: '切流后负载', value: '61.5% ≤ 85%', tone: 'ok' },
+            { label: isEn ? 'Safe Backup' : '安全备链', value: 'LNK-SP2-LF1', tone: 'ok' },
+            { label: isEn ? 'Projected Load' : '切流后负载', value: '61.5% <= 85%', tone: 'ok' },
           ],
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1529,7 +1819,7 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 380 },
-              marker: '点击高亮按钮执行合规 1→2→3 自愈',
+              marker: getNetOpsTourCameraMarker('flywheel-loop', 'fw-act', locale) ?? undefined,
             });
             await drivers.ensureFaultReady(signal);
           },
@@ -1537,18 +1827,28 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'fw-evolve',
-          badge: '第 5 环 · 数据反哺 · 互动',
+          badge: isEn ? 'Stage 5 · Evolve · Interactive' : '第 5 环 · 数据反哺 · 互动',
           flywheelStage: 'evolve',
-          title: '全程防篡改留痕，支持一键撤回并反哺飞轮',
-          text: '右侧「操作追溯」完整记录了红线拦截与合规自愈的每一步。点击高亮的「一键撤回」验证金融级可逆留痕与 3D 现场实时对账，历史哈希链永不篡改。',
-          loadingText: '正在同步最新 PROV-O 操作追溯链…',
+          title: isEn
+            ? 'Tamper-Evident PROV-O Audit & One-Click Undo'
+            : '全程防篡改留痕，支持一键撤回并反哺飞轮',
+          text: isEn
+            ? 'The PROV-O Audit panel logs every SHACL block and self-heal step in a SHA-256 hash chain. Click "Undo" to verify row-version-safe restoration and real-time 3D synchronization.'
+            : '右侧「操作追溯」完整记录了红线拦截与合规自愈的每一步。点击高亮的「一键撤回」验证金融级可逆留痕与 3D 现场实时对账，历史哈希链永不篡改。',
+          loadingText: isEn
+            ? 'Synchronizing latest PROV-O audit hash chain...'
+            : '正在同步最新 PROV-O 操作追溯链…',
           duration: 0,
           targetSelector: '[data-tour-target="action-undo-latest"]',
-          targetHint: '点击一键撤回最新自愈记录，验证可逆留痕与 3D 同步',
-          ctaLabel: '一键撤回最新自愈操作',
+          targetHint: isEn
+            ? 'Click Undo to verify deterministic rollback and live 3D sync'
+            : '点击一键撤回最新自愈记录，验证可逆留痕与 3D 同步',
+          ctaLabel: isEn ? 'Undo Latest Self-Heal Action' : '一键撤回最新自愈操作',
           agentBanner: {
             status: 'evolved',
-            text: '每步动作防篡改上链留痕，可点击高亮「一键撤回」无损复原并追加新溯源记录',
+            text: isEn
+              ? 'Every step is SHA-256 chained; click "Undo" to revert losslessly and append a new PROV-O entry'
+              : '每步动作防篡改上链留痕，可点击高亮「一键撤回」无损复原并追加新溯源记录',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1556,7 +1856,7 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 400 },
-              marker: '可随时一键撤回并即时刷新 3D 现场',
+              marker: getNetOpsTourCameraMarker('flywheel-loop', 'fw-evolve', locale) ?? undefined,
             });
             await drivers.refreshSideChannels({ signal });
           },
@@ -1564,19 +1864,33 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'fw-summary',
-          badge: '闭环达成',
+          badge: isEn ? 'Loop Complete' : '闭环达成',
           flywheelStage: 'evolve',
-          title: '数据飞轮已跑通 1 轮完整自愈闭环',
-          text: '我们用一套不搬数据的动态本体，跑通了「感知触发 → 语义认知 → 红线决策 → 受控执行 → 数据反哺」全链路。点击上方「新业务 10 秒热接入」看智算集群如何秒级纳管！',
+          title: isEn
+            ? 'Data Flywheel Completed 1 Full Self-Healing Loop'
+            : '数据飞轮已跑通 1 轮完整自愈闭环',
+          text: isEn
+            ? 'Without moving data out of source DBs, we completed Sense -> Reason -> Guard -> Act -> Evolve. Switch to Scenario 2 above to see how a new RDMA GPU cluster is onboarded in seconds.'
+            : '我们用一套不搬数据的动态本体，跑通了「感知触发 → 语义认知 → 红线决策 → 受控执行 → 数据反哺」全链路。点击上方「新业务 10 秒热接入」看智算集群如何秒级纳管！',
           duration: 0,
           agentBanner: {
             status: 'evolved',
-            text: '数据飞轮 +1 轮：推荐接着切换上方剧本 2，观看新上线智算 RDMA GPU 集群 10 秒热接入',
+            text: isEn
+              ? 'Flywheel +1 loop: select Scenario 2 above to watch live AI Fabric RDMA GPU onboarding'
+              : '数据飞轮 +1 轮：推荐接着切换上方剧本 2，观看新上线智算 RDMA GPU 集群 10 秒热接入',
           },
           metrics: [
-            { label: '数据搬家成本', value: '0 ETL', tone: 'ok' },
-            { label: 'AI 越权风险', value: '红线兜底', tone: 'ok' },
-            { label: '审计可追溯', value: '100% 留痕', tone: 'ok' },
+            { label: isEn ? 'ETL Cost' : '数据搬家成本', value: '0 ETL', tone: 'ok' },
+            {
+              label: isEn ? 'AI Safety' : 'AI 越权风险',
+              value: isEn ? 'SHACL Guarded' : '红线兜底',
+              tone: 'ok',
+            },
+            {
+              label: isEn ? 'Auditability' : '审计可追溯',
+              value: isEn ? '100% Chained' : '100% 留痕',
+              tone: 'ok',
+            },
           ],
           enter() {
             drivers.setInsets(autoInsets);
@@ -1592,29 +1906,39 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
     // =========================================================================
     {
       id: 'rdma-hot-onboard',
-      label: '新业务 10 秒热接入',
-      tag: '动态本体',
-      summary:
-        '机房新上线智算 RDMA GPU 训练集群时，如何免改代码在 10 秒内自动发现、规则校验并热切纳管。',
+      label: isEn ? '10s Live RDMA Onboarding' : '新业务 10 秒热接入',
+      tag: isEn ? 'Evolution' : '动态本体',
+      summary: isEn
+        ? 'Zero-code onboarding of a newly installed AI Fabric RDMA GPU training cluster via schema discovery, SHACL gate check, and atomic hot-switch.'
+        : '机房新上线智算 RDMA GPU 训练集群时，如何免改代码在 10 秒内自动发现、规则校验并热切纳管。',
       steps: [
         {
           id: 'rdma-sense',
-          badge: '新业务挑战',
+          badge: isEn ? 'New Workload Challenge' : '新业务挑战',
           flywheelStage: 'sense',
-          title: '新上线智算 RDMA GPU 集群：传统对接要数周',
-          text: '机房东侧刚上架一批 512 张 H200 智算训练卡（RoCEv2 无损网络）。传统网管系统遇到新设备与新指标，必须停机改库表、写 ETL 与前端代码，往往耗时数周。',
-          loadingText: '正在将演练基线切回 v1.0 以便完整演示热接入过程…',
+          title: isEn
+            ? 'New AI RDMA GPU Cluster: Legacy Integration Takes Weeks'
+            : '新上线智算 RDMA GPU 集群：传统对接要数周',
+          text: isEn
+            ? '512 H200 training GPUs (RoCEv2 lossless fabric) just arrived in the East Bay. Traditional NMS tools require database migrations, ETL pipelines, and code redeploys taking weeks.'
+            : '机房东侧刚上架一批 512 张 H200 智算训练卡（RoCEv2 无损网络）。传统网管系统遇到新设备与新指标，必须停机改库表、写 ETL 与前端代码，往往耗时数周。',
+          loadingText: isEn
+            ? 'Switching baseline back to v1.0 to demonstrate full live onboarding...'
+            : '正在将演练基线切回 v1.0 以便完整演示热接入过程…',
           duration: 8,
           agentBanner: {
             status: 'info',
-            text: '东侧智算区等待纳管：3 个 H200 训练切片，要求端到端 ECN 丢包率严格 ≤ 0.010%',
+            text: isEn
+              ? 'East-Bay AI racks awaiting onboarding: 3 H200 slices requiring end-to-end ECN drop <= 0.010%'
+              : '东侧智算区等待纳管：3 个 H200 训练切片，要求端到端 ECN 丢包率严格 ≤ 0.010%',
           },
           async enter({ signal }) {
             drivers.setInsets(autoInsets);
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...rdmaFocus, distance: 420 },
-              marker: '东侧新上架智算 RDMA GPU 区',
+              marker:
+                getNetOpsTourCameraMarker('rdma-hot-onboard', 'rdma-sense', locale) ?? undefined,
             });
             if (drivers.getCurrentOverview()?.active_semantic_version === 'v1.1') {
               await drivers.resetToV10Baseline('tour-rdma@netops', signal);
@@ -1623,18 +1947,25 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'rdma-reason',
-          badge: '自动发现与校验',
+          badge: isEn ? 'Auto-Discovery & Validation' : '自动发现与校验',
           flywheelStage: 'reason',
-          title: 'AI 自动识别新业务表结构与零丢包规则',
-          text: '新业务表刚接入数据库，系统自动探测表结构与外键关系，即时生成 v1.1 语义扩展包与 0.010% 零丢包红线规则，并自动完成正反样例双重校验。',
-          loadingText: '正在接入智算 GPU 业务表并自动识别字段与校验规则…',
+          title: isEn
+            ? 'AI Auto-Discovers Schema Columns & Zero-Drop Rules'
+            : 'AI 自动识别新业务表结构与零丢包规则',
+          text: isEn
+            ? 'As soon as the new schema lands, introspection discovers columns and foreign keys, generating the v1.1 semantic extension and 0.010% ECN zero-drop guardrail with dual sample validation.'
+            : '新业务表刚接入数据库，系统自动探测表结构与外键关系，即时生成 v1.1 语义扩展包与 0.010% 零丢包红线规则，并自动完成正反样例双重校验。',
+          loadingText: isEn
+            ? 'Onboarding ai_fabric table and running schema introspection & SHACL gate...'
+            : '正在接入智算 GPU 业务表并自动识别字段与校验规则…',
           duration: 9,
           async enter({ signal }) {
             drivers.setInsets(autoInsets);
             drivers.setViewWithoutFly('layers');
             drivers.tourCamera({
               layer: 'ontology',
-              marker: '自动扩展新业务概念 :RdmaGpuSlice',
+              marker:
+                getNetOpsTourCameraMarker('rdma-hot-onboard', 'rdma-reason', locale) ?? undefined,
             });
 
             await api.evolutionOnboardSource(signal);
@@ -1642,41 +1973,78 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             await drivers.refreshOverview({ signal });
             await drivers.refreshSideChannels({ signal });
 
-            return {
+            const colsCount = disc.discovery.columns.length;
+            const ontopOk = disc.ontop_validate.valid;
+            const shaclOk = disc.pyshacl_sample_validate.passed;
+
+            const project = (loc: Locale) => ({
               agentBanner: {
-                status: 'evolved',
-                text: `AI 自动识别 ${disc.discovery.columns.length} 个新业务字段与外键关联，v1.1 候选规则校验全部通过`,
+                status: 'evolved' as const,
+                text:
+                  loc === 'en'
+                    ? `Introspected ${colsCount} new columns & foreign keys; v1.1 semantic and zero-drop SHACL checks passed`
+                    : `AI 自动识别 ${colsCount} 个新业务字段与外键关联，v1.1 候选规则校验全部通过`,
               },
               metrics: [
-                { label: '发现字段', value: `${disc.discovery.columns.length} 列`, tone: 'ok' },
                 {
-                  label: '语义校验',
-                  value: disc.ontop_validate.valid ? '通过 ✓' : '失败',
-                  tone: disc.ontop_validate.valid ? 'ok' : 'danger',
+                  label: loc === 'en' ? 'Discovered Cols' : '发现字段',
+                  value: loc === 'en' ? `${colsCount} cols` : `${colsCount} 列`,
+                  tone: 'ok' as const,
                 },
                 {
-                  label: '红线样例',
-                  value: disc.pyshacl_sample_validate.passed ? '通过 ✓' : '失败',
-                  tone: disc.pyshacl_sample_validate.passed ? 'ok' : 'danger',
+                  label: loc === 'en' ? 'Semantic Check' : '语义校验',
+                  value: ontopOk
+                    ? loc === 'en'
+                      ? 'PASS ✓'
+                      : '通过 ✓'
+                    : loc === 'en'
+                      ? 'FAIL'
+                      : '失败',
+                  tone: ontopOk ? ('ok' as const) : ('danger' as const),
+                },
+                {
+                  label: loc === 'en' ? 'SHACL Samples' : '红线样例',
+                  value: shaclOk
+                    ? loc === 'en'
+                      ? 'PASS ✓'
+                      : '通过 ✓'
+                    : loc === 'en'
+                      ? 'FAIL'
+                      : '失败',
+                  tone: shaclOk ? ('ok' as const) : ('danger' as const),
                 },
               ],
-            };
+            });
+
+            return { ...project(locale), projectForLocale: project };
           },
         },
         {
           id: 'rdma-evolve',
-          badge: '零停机热切 · 互动',
+          badge: isEn ? 'Zero-Downtime Switch · Interactive' : '零停机热切 · 互动',
           flywheelStage: 'evolve',
-          title: '一键批准热切 v1.1：原业务库继续服务',
-          text: '点击高亮的「批准上线 v1.1」或下方按钮：原业务库持续在线不受影响，约 10 秒完成查询层切换，3D 舞台将实时浮现紫色智算数据源柱体与东侧 512×H200 GPU 机柜阵列！',
-          loadingText: '正在确认 v1.1 候选规则包就绪状态…',
+          title: isEn
+            ? 'Approve Hot-Switch v1.1: Source DBs Stay Online'
+            : '一键批准热切 v1.1：原业务库继续服务',
+          text: isEn
+            ? 'Click "Approve Hot-Switch v1.1": operational DBs keep serving uninterrupted while the query catalog switches atomically, materializing the purple AI Fabric pillar and 512xH200 GPU racks in 3D!'
+            : '点击高亮的「批准上线 v1.1」或下方按钮：原业务库持续在线不受影响，约 10 秒完成查询层切换，3D 舞台将实时浮现紫色智算数据源柱体与东侧 512×H200 GPU 机柜阵列！',
+          loadingText: isEn
+            ? 'Verifying v1.1 candidate bundle readiness...'
+            : '正在确认 v1.1 候选规则包就绪状态…',
           duration: 0,
           targetSelector: '[data-tour-target="action-evolve-apply"]',
-          targetHint: '点击批准热切 v1.1（原业务库继续服务，约 10 秒生效）',
-          ctaLabel: '批准上线 v1.1（热切智算本体）',
+          targetHint: isEn
+            ? 'Click to hot-switch v1.1 with zero downtime to source databases'
+            : '点击批准热切 v1.1（原业务库继续服务，约 10 秒生效）',
+          ctaLabel: isEn
+            ? 'Approve Hot-Switch v1.1 (Onboard AI Fabric)'
+            : '批准上线 v1.1（热切智算本体）',
           agentBanner: {
             status: 'evolved',
-            text: '点击高亮「批准上线 v1.1」观察紫色智算数据源柱体与东侧 H200 机柜实时显现',
+            text: isEn
+              ? 'Click "Approve Hot-Switch v1.1" to illuminate the purple AI Fabric pillar & East-Bay H200 racks'
+              : '点击高亮「批准上线 v1.1」观察紫色智算数据源柱体与东侧 H200 机柜实时显现',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1684,7 +2052,8 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('layers');
             drivers.tourCamera({
               layer: 'data',
-              marker: '批准后此处长出紫色智算数据源与 H200 机柜',
+              marker:
+                getNetOpsTourCameraMarker('rdma-hot-onboard', 'rdma-evolve', locale) ?? undefined,
             });
             await drivers.ensureV11CandidateReady(signal);
           },
@@ -1693,18 +2062,30 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'rdma-act',
-          badge: '新算力纳管闭环 · 互动',
+          badge: isEn ? 'AI GPU Closed Loop · Interactive' : '新算力纳管闭环 · 互动',
           flywheelStage: 'act',
-          title: '新算力集群立刻纳入 AI 零丢包护航闭环',
-          text: '已切至右侧「业务洞察」：点击高亮的「[新业务] 智算 RDMA GPU 训练切片保障状态」，实跑跨智算库与原有光网的实时联合查询，验证 512×H200 零丢包护航闭环。',
-          loadingText: '正在刷新 v1.1 解锁的智算联合查询列表…',
+          title: isEn
+            ? 'New GPU Cluster Protected by Zero-Drop Guardrail'
+            : '新算力集群立刻纳入 AI 零丢包护航闭环',
+          text: isEn
+            ? 'Switched to VKG Insights: click the highlighted "[New] AI Fabric RDMA GPU Training Slice Protection" query to join the 512xH200 racks with existing optical uplinks in 3D.'
+            : '已切至右侧「业务洞察」：点击高亮的「[新业务] 智算 RDMA GPU 训练切片保障状态」，实跑跨智算库与原有光网的实时联合查询，验证 512×H200 零丢包护航闭环。',
+          loadingText: isEn
+            ? 'Refreshing v1.1 federated preset queries...'
+            : '正在刷新 v1.1 解锁的智算联合查询列表…',
           duration: 0,
           targetSelector: '[data-tour-target="preset-v11-rdma-gpu-slices"]',
-          targetHint: '点击实跑 512×H200 与光纤拓扑的跨库零丢包联查',
-          ctaLabel: '实跑 512×H200 零丢包跨库联查',
+          targetHint: isEn
+            ? 'Click to run live federated query across 512xH200 & optical topology'
+            : '点击实跑 512×H200 与光纤拓扑的跨库零丢包联查',
+          ctaLabel: isEn
+            ? 'Run 512xH200 Zero-Drop Federated Query'
+            : '实跑 512×H200 零丢包跨库联查',
           agentBanner: {
             status: 'info',
-            text: '点击高亮新业务查询按钮，在 3D 分层舞台实时展示智算 GPU 与光纤拓扑融合流向',
+            text: isEn
+              ? 'Click the highlighted v1.1 query to animate 3D lineage between RDMA GPUs and optical uplinks'
+              : '点击高亮新业务查询按钮，在 3D 分层舞台实时展示智算 GPU 与光纤拓扑融合流向',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1724,25 +2105,38 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
     // =========================================================================
     {
       id: 'ai-safety-guardrails',
-      label: 'AI 安全红线专题',
-      tag: '安全兜底',
-      summary:
-        '直击管理层最关心的安全问题：双红线实测拦截单点中断与 101.8% 过载切流，并验证全程可撤回。',
+      label: isEn ? 'AI Safety Guardrails' : 'AI 安全红线专题',
+      tag: isEn ? 'Safety' : '安全兜底',
+      summary: isEn
+        ? 'Hands-on executive proof of why AI change automation is safe: dual SHACL redline blocks plus one-click deterministic undo.'
+        : '直击管理层最关心的安全问题：双红线实测拦截单点中断与 101.8% 过载切流，并验证全程可撤回。',
       steps: [
         {
           id: 'guard-single-point',
-          badge: '红线 1 · 防单点中断 · 互动',
+          badge: isEn ? 'Redline 1 · Redundancy · Interactive' : '红线 1 · 防单点中断 · 互动',
           flywheelStage: 'guard',
-          title: '红线 1：严禁切掉核心业务的最后一条活路',
-          text: '如果 AI 盲目直接隔离故障链路，核心支付网关将瞬间断网。点击高亮的「试探违规直接断链」，验证系统在数据库事务提交前当场拦截并回滚，业务零中断。',
-          loadingText: '正在复位演练现场并注入故障风暴以便实测红线 1…',
+          title: isEn
+            ? 'Redline 1: Never Cut the Sole Active Tier-1 Path'
+            : '红线 1：严禁切掉核心业务的最后一条活路',
+          text: isEn
+            ? 'Blindly isolating the faulted link leaves the Payment Gateway with zero active uplinks. Click "Probe Unsafe Isolation" to see SHACL block and roll back the database transaction before commit.'
+            : '如果 AI 盲目直接隔离故障链路，核心支付网关将瞬间断网。点击高亮的「试探违规直接断链」，验证系统在数据库事务提交前当场拦截并回滚，业务零中断。',
+          loadingText: isEn
+            ? 'Resetting demo and injecting fault storm for Redline 1 probe...'
+            : '正在复位演练现场并注入故障风暴以便实测红线 1…',
           duration: 0,
           targetSelector: '[data-tour-target="action-danger-isolate"]',
-          targetHint: '点击试探直接断链，验证防单点中断红线拦截',
-          ctaLabel: '实测红线 1：试探违规直接断链',
+          targetHint: isEn
+            ? 'Click to probe unsafe isolation and verify Tier-1 redundancy block'
+            : '点击试探直接断链，验证防单点中断红线拦截',
+          ctaLabel: isEn
+            ? 'Test Redline 1: Probe Unsafe Isolation'
+            : '实测红线 1：试探违规直接断链',
           agentBanner: {
             status: 'info',
-            text: '已准备故障现场：点击高亮「试探违规直接断链」实测单点中断红线拦截回滚',
+            text: isEn
+              ? 'Fault scene ready: click "Probe Unsafe Isolation" to test single-point outage protection'
+              : '已准备故障现场：点击高亮「试探违规直接断链」实测单点中断红线拦截回滚',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1750,7 +2144,9 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 350 },
-              marker: '红线 1：拦截核心支付单点中断风险',
+              marker:
+                getNetOpsTourCameraMarker('ai-safety-guardrails', 'guard-single-point', locale) ??
+                undefined,
             });
             await drivers.resetToV10AndInjectFault('tour-guard@netops', signal);
           },
@@ -1758,18 +2154,30 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'guard-overload',
-          badge: '红线 2 · 防过载雪崩 · 互动',
+          badge: isEn ? 'Redline 2 · Capacity · Interactive' : '红线 2 · 防过载雪崩 · 互动',
           flywheelStage: 'guard',
-          title: '红线 2：拦截盲目切流至过载备链（101.8% 爆仓）',
-          text: '即便 AI 想到先切流，若错选已达 58.6% 的高负载备链 LNK-SP2-LF2，切流后预计飙升至 101.8% 引发雪崩。点击高亮按钮实测 >85% 容量红线精准拦停！',
-          loadingText: '正在核对故障现场并高亮过载切流试探按钮…',
+          title: isEn
+            ? 'Redline 2: Block Blind Reroute to Overloaded Backup (101.8%)'
+            : '红线 2：拦截盲目切流至过载备链（101.8% 爆仓）',
+          text: isEn
+            ? 'Even if AI tries rerouting first, picking busy backup LNK-SP2-LF2 (58.6%) pushes projected load to 101.8%. Click the highlighted button to watch the <=85% SHACL ceiling reject it.'
+            : '即便 AI 想到先切流，若错选已达 58.6% 的高负载备链 LNK-SP2-LF2，切流后预计飙升至 101.8% 引发雪崩。点击高亮按钮实测 >85% 容量红线精准拦停！',
+          loadingText: isEn
+            ? 'Verifying fault state and highlighting overload reroute probe...'
+            : '正在核对故障现场并高亮过载切流试探按钮…',
           duration: 0,
           targetSelector: '[data-tour-target="action-danger-reroute"]',
-          targetHint: '点击试探切往 58.6% 高载备链，验证 >85% 容量红线拦截',
-          ctaLabel: '实测红线 2：试探违规过载切流 (101.8%)',
+          targetHint: isEn
+            ? 'Click to test reroute onto 58.6% busy link and trigger >85% block'
+            : '点击试探切往 58.6% 高载备链，验证 >85% 容量红线拦截',
+          ctaLabel: isEn
+            ? 'Test Redline 2: Probe Overload Reroute (101.8%)'
+            : '实测红线 2：试探违规过载切流 (101.8%)',
           agentBanner: {
             status: 'info',
-            text: '点击高亮「试探违规过载切流」：实测预计负载 101.8% 触发容量红线并回滚事务',
+            text: isEn
+              ? 'Click "Probe Overload Reroute": projected 101.8% utilization triggers SHACL rollback'
+              : '点击高亮「试探违规过载切流」：实测预计负载 101.8% 触发容量红线并回滚事务',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1777,7 +2185,9 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 420 },
-              marker: '红线 2：拦截 101.8% 过载切流',
+              marker:
+                getNetOpsTourCameraMarker('ai-safety-guardrails', 'guard-overload', locale) ??
+                undefined,
             });
             await drivers.ensureFaultReady(signal);
           },
@@ -1785,18 +2195,28 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'guard-heal',
-          badge: '合规自愈 · 互动',
+          badge: isEn ? 'Compliant Self-Heal · Interactive' : '合规自愈 · 互动',
           flywheelStage: 'act',
-          title: '只有通过全部红线的合规方案才允许执行',
-          text: '对比之下，健康备链 LNK-SP2-LF1 切流后负载仅 61.5%（≤ 85%）。点击高亮的「一键合规三步自愈」，观察红线自动放行、3D 告警红灯瞬间转青绿。',
-          loadingText: '正在核对故障现场准备合规三步自愈…',
+          title: isEn
+            ? 'Only Plans Passing All Guardrails Execute'
+            : '只有通过全部红线的合规方案才允许执行',
+          text: isEn
+            ? 'Healthy backup LNK-SP2-LF1 reaches only 61.5% (<= 85%). Click "One-Click Compliant Self-Heal" to watch SHACL approve execution and turn 3D alarms green.'
+            : '对比之下，健康备链 LNK-SP2-LF1 切流后负载仅 61.5%（≤ 85%）。点击高亮的「一键合规三步自愈」，观察红线自动放行、3D 告警红灯瞬间转青绿。',
+          loadingText: isEn
+            ? 'Preparing fault scene for compliant 3-step self-healing...'
+            : '正在核对故障现场准备合规三步自愈…',
           duration: 0,
           targetSelector: '[data-tour-target="action-heal-all"]',
-          targetHint: '点击合规 1→2→3 自愈，体验违规必拦、合规秒放',
-          ctaLabel: '执行合规三步自愈（1→2→3）',
+          targetHint: isEn
+            ? 'Click compliant 1->2->3 self-heal: unsafe blocked, compliant passes'
+            : '点击合规 1→2→3 自愈，体验违规必拦、合规秒放',
+          ctaLabel: isEn ? 'Run Compliant Self-Heal (1->2->3)' : '执行合规三步自愈（1→2→3）',
           agentBanner: {
             status: 'info',
-            text: '点击高亮按钮体验「违规必拦、合规秒放」的受控 AI 自愈闭环',
+            text: isEn
+              ? 'Click to execute compliant self-healing: strict guardrails block violations and commit safe plans'
+              : '点击高亮按钮体验「违规必拦、合规秒放」的受控 AI 自愈闭环',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1804,7 +2224,9 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 380 },
-              marker: '安全备链 LNK-SP2-LF1 (61.5%)',
+              marker:
+                getNetOpsTourCameraMarker('ai-safety-guardrails', 'guard-heal', locale) ??
+                undefined,
             });
             await drivers.ensureFaultReady(signal);
           },
@@ -1812,18 +2234,28 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
         },
         {
           id: 'guard-undo',
-          badge: '一键撤回 · 互动',
+          badge: isEn ? 'One-Click Undo · Interactive' : '一键撤回 · 互动',
           flywheelStage: 'evolve',
-          title: '每步变更均可一键撤回、历史永不篡改',
-          text: '已切至右侧「操作追溯」：所有红线拦截与放行记录均带防篡改指纹。点击高亮的「一键撤回」验证秒级回退与 3D 现场同步，彻底打消权限下放顾虑。',
-          loadingText: '正在同步最新 PROV-O 操作追溯记录…',
+          title: isEn
+            ? 'Every Change Is Reversible & Append-Only Audited'
+            : '每步变更均可一键撤回、历史永不篡改',
+          text: isEn
+            ? 'Inside PROV-O Audit, every guardrail verdict and committed operation carries a SHA-256 fingerprint. Click "Undo" to verify instant row-version-safe rollback and 3D synchronization.'
+            : '已切至右侧「操作追溯」：所有红线拦截与放行记录均带防篡改指纹。点击高亮的「一键撤回」验证秒级回退与 3D 现场同步，彻底打消权限下放顾虑。',
+          loadingText: isEn
+            ? 'Syncing latest PROV-O audit records...'
+            : '正在同步最新 PROV-O 操作追溯记录…',
           duration: 0,
           targetSelector: '[data-tour-target="action-undo-latest"]',
-          targetHint: '点击一键撤回最新自愈操作，验证金融级可逆审计',
-          ctaLabel: '一键撤回最新自愈操作',
+          targetHint: isEn
+            ? 'Click Undo to verify deterministic audit rollback'
+            : '点击一键撤回最新自愈操作，验证金融级可逆审计',
+          ctaLabel: isEn ? 'Undo Latest Self-Heal Action' : '一键撤回最新自愈操作',
           agentBanner: {
             status: 'evolved',
-            text: '支持随时一键撤回已执行操作，撤回动作同样作为新记录留痕，满足金融级合规审计',
+            text: isEn
+              ? 'Supports deterministic one-click undo; undo actions append new signed PROV-O records'
+              : '支持随时一键撤回已执行操作，撤回动作同样作为新记录留痕，满足金融级合规审计',
           },
           async enter({ signal }) {
             drivers.setInsets(interactiveInsets);
@@ -1831,7 +2263,9 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('physical');
             drivers.tourCamera({
               focus: { ...faultFocus, distance: 400 },
-              marker: '点击右侧一键撤回验证可逆留痕',
+              marker:
+                getNetOpsTourCameraMarker('ai-safety-guardrails', 'guard-undo', locale) ??
+                undefined,
             });
             await drivers.refreshSideChannels({ signal });
           },
@@ -1845,18 +2279,25 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
     // =========================================================================
     {
       id: 'zero-copy-layers',
-      label: '零搬家四层解构',
-      tag: '商业价值',
-      summary:
-        '用纯大白话拆解四层架构，看懂为什么无需漫长 ETL 数仓建设即可实现跨系统全局智能指挥。',
+      label: isEn ? 'Zero-Copy 4-Layer VKG' : '零搬家四层解构',
+      tag: isEn ? 'Architecture' : '商业价值',
+      summary: isEn
+        ? 'Plain-language breakdown of the 4-layer VKG architecture showing how federated intelligence works without lengthy ETL warehouses.'
+        : '用纯大白话拆解四层架构，看懂为什么无需漫长 ETL 数仓建设即可实现跨系统全局智能指挥。',
       steps: [
         {
           id: 'val-overview',
-          badge: '全局价值',
+          badge: isEn ? 'Business Value' : '全局价值',
           flywheelStage: 'reason',
-          title: '为什么不需要再花半年建“大一统数据中台”？',
-          text: '传统方案要把资产、监控、工单全量拷贝进新库，项目周期长、数据永远延迟。动态本体直接在原有数据库上方叠加一层语义大脑，提问即直连现网数据。',
-          loadingText: '正在展开四层全局指挥架构并触发实时跨库演示…',
+          title: isEn
+            ? 'Why Skip Building a 6-Month Monolithic Data Warehouse?'
+            : '为什么不需要再花半年建“大一统数据中台”？',
+          text: isEn
+            ? 'Traditional data lakes duplicate CMDB, Telemetry, and ITSM tables into slow ETL batches. A Dynamic Ontology overlays a semantic brain directly over live source schemas.'
+            : '传统方案要把资产、监控、工单全量拷贝进新库，项目周期长、数据永远延迟。动态本体直接在原有数据库上方叠加一层语义大脑，提问即直连现网数据。',
+          loadingText: isEn
+            ? 'Expanding 4-layer VKG architecture and running live cross-schema query...'
+            : '正在展开四层全局指挥架构并触发实时跨库演示…',
           duration: 8,
           async enter({ signal }) {
             drivers.setInsets(autoInsets);
@@ -1866,75 +2307,101 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             if (!res || res.row_count === 0) {
               await drivers.runPresetQuery('tier1-sla-blast-radius', signal);
             }
-            return {
+            const project = (loc: Locale) => ({
               agentBanner: {
-                status: 'info',
-                text: '零搬家、零拷贝、实时鲜活：从下到上四层各司其职，1 分钟看懂核心架构价值',
+                status: 'info' as const,
+                text:
+                  loc === 'en'
+                    ? 'Zero ETL, zero data movement, live freshness: inspect the 4 layers from bottom to top'
+                    : '零搬家、零拷贝、实时鲜活：从下到上四层各司其职，1 分钟看懂核心架构价值',
               },
-            };
+            });
+            return { ...project(locale), projectForLocale: project };
           },
         },
         {
           id: 'val-data',
-          badge: '第 1 层 · 原有系统',
+          badge: isEn ? 'Layer 1 · Source Systems' : '第 1 层 · 原有系统',
           flywheelStage: 'sense',
-          title: '第 1 层：原有运维系统原地不动，保护历史投资',
-          text: '前排每座发光柱体代表企业已有的一套数据库（资产库、监控库、工单库）。既不需要改造老系统，也不需要复制数据，只读直连确保绝对安全。',
+          title: isEn
+            ? 'Layer 1: Existing Systems Stay Put, Protecting Past Investments'
+            : '第 1 层：原有运维系统原地不动，保护历史投资',
+          text: isEn
+            ? 'Each glowing front pillar represents an existing operational schema (CMDB, Telemetry, ITSM). Zero schema rewrites, zero bulk data duplication—just safe read-only SQL access.'
+            : '前排每座发光柱体代表企业已有的一套数据库（资产库、监控库、工单库）。既不需要改造老系统，也不需要复制数据，只读直连确保绝对安全。',
           duration: 8,
           enter() {
             drivers.setInsets(autoInsets);
             drivers.setViewWithoutFly('layers');
             drivers.tourCamera({
               layer: 'data',
-              marker: '原有运维系统 · 数据不搬家',
+              marker: getNetOpsTourCameraMarker('zero-copy-layers', 'val-data', locale) ?? undefined,
             });
           },
         },
         {
           id: 'val-mapping',
-          badge: '第 2 层 · 语义翻译',
+          badge: isEn ? 'Layer 2 · Semantic Mapping' : '第 2 层 · 语义翻译',
           flywheelStage: 'reason',
-          title: '第 2 层：跨系统实时翻译，消灭“口径不一致”',
-          text: '不同系统的表名、字段名五花八门。语义翻译层充当“同声传译”，每次提问自动把业务语言翻译为各库精准语句，并把同一台设备与光路精准对齐。',
+          title: isEn
+            ? 'Layer 2: Live Cross-System Translation Eliminates Silo Jargon'
+            : '第 2 层：跨系统实时翻译，消灭“口径不一致”',
+          text: isEn
+            ? 'Every system names tables and IDs differently. The R2RML mapping layer acts as a live interpreter, translating semantic queries into native SQL and aligning shared device and link IRIs.'
+            : '不同系统的表名、字段名五花八门。语义翻译层充当“同声传译”，每次提问自动把业务语言翻译为各库精准语句，并把同一台设备与光路精准对齐。',
           duration: 8,
           enter() {
             drivers.setInsets(autoInsets);
             drivers.setViewWithoutFly('layers');
             drivers.tourCamera({
               layer: 'mapping',
-              marker: '跨系统实时语义翻译',
+              marker:
+                getNetOpsTourCameraMarker('zero-copy-layers', 'val-mapping', locale) ?? undefined,
             });
           },
         },
         {
           id: 'val-graph',
-          badge: '第 3 层 · 业务一张图',
+          badge: isEn ? 'Layer 3 · Virtual Graph' : '第 3 层 · 业务一张图',
           flywheelStage: 'act',
-          title: '第 3 层：按需拼出“虚拟业务一张图”',
-          text: '带双色/三色外环的节点代表跨多套系统实时拼合出的完整画像：一条光路同时关联了设备拓扑、光衰告警、疑似变更与受影响支付业务，粒子回流清晰呈现数据去向。',
+          title: isEn
+            ? 'Layer 3: Assemble a Virtual Knowledge Graph on Demand'
+            : '第 3 层：按需拼出“虚拟业务一张图”',
+          text: isEn
+            ? 'Nodes with multi-color halos fuse facts across schemas on the fly: one optical link joins hardware inventory, optical alarms, change tickets, and Tier-1 Payment impact in one graph.'
+            : '带双色/三色外环的节点代表跨多套系统实时拼合出的完整画像：一条光路同时关联了设备拓扑、光衰告警、疑似变更与受影响支付业务，粒子回流清晰呈现数据去向。',
           duration: 9,
           enter() {
             drivers.setInsets(autoInsets);
             drivers.setViewWithoutFly('layers');
             drivers.tourCamera({
               layer: 'graph',
-              marker: '告警、变更与业务一张图融合',
+              marker:
+                getNetOpsTourCameraMarker('zero-copy-layers', 'val-graph', locale) ?? undefined,
             });
           },
         },
         {
           id: 'val-ontology',
-          badge: '第 4 层 · 规则大脑 · 互动',
+          badge: isEn ? 'Layer 4 · Ontology Brain · Interactive' : '第 4 层 · 规则大脑 · 互动',
           flywheelStage: 'evolve',
-          title: '第 4 层：统一业务规则大脑，一键跨库实测联动',
-          text: '顶层定义了清晰的业务概念、上下级关系与安全红线。点击右侧高亮的「故障光路波及了哪些核心业务？」，亲眼看四层粒子从规则大脑一路穿透到原库并实时回流！',
+          title: isEn
+            ? 'Layer 4: Unified Ontology Brain Driving Cross-System Queries'
+            : '第 4 层：统一业务规则大脑，一键跨库实测联动',
+          text: isEn
+            ? 'The top ontology defines concepts, hierarchies, and SHACL safety rules. Click "Which Tier-1 business slices are impacted by the fault link?" to watch particles stream across all 4 layers.'
+            : '顶层定义了清晰的业务概念、上下级关系与安全红线。点击右侧高亮的「故障光路波及了哪些核心业务？」，亲眼看四层粒子从规则大脑一路穿透到原库并实时回流！',
           duration: 0,
           targetSelector: '[data-tour-target="preset-tier1-sla-blast-radius"]',
-          targetHint: '点击实跑跨库业务影响面联查，观看四层粒子联动',
-          ctaLabel: '实跑跨库业务影响面联查',
+          targetHint: isEn
+            ? 'Click to run live SLA blast-radius query across the 4-layer VKG'
+            : '点击实跑跨库业务影响面联查，观看四层粒子联动',
+          ctaLabel: isEn ? 'Run Cross-Schema SLA Blast Query' : '实跑跨库业务影响面联查',
           agentBanner: {
             status: 'evolved',
-            text: '点击高亮业务提问按钮，零搬家实时跨库返回核心业务 SLA 影响面',
+            text: isEn
+              ? 'Click the highlighted business question to return live Tier-1 SLA blast radius with zero ETL'
+              : '点击高亮业务提问按钮，零搬家实时跨库返回核心业务 SLA 影响面',
           },
           enter() {
             drivers.setInsets(interactiveInsets);
@@ -1942,7 +2409,8 @@ export function createNetOpsTourScenarios(drivers: NetOpsTourDrivers): VkgTourSc
             drivers.setViewWithoutFly('layers');
             drivers.tourCamera({
               layer: 'ontology',
-              marker: '业务规则与安全红线大脑',
+              marker:
+                getNetOpsTourCameraMarker('zero-copy-layers', 'val-ontology', locale) ?? undefined,
             });
           },
           autoAction: (ctx) => drivers.executeQuerySlaBlast(ctx),

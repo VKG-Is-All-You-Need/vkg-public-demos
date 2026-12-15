@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useLocale } from '../i18n/useLocale';
 import type { MetricSample } from '../types';
 
 interface Props {
@@ -7,7 +8,9 @@ interface Props {
 }
 
 export function MetricWaveform({ samples, title }: Props) {
+  const { t } = useLocale();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const emptyText = t('stage.waveformEmpty');
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -40,7 +43,7 @@ export function MetricWaveform({ samples, title }: Props) {
     if (samples.length < 2) {
       ctx.fillStyle = '#8b949e';
       ctx.font = '11px monospace';
-      ctx.fillText('暂无该节点历史遥测采样', 12, height / 2);
+      ctx.fillText(emptyText, 12, height / 2);
       return;
     }
 
@@ -85,7 +88,7 @@ export function MetricWaveform({ samples, title }: Props) {
     ctx.fillText(`Rx ${latest.optical_rx_dbm.toFixed(1)}dBm`, 96, height - 4);
     ctx.fillStyle = '#f05a5b';
     ctx.fillText(`P99 ${latest.p99_latency_ms.toFixed(1)}ms`, 192, height - 4);
-  }, [samples, title]);
+  }, [samples, title, emptyText]);
 
   return <canvas ref={canvasRef} className="waveform-canvas" />;
 }

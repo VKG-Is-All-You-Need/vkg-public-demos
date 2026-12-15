@@ -198,6 +198,7 @@ export interface ShaclViolation {
   source_shape: string | null;
   severity: string;
   message: string;
+  rule_code?: string;
 }
 
 export interface ShaclReport {
@@ -217,6 +218,8 @@ export interface ActionResponse {
   shacl: ShaclReport;
   audit: ProvOperation;
   message: string;
+  receipt_code?: string;
+  receipt_params?: Record<string, string | number | boolean>;
 }
 
 export interface ProvOperation {
