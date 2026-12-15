@@ -63,7 +63,7 @@ export interface ActionExecutionResult {
   proposalId: string;
   committed: boolean;
   rolledBack: boolean;
-  status: 'committed' | 'rejected';
+  status: 'committed' | 'rejected' | 'rolled_back';
   stateRevision: number;
   shaclReport: ShaclReport;
   auditRecord: CityProvRecord;
@@ -102,13 +102,45 @@ async function readActiveMeta(
   return { activeVersion: ver, stateRevision: rev };
 }
 
+// Only the latest committed receipt can be undone. Capture exactly the rows
+// touched by each statement, including all subsequent half-hour observations.
+const primaryKeys = {
+  'gis.intersections': ['id'],
+  'traffic.signal_phases': ['intersection_id'],
+  'gis.roads': ['id'],
+  'ops.emergency_vehicles': ['id'],
+  'ops.drainage_pumps': ['id'],
+  'ops.entity_observations_ts': ['entity_id', 'metric', 'sim_time'],
+  'hydro_ext.flood_sensors': ['id'],
+  'hydro_ext.flood_readings': ['sensor_id', 'sim_time'],
+};
+type RestoreBatch = { sql: string; rows: Record<string, unknown>[] };
+
 async function applyActionMutationInTx(
   tx: Pick<PgTransaction, 'query'>,
   toolId: ActionToolId,
   args: Record<string, unknown>,
   simTime: number,
   activeVersion: SemanticVersionId,
+  restore?: RestoreBatch[],
 ): Promise<MutationPlanOutput> {
+  const statements: string[] = [];
+  const update = async (sql: string, params: unknown[]) => {
+    statements.push(sql);
+    if (!restore) return tx.query(sql, params);
+    // Identifiers come exclusively from the fixed SQL below and database schema.
+    const table = sql.split(' ')[1] as keyof typeof primaryKeys;
+    const keys = primaryKeys[table];
+    const { rows } = await tx.query<Record<string, unknown>>(sql + ' RETURNING OLD.*', params);
+    if (!rows.length) return;
+    const assignments = Object.keys(rows[0]).filter(k => !keys.includes(k)).map(k => `${k} = saved.${k}`);
+    const where = keys.map(k => `live.${k} = saved.${k}`).join(' AND ');
+    restore.unshift({
+      sql: `UPDATE ${table} AS live SET ${assignments.join(', ')} FROM json_populate_recordset(NULL::${table}, $1) AS saved WHERE ${where}`,
+      rows,
+    });
+  };
+
   const dayStartSlot = Math.floor(simTime / 1800) * 1800;
   const dayEnd = (dayOf(simTime) + 1) * DAY;
 
@@ -144,16 +176,16 @@ async function applyActionMutationInTx(
       const queueBefore = await sample(`node:${intersectionId}`, 'queue_vehicles');
 
       const execSql = `UPDATE gis.intersections SET green_ns_sec = $1, green_ew_sec = $2, pedestrian_clearance_sec = $3, signal_mode = 'optimized' WHERE id = $4`;
-      await tx.query(execSql, [greenNsSec, greenEwSec, pedSec, intersectionId]);
-      await tx.query(
+      await update(execSql, [greenNsSec, greenEwSec, pedSec, intersectionId]);
+      await update(
         `UPDATE traffic.signal_phases SET ns_green_sec = $1, ew_green_sec = $2, signal_mode = 'optimized' WHERE intersection_id = $3`,
         [greenNsSec, greenEwSec, intersectionId],
       );
-      await tx.query(
+      await update(
         `UPDATE ops.entity_observations_ts SET value = GREATEST(0.6, ROUND((value * 0.42)::numeric, 1)) WHERE entity_id = $1 AND metric = 'queue_vehicles' AND sim_time >= $2 AND sim_time < $3`,
         [`node:${intersectionId}`, dayStartSlot, dayEnd],
       );
-      await tx.query(
+      await update(
         `UPDATE ops.entity_observations_ts SET value = GREATEST(2.8, ROUND((value * 0.68)::numeric, 1)) WHERE entity_id = 'building:10' AND metric = 'er_ambulance_eta_min' AND sim_time >= $1 AND sim_time < $2`,
         [dayStartSlot, dayEnd],
       );
@@ -171,7 +203,7 @@ async function applyActionMutationInTx(
         candidateCorridorIds: [],
         beforeState: { intersection: beforeRow, queue: queueBefore },
         afterState: { intersection: afterRes.rows[0], queue: queueAfter },
-        executedSql: execSql,
+        executedSql: statements.join(';\n'),
         titleZh: `优化 ${beforeRow.name_zh} 信号配时`,
         titleEn: `Optimize Signal Timing at ${beforeRow.name_en}`,
         summaryZh: `将南北向绿灯由 ${beforeRow.green_ns_sec}s 调整为 ${greenNsSec}s（东西向 ${greenEwSec}s，行人清道 ${pedSec}s），缓解医院周边晚高峰排队。`,
@@ -215,17 +247,17 @@ async function applyActionMutationInTx(
 
       const newEta = Math.max(2.9, Math.round((Number(evBefore.eta_minutes) * 0.52) * 10) / 10);
       const execSql = `UPDATE gis.roads SET emergency_priority = TRUE, capacity_factor = GREATEST(capacity_factor, 1.15) WHERE id = ANY($1::int[])`;
-      await tx.query(execSql, [roadIds]);
-      await tx.query(
+      await update(execSql, [roadIds]);
+      await update(
         `UPDATE ops.emergency_vehicles SET status = 'en_route', eta_minutes = $1, corridor_roads_json = $2 WHERE id = $3`,
         [newEta, JSON.stringify(roadIds), vehicleId],
       );
-      await tx.query(
+      await update(
         `UPDATE ops.entity_observations_ts SET value = $1 WHERE entity_id IN ($2, 'building:10') AND metric IN ('dispatch_eta_min', 'er_ambulance_eta_min') AND sim_time >= $3 AND sim_time < $4`,
         [newEta, `emergency:${vehicleId}`, dayStartSlot, dayEnd],
       );
       for (const rid of roadIds) {
-        await tx.query(
+        await update(
           `UPDATE ops.entity_observations_ts SET value = GREATEST(value, 32.5) WHERE entity_id = $1 AND metric = 'avg_speed_kmh' AND sim_time >= $2 AND sim_time < $3`,
           [`edge:${rid}`, dayStartSlot, dayEnd],
         );
@@ -242,7 +274,7 @@ async function applyActionMutationInTx(
         candidateCorridorIds: roadIds,
         beforeState: { emergencyVehicle: evBefore, roads: roadsBeforeRes.rows },
         afterState: { emergencyVehicle: evAfter.rows[0], roads: roadsAfter.rows },
-        executedSql: execSql,
+        executedSql: statements.join(';\n'),
         titleZh: `激活 ${vehicleId} 急救绿色波走廊`,
         titleEn: `Activate Emergency Green-Wave Corridor for ${vehicleId}`,
         summaryZh: `为 ${vehicleId} 沿路段 [${roadIds.map((id) => `#${id}`).join(', ')}] 开启绿波优先，预计到达时间从 ${evBefore.eta_minutes} 分钟缩短至 ${newEta} 分钟。`,
@@ -291,16 +323,16 @@ async function applyActionMutationInTx(
       const depthBefore = await sample(`edge:${roadId}`, 'flood_depth_cm');
 
       const execSql = `UPDATE ops.drainage_pumps SET status = 'active', power_pct = $1 WHERE id = $2`;
-      await tx.query(execSql, [targetPowerPct, pumpId]);
-      await tx.query(
-        `UPDATE gis.roads SET flood_depth_cm = LEAST(flood_depth_cm, 6.5), capacity_factor = GREATEST(capacity_factor, 1.0) WHERE id = $1`,
+      await update(execSql, [targetPowerPct, pumpId]);
+      await update(
+        `UPDATE gis.roads SET flood_depth_cm = LEAST(flood_depth_cm, 12.0), capacity_factor = GREATEST(capacity_factor, 1.0) WHERE id = $1`,
         [roadId],
       );
-      await tx.query(
-        `UPDATE ops.entity_observations_ts SET value = LEAST(value, 6.5) WHERE entity_id = $1 AND metric = 'flood_depth_cm' AND sim_time >= $2 AND sim_time < $3`,
+      await update(
+        `UPDATE ops.entity_observations_ts SET value = LEAST(value, 12.0) WHERE entity_id = $1 AND metric = 'flood_depth_cm' AND sim_time >= $2 AND sim_time < $3`,
         [`edge:${roadId}`, dayStartSlot, dayEnd],
       );
-      await tx.query(
+      await update(
         `UPDATE ops.entity_observations_ts SET value = LEAST(value, 32.0) WHERE entity_id = $1 AND metric = 'stormwater_load_pct' AND sim_time >= $2 AND sim_time < $3`,
         [`pump:${pumpId}`, dayStartSlot, dayEnd],
       );
@@ -314,12 +346,12 @@ async function applyActionMutationInTx(
         );
         if (linkedSensors.rows.length > 0) {
           sensorBefore = { sensors: linkedSensors.rows };
-          await tx.query(
-            `UPDATE hydro_ext.flood_sensors SET latest_depth_cm = 6.2, status = 'online' WHERE linked_pump_id = $1`,
+          await update(
+            `UPDATE hydro_ext.flood_sensors SET latest_depth_cm = LEAST(latest_depth_cm, 12.0), status = 'online' WHERE linked_pump_id = $1`,
             [pumpId],
           );
-          await tx.query(
-            `UPDATE hydro_ext.flood_readings SET depth_cm = LEAST(depth_cm, 6.2) WHERE sensor_id IN (SELECT id FROM hydro_ext.flood_sensors WHERE linked_pump_id = $1) AND sim_time >= $2 AND sim_time < $3`,
+          await update(
+            `UPDATE hydro_ext.flood_readings SET depth_cm = LEAST(depth_cm, 12.0) WHERE sensor_id IN (SELECT id FROM hydro_ext.flood_sensors WHERE linked_pump_id = $1) AND sim_time >= $2 AND sim_time < $3`,
             [pumpId, dayStartSlot, dayEnd],
           );
           const afterSensors = await tx.query<{ id: string; latest_depth_cm: number; status: string }>(
@@ -346,7 +378,7 @@ async function applyActionMutationInTx(
         candidateCorridorIds: [],
         beforeState: { pump: pumpBefore, depth: depthBefore, ...(sensorBefore ?? {}) },
         afterState: { pump: pumpAfter.rows[0], depth: depthAfter, ...(sensorAfter ?? {}) },
-        executedSql: execSql,
+        executedSql: statements.join(';\n'),
         titleZh: sensorId
           ? `v1.1 联动 ${sensorId} 启动 ${pumpBefore.name_zh}`
           : `启动 ${pumpBefore.name_zh} 应急排涝`,
@@ -378,7 +410,7 @@ async function applyActionMutationInTx(
       const roadBefore = roadRes.rows[0];
 
       const execSql = `UPDATE gis.roads SET status = 'closed', capacity_factor = 0.0 WHERE id = $1`;
-      await tx.query(execSql, [roadId]);
+      await update(execSql, [roadId]);
 
       const roadAfterRes = await tx.query<Record<string, unknown>>(
         'SELECT id, name_zh, status, is_hospital_lifeline, capacity_factor FROM gis.roads WHERE id = $1',
@@ -391,7 +423,7 @@ async function applyActionMutationInTx(
         candidateCorridorIds: [],
         beforeState: { road: roadBefore, reason },
         afterState: { road: roadAfterRes.rows[0], reason },
-        executedSql: execSql,
+        executedSql: statements.join(';\n'),
         titleZh: `拟议封闭路段：${roadBefore.name_zh}`,
         titleEn: `Propose Road Closure: ${roadBefore.name_en}`,
         summaryZh: `拟议将 ${roadBefore.name_zh} 设为封闭（${formatClosureReason(reason, 'zh')}），需经 SHACL 医院生命线连通性护栏校验。`,
@@ -406,6 +438,8 @@ async function applyActionMutationInTx(
 
 export function createCityActionEngine(pg: PgRuntime) {
   const proposalsById = new Map<string, ActionProposal>();
+  let undo: { id: string; revision: number; version: SemanticVersionId; restore: RestoreBatch[];
+    auditId: string; simTime: number; mutation: MutationPlanOutput } | null = null;
 
   async function proposeAction(input: {
     toolId: ActionToolId;
@@ -544,6 +578,7 @@ export function createCityActionEngine(pg: PgRuntime) {
       const simTime = Number(propRow.sim_time);
       const cached = proposalsById.get(proposalId);
 
+      const restore: RestoreBatch[] = [];
       // Transaction 1: Apply live mutation + re-validate SHACL inside transaction
       const tx1Result = await pg.runTransaction<{
         committed: boolean;
@@ -559,6 +594,7 @@ export function createCityActionEngine(pg: PgRuntime) {
             args,
             simTime,
             activeVersion,
+            restore,
           );
           const shaclRes = await validateCityTxShacl(
             tx,
@@ -633,6 +669,8 @@ export function createCityActionEngine(pg: PgRuntime) {
       );
 
       if (tx1Result.committed && tx1Result.auditRecord) {
+        undo = { id: proposalId, revision: tx1Result.nextRevision, version: activeVersion, restore,
+          auditId: tx1Result.auditRecord.id, simTime, mutation: tx1Result.mutation };
         if (cached) cached.status = 'committed';
         const { verification } = await listProvRecords(pg, 50);
         return {
@@ -724,6 +762,50 @@ export function createCityActionEngine(pg: PgRuntime) {
   return {
     proposeAction,
     executeProposal,
+    async undoProposal(proposalId: string): Promise<ActionExecutionResult> {
+      return pg.runExclusive(async () => {
+        const receipt = undo;
+        const { activeVersion, stateRevision } = await readActiveMeta(pg);
+        if (!receipt || proposalId !== receipt.id || receipt.revision !== stateRevision || receipt.version !== activeVersion) {
+          throw new Error('Only the latest unchanged commit can be undone.');
+        }
+        const { mutation, restore, simTime, auditId } = receipt;
+        const next = stateRevision + 1;
+        const actor = 'Operator (Human-in-the-Loop)';
+        const messageZh = `已撤回「${mutation.titleZh}」，恢复操作前状态。`;
+        const messageEn = `Undid “${mutation.titleEn}” and restored the previous state.`;
+        const { auditRecord, shaclReport } = await pg.runTransaction(async tx => {
+          for (const batch of restore) {
+            const result = await tx.query(batch.sql, [JSON.stringify(batch.rows)]);
+            if (result.affectedRows !== batch.rows.length) throw new Error('Incomplete restore');
+          }
+          const { report } = await validateCityTxShacl(tx, activeVersion, []);
+          if (report.blocked || !report.conforms) throw new Error('Unsafe restore');
+          await tx.query("UPDATE audit.runtime_meta SET value = $1 WHERE key = 'state_revision'", [String(next)]);
+          const auditRecord = await appendProvRecordInTx(tx, {
+            actionType: 'undo_action', actor, status: 'rolled_back', simTime, semanticVersion: activeVersion,
+            targetEntity: mutation.targetEntity, summary: messageZh, requestPayload: { proposalId, auditId },
+            beforeState: mutation.afterState, afterState: mutation.beforeState, shaclReport: report,
+            executedSql: restore.map(batch => batch.sql).join(';\n'),
+          });
+          for (const entityKey of mutation.impactedEntities) {
+            await insertEntityNoteInTx(tx, {
+              entityKey, authorType: 'action', authorLabel: actor, simTime, semanticVersion: activeVersion,
+              auditId: auditRecord.id, status: 'rolled_back', titleZh: '已撤回', titleEn: 'Action undone',
+              bodyZh: messageZh, bodyEn: messageEn,
+            });
+          }
+          return { auditRecord, shaclReport: report };
+        }, { useLock: false });
+        undo = null;
+        const { verification } = await listProvRecords(pg);
+        return {
+          proposalId, committed: false, rolledBack: true, status: 'rolled_back' as const, stateRevision: next,
+          shaclReport, auditRecord, chainVerification: verification, impactedEntities: mutation.impactedEntities,
+          visualEffect: mutation.visualEffect, messageZh, messageEn,
+        };
+      });
+    },
     async cancelProposal(id: string) {
       await pg.runExclusive(async () => {
         const proposal = proposalsById.get(id);

@@ -20,9 +20,8 @@ import { MODEL_CATALOG } from '../render/modelCatalog';
 import { loadCatalogModels } from '../render/glbLoader';
 import { installCityEnvironment } from '../render/environment';
 import { PickRegistry } from '../render/instancedBatch';
-import type { ActionProposal } from '../engine/cityActions';
-import { tCity, type CityMessageKey } from '../i18n/dict';
-import { currentLang, tr } from '../i18n/runtime';
+import type { ActionProposal, ActionExecutionResult } from '../engine/cityActions';
+import { tr } from '../i18n/runtime';
 import { term } from '../lib/geo/names';
 import { CITY, GRID, city, type Building } from '../lib/geo/city';
 import { pointInPolygon, rectCenter, seededRandom, type Point } from '../lib/geo/spatial';
@@ -115,6 +114,9 @@ export interface SceneMetrics {
   pedestrianCount: number;
   activeVehicleCount: number;
   frameTimeMs: number;
+  rainVisible: boolean;
+  poolScale?: number;
+  ambulancePosition?: number[];
 }
 
 export interface CityScene {
@@ -122,7 +124,7 @@ export interface CityScene {
   setSources(sources: ReadonlySet<SourceId>): void;
   setDetail(detail: boolean): void;
   setNightView(night: boolean): void;
-  showAction(proposal: ActionProposal | null, committed?: boolean, fly?: boolean): void;
+  showAction(proposal: ActionProposal | null, status?: ActionExecutionResult['status'], fly?: boolean): void;
   setOperationalOverlay(overlay: OperationalSnapshotOverlay): void;
   showResult(result: CityResult, fresh: boolean): void;
   select(info: SelectionInfo | null): void;
@@ -959,6 +961,7 @@ export async function createCityScene(
     uniforms: {
       uTime: { value: 0 },
       uWind: { value: 0 },
+      uSpread: { value: 1 },
       uOpacity: { value: 0 },
       uColor: { value: new THREE.Color() },
       uCenter: { value: new THREE.Vector3() },
@@ -967,6 +970,7 @@ export async function createCityScene(
       attribute float tip;
       uniform float uTime;
       uniform float uWind;
+      uniform float uSpread;
       uniform vec3 uCenter;
       varying float vTip;
       void main() {
@@ -975,6 +979,7 @@ export async function createCityScene(
         p.x = uCenter.x + mod(position.x - uCenter.x + 800.0, 1600.0) - 800.0
             + (420.0 - p.y) * (0.04 + uWind * 0.03);
         p.z = uCenter.z + mod(position.z - uCenter.z + 700.0, 1400.0) - 700.0;
+        p.xz = uCenter.xz + (p.xz - uCenter.xz) * uSpread;
         vTip = tip;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
       }
@@ -2073,84 +2078,195 @@ export async function createCityScene(
   // Preview geometry lives separately from the committed PGlite overlay.
   const actionGroup = new THREE.Group();
   opsGroup.add(actionGroup);
-  const showAction = (proposal: ActionProposal | null, committed?: boolean, fly = true) => {
+  const actionFrames: ((seconds: number) => void)[] = [];
+  let resetVehicle: (() => void) | undefined;
+  let actionStart = 0;
+  let activeSignal: number | undefined;
+  let waterPool: THREE.Mesh | undefined;
+  let movingVehicle: THREE.Group | undefined;
+  const showAction: CityScene['showAction'] = (proposal, status, fly = true) => {
+    resetVehicle?.();
+    resetVehicle = movingVehicle = waterPool = activeSignal = undefined;
+    actionFrames.length = 0;
     stage.removePins('pin-action');
     stage.disposeGroup(actionGroup);
     markRoot.visible = !proposal;
     delete container.dataset.action;
     if (!proposal) return;
+    if (fly) actionStart = performance.now();
     const effect = proposal.visualEffect;
     container.dataset.action = effect.kind;
-    const label = (key: CityMessageKey) => tCity(currentLang(), key);
-    const warning = !proposal.conforms;
-    const state = label(warning ? 'agent.blocked' : committed ? 'agent.done' : 'agent.preview');
-    const tone = warning ? 'danger' : committed ? 'success' : 'preview';
-    const tint = warning ? 0xff324f : committed ? 0x10ff97 : 0x19dcff;
-    const ring = (point: Point, radius: number, color = tint, filled = false) => {
-      const halo = flatRing(filled ? 0 : radius * 0.84, radius, color, filled ? 0.45 : 0.94);
+    const applied = status === 'committed';
+    const protectedRoad = status === 'rejected';
+    const green = 0x00ff95, danger = 0xff2947, blue = 0x008cff;
+    const pin = (point: Point, name: string, detail: string, height: number, tone = 'preview') =>
+      stage.addPin(`<b>${escapeHtml(name)}</b><span>${escapeHtml(detail)}</span>`,
+        toWorld(point, height), 'pin-action is-' + tone, 'city');
+    const ring = (point: Point, radius: number, tint: number, fill = false) => {
+      const halo = flatRing(fill ? 0 : radius * 0.9, radius, tint, fill ? 0.45 : 0.98);
       halo.position.copy(toWorld(point, 2));
       halo.material.depthTest = false;
-      halo.renderOrder = filled ? 12 : 14;
+      halo.renderOrder = fill ? 16 : 18;
       actionGroup.add(halo);
+      return halo;
     };
-    const pin = (point: Point, name: string, detail: string, height = 14) => {
-      stage.addPin(
-        `<b>${escapeHtml(name)}</b><span>${escapeHtml(detail)}</span>`,
-        toWorld(point, height), 'pin-action is-' + tone, 'city',
-      );
+    const pulse = (point: Point, radius: number, tint: number) => {
+      const wave = ring(point, radius, tint);
+      actionFrames.push(s => {
+        const phase = s % 1.45 / 1.45;
+        wave.scale.setScalar(1 + phase * 0.6);
+        wave.material.opacity = 1 - phase;
+      });
+    };
+    const line = (points: Point[], tint: number, width: number, dashed = false) => {
+      const path = stage.makeLine(points.map(p => toWorld(p, 2)), tint, width, 0.95, dashed);
+      path.material.depthTest = false;
+      path.renderOrder = 17;
+      actionGroup.add(path);
+      return path;
     };
     const hospital = centerOf(10);
     let center: Point = hospital;
     let distance = 345;
     if (effect.kind !== 'pump_active') {
-      pin(hospital, label('agent.hospital'), '', roofOf(buildingOf(10)) + (effect.kind === 'green_wave' ? 27 : 10));
+      pin(hospital, tr('市立医院', 'City Hospital'), '', roofOf(buildingOf(10)) + (effect.kind === 'green_wave' ? 35 : 17), 'hospital');
     }
     switch (effect.kind) {
       case 'signal_optimized': {
         const node = nodeById.get(effect.nodeId)!;
         center = { x: (node.x + hospital.x) / 2, y: (node.y + hospital.y) / 2 };
-        ring(node, 21);
-        const queue = proposal.afterState.queue;
-        pin(node, state, queue == null ? term(node.name) : `${label('agent.queue')} ${proposal.beforeState.queue} → ${queue}`, 22);
+        const tint = applied ? green : danger;
+        if (applied) activeSignal = node.id;
+        const glow = ring(node, 23, tint, true);
+        if (applied) ring(node, 26, 0x006d48);
+        ring(node, 24, tint);
+        pulse(node, 24, applied ? green : 0xff9300);
+        actionFrames.push(s => { glow.material.opacity = 0.35 + 0.18 * Math.sin(s * 5); });
+        if (!applied) {
+          line(Array.from({ length: 97 }, (_, i) => ({
+            x: node.x + 34 * Math.cos(Math.PI * i / 48), y: node.y + 34 * Math.sin(Math.PI * i / 48),
+          })), 0x00deff, 4, true);
+        }
+        const queue = applied ? `${proposal.beforeState.queue} → ${proposal.afterState.queue}` : proposal.beforeState.queue;
+        pin(node, applied ? tr('已放行', 'Green extended') : tr('拥堵', 'Congestion'),
+          queue == null ? term(node.name) : tr(`排队 ${queue} 辆`, `Queue · ${queue} cars`), 42, applied ? 'success' : 'danger');
         break;
       }
       case 'green_wave': {
         const ev = operationalOverlay?.emergencyVehicles.find(item => item.id === effect.vehicleId);
-        if (!ev) return;
-        const points: Point[] = [ev, hospital];
+        const entry = opsEmergencyViews.get(effect.vehicleId);
+        if (!ev || !entry) return;
+        const junctions = new Set<number>();
         for (const id of effect.roadIds) {
           const edge = edgeById.get(id)!;
-          const a = nodeById.get(edge.a)!;
-          const b = nodeById.get(edge.b)!;
-          points.push(a, b);
-          if (!committed) {
-            const path = stage.makeLine([toWorld(a, 2), toWorld(b, 2)], 0x10ff97, 8, 0.9, true);
-            actionGroup.add(path);
+          junctions.add(edge.a).add(edge.b);
+          const segment = [nodeById.get(edge.a)!, nodeById.get(edge.b)!];
+          if (applied) {
+            const glow = line(segment, 0x00b65a, 32);
+            actionFrames.push(s => { glow.material.opacity = 0.32 + 0.14 * Math.sin(s * 4); });
+            line(segment, 0x004025, 19).renderOrder = 18;
+            line(segment, 0x00db74, 12).renderOrder = 19;
           }
+          const dashes = line(segment, applied ? 0xf0fff2 : green, applied ? 4 : 8, true);
+          dashes.renderOrder = 20;
+          actionFrames.push(s => { dashes.material.dashOffset = s * (id === 14 ? -24 : 24); });
         }
-        const bounds = new THREE.Box2().setFromPoints(points.map(p => new THREE.Vector2(p.x, p.y)));
+        const nodes = [...junctions].map(id => nodeById.get(id)!);
+        const bounds = new THREE.Box2().setFromPoints([ev, hospital, ...nodes].map(p => new THREE.Vector2(p.x, p.y)));
         center = bounds.getCenter(new THREE.Vector2());
-        distance = Math.max(470, bounds.getSize(new THREE.Vector2()).length() * 2.4);
-        ring(ev, 13);
-        const vehicle = proposal.afterState.emergencyVehicle as { eta_minutes: number };
-        pin(ev, effect.vehicleId, `${state} · ETA ${vehicle.eta_minutes} min`, 10);
+        distance = Math.max(460, bounds.getSize(new THREE.Vector2()).length() * 2.35);
+        const vehicle = (applied ? proposal.afterState : proposal.beforeState).emergencyVehicle as { eta_minutes: number };
+        const tag = pin(ev, effect.vehicleId, (applied ? tr('绿波通行', 'Green wave') : tr('主干道拥堵', 'Traffic jam'))
+          + ` · ETA ${vehicle.eta_minutes} min`, 30, applied ? 'success' : 'danger');
+        if (!applied) {
+          if (ev.id === 'AMB-01') {
+            const jam = line([ev, { x: ev.x, y: ev.y + 52 }], danger, 15);
+            actionFrames.push(s => { jam.material.opacity = 0.75 + 0.24 * Math.sin(5 * s); });
+          }
+          ring(ev, 17, danger, true);
+          pulse(ev, 17, danger);
+          break;
+        }
+        for (const node of nodes) {
+          ring(node, 11, green);
+          pulse(node, 14, green);
+          const beacon = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 8),
+            new THREE.MeshBasicMaterial({ color: green, depthTest: false, transparent: true }));
+          beacon.position.copy(toWorld(node, 6));
+          beacon.renderOrder = 21;
+          actionGroup.add(beacon);
+        }
+        // AMB-01 turns west from Central Ave, then north along Parasol to the ER entrance.
+        if (ev.id !== 'AMB-01' || !effect.roadIds.includes(2) || !effect.roadIds.includes(14)) break;
+        const turn = nodeById.get(2)!;
+        const route = new THREE.CurvePath<THREE.Vector3>();
+        const start = toWorld(ev, 1);
+        const inTurn = toWorld({ x: turn.x + 11, y: turn.y }, 1);
+        const outTurn = toWorld({ x: turn.x, y: turn.y + 11 }, 1);
+        route.add(new THREE.LineCurve3(start, inTurn));
+        route.add(new THREE.QuadraticBezierCurve3(inTurn, toWorld(turn, 1), outTurn));
+        route.add(new THREE.LineCurve3(outTurn, toWorld({ x: turn.x, y: hospital.y }, 1)));
+        const { group, mesh, beacon } = entry;
+        movingVehicle = group;
+        group.scale.setScalar(2);
+        const materials = [mesh.material, beacon.material] as THREE.Material[];
+        for (const mat of materials) { mat.transparent = true; mat.depthTest = false; mat.depthWrite = false; }
+        mesh.renderOrder = 23;
+        beacon.renderOrder = 24;
+        const lamp = beacon.material as THREE.MeshBasicMaterial;
+        const marker = ring(ev, 15, 0x004436);
+        marker.renderOrder = 22;
+        actionFrames.push(s => {
+          const progress = reduced ? 1 : Math.min(1, s / 10);
+          const pos = route.getPoint(progress);
+          const heading = route.getTangent(progress);
+          group.position.copy(pos);
+          group.rotation.y = Math.atan2(-heading.z, heading.x) - Math.PI / 2;
+          marker.position.copy(pos);
+          tag.anchor.copy(pos).setY(32);
+          beacon.scale.setScalar(0.85 + 0.18 * Math.sin(10 * s));
+          lamp.color.setHex(Math.sin(7 * s) > 0 ? 0xff183a : 0x006aff);
+        });
+        resetVehicle = () => {
+          group.position.copy(toWorld(ev, 0.35));
+          group.rotation.y = 0;
+          group.scale.setScalar(1);
+          beacon.scale.setScalar(1);
+          lamp.color.setHex(0x10b981);
+          mesh.renderOrder = beacon.renderOrder = 0;
+          for (const mat of materials) { mat.transparent = false; mat.depthTest = true; mat.depthWrite = true; }
+        };
         break;
       }
       case 'pump_active': {
         const pump = operationalOverlay?.drainagePumps.find(item => item.id === effect.pumpId);
         if (!pump) return;
-        center = pump;
-        distance = 260;
-        ring(pump, 13);
-        pin(pump, effect.pumpId, state + ' · ' + proposal.args.targetPowerPct + '%', 18);
         const sensor = operationalOverlay?.floodSensors.find(item => item.id === effect.sensorId);
         const water = sensor ?? { x: pump.x - 8, y: pump.y - 25 };
-        ring(water, committed ? 8 : 23, 0x00adff, true);
-        const depth = sensor
-          ? (committed ? (proposal.afterState.sensors as { id: string; latest_depth_cm: number }[])
-            .find(s => s.id === sensor.id)?.latest_depth_cm : sensor.latestDepthCm)
-          : committed ? proposal.afterState.depth : proposal.beforeState.depth;
-        pin(water, sensor?.id ?? label('agent.water'), depth == null ? '' : depth + ' cm', 5);
+        center = { x: water.x, y: water.y + 12 };
+        distance = 265;
+        const depth = (state: ActionProposal['beforeState']) => (state.sensors as {id: string; latest_depth_cm: number}[] | undefined)
+          ?.find(s => s.id === effect.sensorId)?.latest_depth_cm ?? state.depth;
+        const before = depth(proposal.beforeState), after = depth(proposal.afterState);
+        const pool = ring(water, 35, blue, true);
+        waterPool = pool;
+        const rim = ring(water, 35, 0x38d9ff);
+        const ripple = ring(water, 33, blue);
+        actionFrames.push(s => {
+          const phase = s % 1.6 / 1.6;
+          const ratio = Number(before) > 0 ? Math.max(0.33, Number(after) / Number(before)) : 1;
+          const scale = applied ? 1 - (1 - ratio) * (reduced ? 1 : Math.min(1, s / 3)) : 1;
+          pool.scale.setScalar(scale);
+          rim.scale.setScalar(scale);
+          pool.material.opacity = 0.56 + 0.11 * Math.sin(s * 4);
+          ripple.scale.setScalar(scale * (1 + phase * 0.45));
+          ripple.material.opacity = 1 - phase;
+        });
+        ring(pump, 10, applied ? green : 0x00deff);
+        if (applied) pulse(pump, 14, green);
+        const waterLabel = before == null ? '' : (applied ? `${before} → ${after}` : before) + ' cm';
+        pin(pump, applied ? `${pump.id} ${tr('强排', 'boost')} ${proposal.args.targetPowerPct}%` : pump.id,
+          tr('涵洞积水 ', 'Underpass ') + waterLabel, 37, applied ? 'success' : 'water');
         break;
       }
       case 'guardrail_blocked': {
@@ -2158,10 +2274,20 @@ export async function createCityScene(
         const a = nodeById.get(road.a)!;
         const b = nodeById.get(road.b)!;
         center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        ring(center, 16);
-        pin(center, effect.roadId === 14 ? label('agent.lifeline') : term(road.name),
-          committed === false ? label('agent.open') : state);
-        distance = 385;
+        const tint = protectedRoad ? green : danger;
+        const glow = line([a, b], tint, 28);
+        line([a, b], tint, 11);
+        actionFrames.push(s => { glow.material.opacity = 0.35 + 0.22 * Math.sin(s * 5); });
+        pulse(center, 20, tint);
+        ring(center, 16, tint);
+        if (effect.roadId === 14 && !proposal.conforms) {
+          pin(center, protectedRoad ? tr('🛡 已拦截并留痕', '🛡 Block logged') : tr('⛔ 安全拦截', '⛔ Safety stop'),
+            protectedRoad ? tr('生命线保持畅通', 'ER route stays open') : tr('医院唯一通道不可封闭', 'Keep the only ER route open'),
+            30, protectedRoad ? 'success' : 'danger');
+        } else {
+          pin(center, term(road.name), applied ? tr('已封闭', 'Closed') : tr('拟封路', 'Proposed closure'), 25);
+        }
+        distance = 395;
         break;
       }
     }
@@ -2169,7 +2295,7 @@ export async function createCityScene(
       follow = null;
       const target = toWorld(center, 4);
       const offset = new THREE.Vector3(-0.46, 0.87, 0.56).normalize().multiplyScalar(distance * frame(1, 2));
-      stage.flyToPose(target.clone().add(offset), target, 800);
+      stage.flyToPose(target.clone().add(offset), target, 710);
     }
   };
 
@@ -2565,7 +2691,11 @@ export async function createCityScene(
       (operationalOverlay?.signalOverrides ?? []).map((s) => [s.intersectionId, s]),
     );
     signalHeads.forEach((head, i) => {
-      if (traffic < 0.5) color.copy(SIGNAL_UNKNOWN);
+      if (activeSignal === head.node) {
+        if (head.axis === 'ns') color.setRGB(0, 4, 1.4);
+        else color.copy(SIGNAL_COLOR.red);
+      }
+      else if (traffic < 0.5) color.copy(SIGNAL_UNKNOWN);
       else if (blurred) color.copy(SIGNAL_BLUR);
       else {
         const ov = overrides.get(head.node);
@@ -2990,6 +3120,7 @@ export async function createCityScene(
       rainMaterial.uniforms.uTime.value = reduced ? 0 : now / 1000;
       rainMaterial.uniforms.uOpacity.value =
         rainVisual * (0.55 - 0.15 * blend + 0.25 * storm) * (1 - mix * 2);
+      rainMaterial.uniforms.uSpread.value = waterPool ? 0.35 : 1;
       rainMaterial.uniforms.uWind.value = windAt(simT);
       (rainMaterial.uniforms.uColor.value as THREE.Color)
         .setRGB(0.42, 0.5, 0.6)
@@ -3006,6 +3137,8 @@ export async function createCityScene(
     updateBusPins();
     updateMarks(now);
     opsGroup.visible = stage.mix < 0.5;
+    const elapsed = reduced ? 0.4 : Math.max(0, now - actionStart) / 1000;
+    for (const update of actionFrames) update(elapsed);
     if (!reduced && opsGroup.visible) {
       const pulse = 1 + 0.16 * Math.sin(now / 260);
       for (const entry of opsEmergencyViews.values()) entry.ring.scale.setScalar(pulse);
@@ -3488,6 +3621,9 @@ export async function createCityScene(
         modelsLoaded: true,
         pedestrianCount: shownCount,
         activeVehicleCount: vehicleViews.filter((v) => v.active).length,
+        rainVisible: rain.visible,
+        poolScale: waterPool?.scale.x,
+        ambulancePosition: movingVehicle?.position.toArray(),
         frameTimeMs: Math.round(lastFrameMs * 100) / 100,
       };
     },

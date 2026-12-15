@@ -17,7 +17,7 @@ import { CITY_SEMANTIC_BUNDLES } from '../engine/semanticBundles';
 import { brightnessAt, lampSpots, plantings, urbanPositions } from '../lib/city/urban';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
-import { renderAgentResult } from '../city/agentView';
+import { renderAgentResult, renderStages } from '../city/agentView';
 import { CITY_PLAYBOOKS } from '../engine/playbooks';
 import { setLang } from '../i18n/runtime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
@@ -249,6 +249,8 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
     expect(wikiAfter.timeSeries.currentValue).toBe(pb1.proposal!.afterState.queue);
     expect(wikiAfter.facts.find(f => f.source === 'traffic')?.valueEn).toContain(String(pb1.proposal!.afterState.queue));
     expect(wikiAfter.notes.some((n) => n.status === 'committed')).toBe(true);
+    await engine.undoProposal(pb1.proposal!.proposalId);
+    expect((await engine.getTimeSeries('node:7', rush)).currentValue).toBe(pb1.proposal!.beforeState.queue);
   });
 
   it('blocks closing sole hospital ambulance corridor edge:14, leaves business rows identical, and logs rejected PROV-O record', async () => {
@@ -289,6 +291,50 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
     );
   });
 
+  async function snapshotBusinessRows() {
+    const tables = ['gis.roads', 'gis.intersections', 'traffic.signal_phases', 'ops.emergency_vehicles',
+      'ops.drainage_pumps', 'ops.entity_observations_ts'];
+    if (engine.getActiveVersion() === 'v1.1') tables.push('hydro_ext.flood_sensors', 'hydro_ext.flood_readings');
+    return Promise.all(tables.map(async table =>
+      (await engine.getPgRuntime().query(`SELECT md5(string_agg(r::text, ',' ORDER BY r::text)) AS hash FROM ${table} r`)).rows));
+  }
+
+  async function checkUndo(book: typeof CITY_PLAYBOOKS[number]) {
+    const before = await snapshotBusinessRows();
+    const { proposal, steps } = await engine.runPlaybook(book.id, {
+      simTime: book.recommendedSimTime, sources: fullSources, detail: true,
+    });
+    const id = proposal!.proposalId;
+    const execution = await engine.executeProposal(id);
+    const receipt = renderAgentResult(proposal!, execution, steps, 'zh', book.id);
+    if (book.isNegativeGuardrailDemo) {
+      expect(receipt).not.toContain('data-result-undo');
+      expect(await snapshotBusinessRows()).toEqual(before);
+      await expect(engine.undoProposal(id)).rejects.toThrow();
+      return;
+    }
+    expect(receipt).toContain('data-result-undo');
+    expect(await snapshotBusinessRows()).not.toEqual(before);
+    if (engine.getActiveVersion() === 'v1.1') {
+      expect(proposal!.targetEntity).toBe('flood_sensor:FS-01');
+      expect(receipt).toContain('FS-01');
+      expect((await engine.getOperationalOverlay()).floodSensors.find(s => s.id === 'FS-01')?.latestDepthCm).toBe(12);
+    }
+    const undo = await engine.undoProposal(id);
+    expect(await snapshotBusinessRows()).toEqual(before);
+    expect(undo.auditRecord.status).toBe('rolled_back');
+    expect(undo.auditRecord.afterState).toEqual(execution.auditRecord.beforeState);
+    expect(undo.chainVerification.valid).toBe(true);
+    expect(undo.stateRevision).toBe(execution.stateRevision + 1);
+    expect(renderAgentResult(proposal!, undo, steps, 'zh')).toContain('已撤回');
+    expect(renderAgentResult(proposal!, undo, steps, 'en')).not.toMatch(/[一-鿿]|data-result-undo/);
+    await expect(engine.undoProposal(id)).rejects.toThrow();
+  }
+
+  it('restores every row from each receipt once and never undoes a rejection', async () => {
+    for (const book of CITY_PLAYBOOKS) await checkUndo(book);
+  }, 20_000);
+
   it('runs each playbook in sequence with fresh revisions, localized receipts and a verified rollback', async () => {
     let rev = engine.getStateRevision();
     let count = (await engine.listAudit()).verification.length;
@@ -302,11 +348,24 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
       expect(proposal?.proposalId).not.toBe(first.proposal!.proposalId);
       expect(steps.map(step => step.kind)).toEqual(expect.arrayContaining(['read', 'function', 'action']));
       const blocked = !!book.isNegativeGuardrailDemo;
-      const preview = renderAgentResult(proposal!, null, steps, 'zh');
-      expect(preview).toContain(blocked ? '验证回滚并记录拒绝审计' : '确认执行（写入 PGlite）');
+      const preview = renderAgentResult(proposal!, null, steps, 'zh', book.id);
+      const plain = preview.split('<details')[0];
+      expect(plain).not.toMatch(/SHACL|PROV-O|PGlite|read_entity_wiki/);
+      expect(plain).toContain(book.titleZh);
+      expect(plain).toContain({ hospital_signal_opt: '↓57%', emergency_bypass: '↓49%',
+        stormwater_pump: '↓68%', guardrail_block_hospital: '业务零变更' }[book.id]);
+      for (const lang of ['zh', 'en'] as const) {
+        for (const stage of [1, 2, 3, 4]) {
+          const html = renderStages(lang, stage, proposal!);
+          expect(html.match(/class="complete"/g)?.length ?? 0).toBe(stage === 4 ? 4 : stage - 1);
+          if (lang === 'en') expect(html).not.toMatch(/[一-鿿]/);
+        }
+      }
+      expect(preview).toContain(blocked ? '确认拦截并留痕' : '同意执行方案');
       expect(renderAgentResult(proposal!, null, steps, 'en')).not.toMatch(/[\u4e00-\u9fff]/);
       const result = await engine.executeProposal(proposal!.proposalId);
       expect(result.rolledBack).toBe(blocked);
+      expect(renderAgentResult(proposal!, result, steps, 'en')).toContain(result.auditRecord.entryHash);
       expect(result.committed).toBe(!blocked);
       expect(result.auditRecord.status).toBe(blocked ? 'rejected' : 'committed');
       if (blocked) expect(result.auditRecord.beforeState).toEqual(result.auditRecord.afterState);
@@ -356,6 +415,8 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
     expect(sensorWiki.semanticVersion).toBe('v1.1');
     expect(sensorWiki.yamlFrontmatter).toContain('city:FloodSensor');
     expect(sensorWiki.quickTools.some((t) => t.toolId === 'dispatch_flood_sensor_pump')).toBe(true);
+
+    await checkUndo(CITY_PLAYBOOKS[2]);
 
     // 3. Idempotent re-enable keeps exactly 4 sensors
     const repeatRes = await engine.evolveToV11(storm);

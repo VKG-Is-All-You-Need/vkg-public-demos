@@ -79,7 +79,7 @@ export const CITY_PLAYBOOKS: readonly PlaybookSpec[] = [
     titleEn: CITY_DICT.en['agent.floodTitle'],
     summaryZh: CITY_DICT.zh['agent.floodDesc'],
     summaryEn: CITY_DICT.en['agent.floodDesc'],
-    recommendedSimTime: at(4, 15, 0),
+    recommendedSimTime: at(1, 17, 0),
     focusEntityKey: 'pump:PUMP-01',
   },
   {
@@ -152,7 +152,7 @@ export async function runBuiltInPlaybook(
     case 'emergency_bypass': {
       await exec('read_entity_wiki', { entityKey: 'emergency:AMB-01' });
       await exec('read_entity_wiki', { entityKey: 'edge:16' });
-      await exec('predictBypassETA', { roadIds: [14, 2], simTime: ctx.simTime });
+      await exec('predictBypassETA', { vehicleId: 'AMB-01', roadIds: [14, 2], simTime: ctx.simTime });
       await exec('activate_emergency_corridor', { vehicleId: 'AMB-01', roadIds: [14, 2] });
       return {
         playbook: spec,

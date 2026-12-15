@@ -330,25 +330,46 @@ export function renderCityPage(lang: Locale): string {
                 <div class="proposal-box" data-proposal-card aria-live="polite" hidden></div>
                 <div class="agent-trace" data-agent-trace hidden></div>
 
-                <div class="byok-box">
-                  <div class="byok-head">
-                    <span class="panel-label" data-i18n="ui.byokHead">${escapeHtml(tCity(lang, 'ui.byokHead'))}</span>
-                    <button type="button" class="byok-config-btn" data-byok-config-btn data-i18n="ui.byokConfigBtn">${escapeHtml(tCity(lang, 'ui.byokConfigBtn'))}</button>
+                <details class="agent-drawer" data-byok-dialog>
+                  <summary data-byok-config-btn data-i18n="ui.byokHead">${escapeHtml(tCity(lang, 'ui.byokHead'))}</summary>
+                  <div class="byok-box">
+                    <div class="byok-dialog-form">
+                      <p class="byok-dialog-notice" data-i18n="ui.byokModalNotice">${escapeHtml(tCity(lang, 'ui.byokModalNotice'))}</p>
+                      <label>
+                        <span data-i18n="ui.byokBaseUrl">${escapeHtml(tCity(lang, 'ui.byokBaseUrl'))}</span>
+                        <input type="url" data-byok-baseurl required placeholder="https://api.openai.com/v1" />
+                      </label>
+                      <label>
+                        <span data-i18n="ui.byokModel">${escapeHtml(tCity(lang, 'ui.byokModel'))}</span>
+                        <input type="text" data-byok-model required placeholder="gpt-4o-mini" />
+                      </label>
+                      <label>
+                        <span data-i18n="ui.byokKey">${escapeHtml(tCity(lang, 'ui.byokKey'))}</span>
+                        <input type="password" data-byok-apikey autocomplete="off" placeholder="sk-..." />
+                      </label>
+                      <p class="byok-dialog-status" data-byok-status></p>
+                      <div class="byok-dialog-actions">
+                        <button type="button" data-byok-test data-i18n="ui.byokTest">${escapeHtml(tCity(lang, 'ui.byokTest'))}</button>
+                        <button type="button" class="is-primary" data-byok-save data-i18n="ui.byokSave">${escapeHtml(tCity(lang, 'ui.byokSave'))}</button>
+                        <button type="button" data-byok-close data-i18n="ui.byokClose">${escapeHtml(tCity(lang, 'ui.byokClose'))}</button>
+                      </div>
+                    </div>
+                    <div class="byok-chips">
+                      ${(['agent.prompt1', 'agent.prompt2', 'agent.prompt3'] as const).map(key =>
+                        `<button type="button" data-prompt-chip data-i18n="${key}">${escapeHtml(tCity(lang, key))}</button>`
+                      ).join('')}
+                    </div>
+                    <div class="byok-input-row">
+                      <input type="text" class="byok-input" data-byok-prompt data-i18n-placeholder="ui.byokPromptPh" placeholder="${escapeHtml(tCity(lang, 'ui.byokPromptPh'))}" />
+                      <button type="button" class="byok-send-btn" data-byok-send data-i18n="ui.byokSend">${escapeHtml(tCity(lang, 'ui.byokSend'))}</button>
+                    </div>
+                    <div class="byok-output" data-byok-output role="status" hidden></div>
                   </div>
-                  <p data-i18n="agent.connect">${escapeHtml(tCity(lang, 'agent.connect'))}</p>
-                  <div class="byok-chips">
-                    ${(['agent.prompt1', 'agent.prompt2', 'agent.prompt3'] as const).map(key =>
-                      `<button type="button" data-prompt-chip data-i18n="${key}">${escapeHtml(tCity(lang, key))}</button>`
-                    ).join('')}
-                  </div>
-                  <div class="byok-input-row">
-                    <input type="text" class="byok-input" data-byok-prompt data-i18n-placeholder="ui.byokPromptPh" placeholder="${escapeHtml(tCity(lang, 'ui.byokPromptPh'))}" />
-                    <button type="button" class="byok-send-btn" data-byok-send data-i18n="ui.byokSend">${escapeHtml(tCity(lang, 'ui.byokSend'))}</button>
-                  </div>
-                  <div class="byok-output" data-byok-output role="status" hidden></div>
-                </div>
-
-                <div class="direct-tools" data-direct-tools></div>
+                </details>
+                <details class="agent-drawer" data-tool-drawer>
+                  <summary data-i18n="agent.tools">${escapeHtml(tCity(lang, 'agent.tools'))}</summary>
+                  <div class="direct-tools" data-direct-tools></div>
+                </details>
               </div>
 
               <div class="workbench-pane" data-workbench-panel="evolution" hidden>
@@ -502,6 +523,7 @@ export function renderCityPage(lang: Locale): string {
             </div>
           </div>
         </div>
+        <p class="footnote agent-footnote" data-i18n="agent.footnote">${escapeHtml(tCity(lang, 'agent.footnote'))}</p>
         <p class="footnote" data-i18n="page.footnote">${escapeHtml(tCity(lang, 'page.footnote'))}</p>
       </section>
 
@@ -583,31 +605,6 @@ export function renderCityPage(lang: Locale): string {
         </div>
       </section>
     </main>
-
-    <dialog class="byok-dialog" data-byok-dialog>
-      <form method="dialog" class="byok-dialog-form">
-        <h3 data-i18n="ui.byokModalTitle">${escapeHtml(tCity(lang, 'ui.byokModalTitle'))}</h3>
-        <p class="byok-dialog-notice" data-i18n="ui.byokModalNotice">${escapeHtml(tCity(lang, 'ui.byokModalNotice'))}</p>
-        <label>
-          <span data-i18n="ui.byokBaseUrl">${escapeHtml(tCity(lang, 'ui.byokBaseUrl'))}</span>
-          <input type="url" data-byok-baseurl required placeholder="https://api.openai.com/v1" />
-        </label>
-        <label>
-          <span data-i18n="ui.byokModel">${escapeHtml(tCity(lang, 'ui.byokModel'))}</span>
-          <input type="text" data-byok-model required placeholder="gpt-4o-mini" />
-        </label>
-        <label>
-          <span data-i18n="ui.byokKey">${escapeHtml(tCity(lang, 'ui.byokKey'))}</span>
-          <input type="password" data-byok-apikey autocomplete="off" placeholder="sk-..." />
-        </label>
-        <p class="byok-dialog-status" data-byok-status></p>
-        <div class="byok-dialog-actions">
-          <button type="button" data-byok-test data-i18n="ui.byokTest">${escapeHtml(tCity(lang, 'ui.byokTest'))}</button>
-          <button type="button" class="is-primary" data-byok-save data-i18n="ui.byokSave">${escapeHtml(tCity(lang, 'ui.byokSave'))}</button>
-          <button type="button" data-byok-close data-i18n="ui.byokClose">${escapeHtml(tCity(lang, 'ui.byokClose'))}</button>
-        </div>
-      </form>
-    </dialog>
 
     <footer class="city-footer">
       <div class="container city-footer-inner">

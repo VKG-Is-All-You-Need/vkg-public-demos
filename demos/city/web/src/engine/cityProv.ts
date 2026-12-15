@@ -217,7 +217,7 @@ export async function insertEntityNoteInTx(
     simTime: number;
     semanticVersion: string;
     auditId: string | null;
-    status: 'committed' | 'rejected' | 'evolved' | 'agent_note';
+    status: 'committed' | 'rejected' | 'evolved' | 'agent_note' | 'rolled_back';
     titleZh: string;
     titleEn: string;
     bodyZh: string;

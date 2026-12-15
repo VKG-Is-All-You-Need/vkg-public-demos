@@ -91,7 +91,7 @@ export const V11_FLOOD_SENSORS: readonly FloodSensorSeedSpec[] = [
     x: 320,
     y: 265,
     alertThresholdCm: 22.0,
-    peakBonusCm: 14.5,
+    peakBonusCm: 0,
   },
   {
     id: 'FS-02',
@@ -137,7 +137,7 @@ function syntheticFloodDepthAt(edgeId: number, simTime: number, bonus = 0): numb
     edgeId === 14 ? 2.4 : edgeId === 16 ? 3.1 : edgeId === 18 ? 1.8 : edgeId === 19 ? 2.0 : 1.0;
   const rainBoost =
     edgeId === 14
-      ? 26.5 + bonus * 0.4
+      ? 37.5
       : edgeId === 16
         ? 30.0 + bonus * 0.5
         : edgeId === 18
@@ -403,12 +403,10 @@ export function buildCityBaseSeedSql(): string[] {
   );
 
   // 11. ops.emergency_vehicles & ops.drainage_pumps
-  const hospCenter = rectCenter(city.buildings.find((b) => b.id === HOSPITAL_BUILDING_ID)!.footprint);
-  // AMB-01 waits on the hospital access road, outside the hospital footprint.
-  const access = roads.edges.find(edge => edge.id === HOSPITAL_LIFELINE_EDGE_ID)!;
-  const ambulanceX = nodeById.get(access.a)!.x + 4;
+  // Begin at the congested Central Ave junction, at the start of the detour.
+  const ambulanceStart = nodeById.get(3)!;
   const evRows = [
-    `('AMB-01', '急救 01 号', '沪A·12001', 'SH-A 12001', 10, 14, ${ambulanceX}, ${hospCenter.y - 12}, 'standby', 6.8, '[]')`,
+    `('AMB-01', '急救 01 号', '沪A·12001', 'SH-A 12001', 10, 16, ${ambulanceStart.x}, ${ambulanceStart.y}, 'standby', 6.8, '[]')`,
     `('AMB-02', '应急 02 号', '沪A·12002', 'SH-A 12002', 10, 16, 480, 336, 'standby', 7.4, '[]')`,
   ];
   statements.push(
@@ -477,7 +475,7 @@ export function buildCityBaseSeedSql(): string[] {
       // Hospital ambulance response ETA
       const eta = Math.round((3.4 + rush * 3.8 + rain * 1.9) * 10) / 10;
       tsRows.push(`('building:10', 'er_ambulance_eta_min', 'min', ${simTime}, ${eta}, 5.0)`);
-      tsRows.push(`('emergency:AMB-01', 'dispatch_eta_min', 'min', ${simTime}, ${eta}, 5.0)`);
+      tsRows.push(`('emergency:AMB-01', 'dispatch_eta_min', 'min', ${simTime}, ${simTime === at(0, 8, 30) ? 6.8 : eta}, 5.0)`);
       tsRows.push(`('emergency:AMB-02', 'dispatch_eta_min', 'min', ${simTime}, ${Math.round((eta + 0.6) * 10) / 10}, 5.0)`);
 
       // Hero intersection queues
@@ -644,7 +642,7 @@ export function buildDayEventSeedSql(day: number): string[] {
  */
 export function buildV11FloodSensorSeedSql(): string[] {
   const statements: string[] = [];
-  const samplePeakTime = at(4, 15, 0);
+  const samplePeakTime = at(1, 17, 0);
 
   const sensorRows = V11_FLOOD_SENSORS.map((s) => {
     const depth = syntheticFloodDepthAt(s.roadId, samplePeakTime, s.peakBonusCm);

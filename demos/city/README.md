@@ -28,7 +28,7 @@ Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preser
    - **BYOK（Bring Your Own Key）OpenAI 兼容接口安全保障**：
      - API Key **仅保存在页面内存中**（绝不写入 `localStorage` / `sessionStorage`，不记录日志）；仅可持久化 `baseUrl` 与 `model`；
      - 拒绝非 HTTPS 接口（除显式本地测试模式下的环回地址）、传递 `redirect: 'error'`、限制最多 6 轮工具调用与超时；
-     - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，只有手动点击“确认执行（写入 PGlite）”才会提交。
+     - 所有 LLM 输出以纯文本安全渲染（零未转义 `innerHTML`）；模型仅能读取 Wiki / 时序 / 函数并**提出预演提案**，只有手动点击“同意执行方案”才会提交。
 
 4. **单事务在线本体演进（`v1.0 ↔ v1.1`）**
    - 一键原子创建 `hydro_ext.flood_sensors` / `hydro_ext.flood_readings`（4 处内涝水位传感器 `city:FloodSensor`）、运行正/反双例 W3C SHACL 自检、写入 PROV-O 演进审计并热切换语义包；失败自动回滚并保持 `v1.0`；切回 `v1.0` 时保留 `hydro_ext` 数据与完整哈希链，仅按语义版本门控隐藏 `v1.1` 能力。
@@ -43,9 +43,13 @@ Select a tree or search for **tree**, **park**, **lake** or **lamp**. The same d
 
 ## 智能体与动作 / Agent
 
-在「智能体与动作」中点击「运行」，查看 3D 标记、影响指标和 W3C SHACL 校验结果。前三个剧本可点「确认执行（写入 PGlite）」并从回执打开对象 Wiki 或审计记录。第四个剧本只能验证回滚并记录拒绝审计。点击「取消」或换剧本会撤销待确认的提案。刷新页面会重置整个内存数据库，包括审计记录。
+点击「演示」，看 AI 查实况、算效果、做安全检查。前三个场景可以点「同意执行方案」，在回执里查看对象百科、审计记录或「撤回此次操作」。撤回会恢复这次操作改动的业务数据、时序读数和 3D 场景，并追加一条审计记录。第四个场景会自动阻止封路，「确认拦截并留痕」只记录拦截，医院通道保持开放。
 
-Choose **Run** in the **Agent** tab to preview the 3D markers, impact metrics and W3C SHACL result. For the first three playbooks, **Confirm & write to PGlite** applies the action and opens a receipt with Wiki and audit links. The fourth playbook only allows a rollback check and rejection audit. Cancelling or switching playbooks discards a pending proposal. Reloading clears the in-memory database, including audit records.
+选择其他场景或取消会丢弃待确认的提案。回执只能撤回最近一次仍生效、版本未变化的操作。技术证据、模型设置和工具清单默认收起。刷新页面会清空内存中的数据和审计记录。
+
+Choose **Run** to inspect the incident, compare expected outcomes and review the safety check. In the first three scenarios, choose **Approve & Apply** to get a receipt with Wiki and audit links. **Undo Action** restores the affected rows, time series and 3D scene and appends a new audit record. The fourth scenario automatically prevents closure of the hospital’s only emergency route. **Confirm Block & Log** records the rejection and leaves the road open.
+
+Cancelling or switching scenarios discards pending proposals. Undo is available on the latest receipt while the version and revision are unchanged. Expand the evidence drawer for tool calls, SQL, SHACL and audit hashes. Model settings and the tool list open separately. Reloading clears the in-memory database and audit history.
 
 ## Quickstart & Testing
 

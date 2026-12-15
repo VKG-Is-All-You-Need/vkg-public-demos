@@ -321,7 +321,9 @@ const TOOLS: RegisteredTool[] = [
       const weather = observationAt(t);
       const rainPenalty = weather.precipitation > 0 ? 1.25 : 1.0;
       const optimizedFactor = row.signal_mode === 'optimized' ? 0.45 : 1.0;
-      const estimatedQueue = Math.round((1.5 + rush * 5.2 * rainPenalty * optimizedFactor) * 10) / 10;
+      const sample = await queryEntityTimeSeries(ctx.pg, `node:${nodeId}`, t, ctx.activeVersion, 'queue_vehicles');
+      const observed = sample.metric === 'queue_vehicles' ? sample.currentValue : null;
+      const estimatedQueue = observed ?? Math.round((1.5 + rush * 5.2 * rainPenalty * optimizedFactor) * 10) / 10;
       const hospitalDelayMin = Math.round((1.1 + estimatedQueue * 0.65) * 10) / 10;
       const recommendedNsGreen = Math.min(42, Math.max(28, Math.round(25 + rush * 12)));
 
@@ -362,6 +364,7 @@ const TOOLS: RegisteredTool[] = [
           items: { type: 'integer' },
           description: 'Road segment IDs for candidate corridor, e.g. [14, 2]',
         },
+        vehicleId: { type: 'string', description: 'Use the current ETA of this ambulance as the baseline' },
         simTime: { type: 'integer', description: 'Optional simulated time in seconds' },
       },
       required: ['roadIds'],
@@ -369,10 +372,11 @@ const TOOLS: RegisteredTool[] = [
     },
     validateArgs(raw) {
       const obj = asObject(raw, 'predictBypassETA');
-      assertAllowedKeys(obj, ['roadIds', 'simTime'], 'predictBypassETA');
+      assertAllowedKeys(obj, ['roadIds', 'simTime', 'vehicleId'], 'predictBypassETA');
       const roadIds = reqIntArray(obj, 'roadIds', 1, 20, 'predictBypassETA');
       const simTime = obj.simTime === undefined ? undefined : reqInt(obj, 'simTime', 0, 7 * 86400, 'predictBypassETA');
-      return simTime !== undefined ? { roadIds, simTime } : { roadIds };
+      const vehicleId = obj.vehicleId === undefined ? undefined : reqString(obj, 'vehicleId', 'predictBypassETA', 20);
+      return { roadIds, ...(simTime !== undefined ? { simTime } : {}), ...(vehicleId ? { vehicleId } : {}) };
     },
     async execute(args, ctx) {
       const roadIds = args.roadIds as number[];
@@ -391,7 +395,11 @@ const TOOLS: RegisteredTool[] = [
       const blocked = res.rows.filter((r) => r.status === 'closed' || Number(r.flood_depth_cm) >= 35);
       const totalLen = res.rows.reduce((sum, r) => sum + Number(r.length_m), 0);
       const rush = rushAt(t);
-      const baselineEtaMin = Math.round(((totalLen / 180) * (1 + rush * 1.45) + 3.2) * 10) / 10;
+      const vehicle = args.vehicleId ? await ctx.pg.query<{ eta_minutes: number }>(
+        'SELECT eta_minutes FROM ops.emergency_vehicles WHERE id = $1', [args.vehicleId],
+      ) : null;
+      if (vehicle && !vehicle.rows.length) throw new Error('Unknown emergency vehicle');
+      const baselineEtaMin = vehicle?.rows[0].eta_minutes ?? Math.round(((totalLen / 180) * (1 + rush * 1.45) + 3.2) * 10) / 10;
       const greenWaveEtaMin = blocked.length > 0 ? 99.9 : Math.max(2.9, Math.round(baselineEtaMin * 0.52 * 10) / 10);
 
       return {
@@ -411,7 +419,7 @@ const TOOLS: RegisteredTool[] = [
           greenWaveEtaMin,
           canActivate: blocked.length === 0,
         },
-        impactedEntities: ['emergency:AMB-01', 'building:10', ...roadIds.map((id) => `edge:${id}`)],
+        impactedEntities: [`emergency:${args.vehicleId ?? 'AMB-01'}`, 'building:10', ...roadIds.map((id) => `edge:${id}`)],
       };
     },
   },

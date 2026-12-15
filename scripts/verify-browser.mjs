@@ -1465,10 +1465,22 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
   const shot = async name => {
     if (!screenshotsDir) return;
     await page.mouse.move(4, 4);
-    await stage();
-    await saveScreenshot(page, screenshotsDir, name, 1300);
+    await page.locator('[data-city-stage]').evaluate(el => {
+      const top = el.getBoundingClientRect().top + scrollY - (innerHeight - el.offsetHeight) / 2;
+      window.scrollTo({ top, behavior: 'instant' });
+    });
+    try {
+      await saveScreenshot(page, screenshotsDir, name, 1300);
+    } catch (error) {
+      // SwiftShader can drop a frame during a weather transition.
+      if (!String(error).includes('Unable to capture screenshot')) throw error;
+      await saveScreenshot(page, screenshotsDir, name, 500);
+    }
   };
+  const panel = page.locator('[data-workbench-panel="agent"]');
+  const metrics = () => page.evaluate(() => window.__CITY_DEBUG__.getMetrics());
   const cards = async () => {
+    const compact = await panel.locator('[aria-pressed="true"]').count() > 0;
     const state = await page.locator('[data-playbook-btn]').evaluateAll(items => items.map(el => {
       const css = getComputedStyle(el);
       return {
@@ -1477,7 +1489,7 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
         run: el.querySelector('.playbook-run')?.textContent.trim(),
       };
     }));
-    if (state.length !== 4 || state.some(c => c.height < 54 || c.height > 69 || !c.border ||
+    if (state.length !== 4 || state.some(c => c.height < (compact ? 36 : 54) || c.height > (compact ? 60 : 120) || !c.border ||
       c.bg === 'rgba(0, 0, 0, 0)' || c.align !== 'left' || c.cursor !== 'pointer' || c.overflow || !c.run)) {
       throw new Error('city playbook cards ' + JSON.stringify(state));
     }
@@ -1504,13 +1516,25 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
       null, { timeout: 60_000 }));
     await page.evaluate(() => {
       window.__CITY_DEBUG__.endTour();
-      window.__agentMarker = true;
+      window.__agentMarker = window.__CITY_DEBUG__;
+      window.__agentStages = [];
+      const card = document.querySelector('[data-proposal-card]');
+      new MutationObserver(() => {
+        const stage = card.querySelector('[data-stage]')?.dataset.stage;
+        if (stage) window.__agentStages.push(stage);
+      }).observe(card, { childList: true });
     });
     if (await page.locator('html').getAttribute('data-theme') !== 'light') await click('[data-theme-toggle]');
     await click(agent);
     await cards();
-    await shot('01-agent-tab-light-initial.png');
+    if (await panel.locator('details[open]').count() || /SHACL|PGlite|PROV-O|API Key/.test(await panel.innerText())) {
+      throw new Error('City first visit should show only plain-language scenarios');
+    }
+    await shot('01-agent-clean-initial-zh.png');
+    await click('[data-playbook-btn="emergency_bypass"]');
+    await page.locator('.is-working .agent-stages').waitFor();
     await click('[data-playbook-btn="hospital_signal_opt"]');
+    await page.locator('[data-action="signal_optimized"] .pin-action.is-danger').waitFor();
     await click('[data-proposal-dismiss]');
     await page.locator('[data-proposal-card]').waitFor({ state: 'hidden' });
     const books = ['hospital_signal_opt', 'emergency_bypass', 'stormwater_pump', 'guardrail_block_hospital'];
@@ -1518,16 +1542,40 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
     for (const [index, id] of books.entries()) {
       const before = await audit();
       const rejected = index === 3;
+      await page.evaluate(() => { window.__agentStages = []; });
       await click(`[data-playbook-btn="${id}"]`);
       await visibleButton('[data-proposal-approve]');
       await page.locator(`[data-city-viewport][data-action="${actions[index]}"] .pin-action`).first().waitFor();
-      if (await page.locator('.agent-stages li').count() !== 4) throw new Error('Missing tool stages for ' + id);
-      if (rejected) await page.locator('.is-blocked .proposal-rule').filter({ hasText: 'HospitalLifelineAccessShape' }).waitFor();
-      if (index === 0) {
-        await shot('02-playbook1-proposal-3d.png');
+      const stages = await page.evaluate(() => window.__agentStages.join(''));
+      if (stages !== '1234' || await panel.locator('.agent-stages li.complete').count() !== 4) {
+        throw new Error('Unexpected stages for ' + id + ' ' + stages);
+      }
+      const kpis = await panel.locator('.agent-impact > div').allInnerTexts();
+      if (kpis.length !== 2 || !kpis[0].includes(['↓57%', '↓49%', '↓68%', '危险'][index])) {
+        throw new Error('Unexpected comparison ' + JSON.stringify(kpis));
+      }
+      if (await panel.locator('[data-action-evidence]').evaluate(el => el.open)) throw new Error('Evidence opened early');
+      if (index === 2) {
+        const m = await metrics();
+        if (!m.rainVisible || m.poolScale !== 1) throw new Error('Missing rain or flood pool');
+      }
+      if (rejected) {
+        await click('[data-theme-toggle]');
+        await click(lang);
+        await stage();
+        await click('[data-action-evidence] summary');
+        await panel.locator('[data-action-evidence] p').filter({ hasText: 'HospitalLifelineAccessShape' }).waitFor();
+        assertNoCjk('City EN evidence', await panel.innerText());
+        await click('[data-action-evidence] summary');
+        await click(agent);
+        await shot('06-scenario4-shacl-block-en.png');
+      }
+      if (!rejected) {
+        if (index === 0) await shot('02-scenario1-before-after-kpi.png');
         await click(lang);
         await cards();
-        assertNoCjk('city EN proposal', await page.locator('[data-workbench-panel="agent"]').innerText());
+        assertNoCjk('City EN proposal', await panel.innerText());
+        assertNoCjk('City EN callouts', (await page.locator('.pin-action').allTextContents()).join(' '));
         await click(lang);
       }
       await click('[data-proposal-approve]');
@@ -1538,36 +1586,61 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
         throw new Error('city audit mismatch ' + JSON.stringify({ id, before, after }));
       }
       if (index === 0) {
-        await shot('03-playbook1-committed-receipt.png');
+        await shot('03-scenario1-committed-undo.png');
         await click('[data-result-wiki]');
         await page.locator('[data-city-card][data-active-entity-key="node:7"]:visible').waitFor();
         await click('[data-card-close]');
       }
-      if (index === 1) await shot('04-playbook2-corridor-committed.png');
-      if (rejected) await shot('05-playbook4-shacl-rejected.png');
+      if (index === 1) {
+        await page.locator('.pin-action.is-success').filter({ hasText: 'AMB-01' }).waitFor();
+        const start = (await metrics()).ambulancePosition;
+        await page.waitForFunction(pos => {
+          const end = window.__CITY_DEBUG__.getMetrics().ambulancePosition;
+          return end && Math.hypot(end[0] - pos[0], end[2] - pos[2]) > 8;
+        }, start, { timeout: 8000 });
+        await shot('04-scenario2-ambulance-greenwave.png');
+      }
+      if (index === 2) {
+        await page.waitForFunction(() => window.__CITY_DEBUG__.getMetrics().poolScale < 0.94);
+        await shot('05-scenario3-storm-pump-drain.png');
+        await page.waitForFunction(() => window.__CITY_DEBUG__.getMetrics().poolScale < 0.4);
+      }
+      if (rejected) {
+        await page.locator('.pin-action.is-success').filter({ hasText: 'ER route stays open' }).waitFor();
+        if (await panel.locator('[data-result-undo]').count()) throw new Error('Cannot undo a rejected operation');
+      }
+      if (!(await panel.locator('[data-action-evidence]').textContent()).includes(after.hash)) throw new Error('Missing audit hash');
       await click('[data-result-audit]');
       await page.locator('.audit-item.is-linked:visible').filter({ hasText: after.hash }).waitFor({ timeout: 5000 });
       await click(agent);
+      if (!rejected) {
+        await click('[data-result-undo]');
+        await panel.locator('.is-undone').waitFor();
+        const undo = await audit();
+        if (!undo.valid || undo.count !== after.count + 1 || undo.revision !== after.revision + 1 || undo.status !== 'rolled_back') {
+          throw new Error('Unexpected undo ' + JSON.stringify(undo));
+        }
+        if (index === 0) await page.locator('.pin-action.is-danger').filter({ hasText: '5.4' }).waitFor();
+        if (index === 1 && (await metrics()).ambulancePosition) throw new Error('Ambulance still moving after undo');
+        if (index === 2 && (await metrics()).poolScale !== 1) throw new Error('Flood pool did not reset');
+      }
       console.log('[verify-browser] city agent', id, after.status, after.count);
     }
-    await click('[data-theme-toggle]');
-    await cards();
-    await click(lang);
     await cards();
     assertNoCjk('city EN receipt', await page.locator('[data-workbench-panel="agent"]').innerText());
-    if (!await page.evaluate(() => window.__agentMarker && document.documentElement.dataset.theme === 'dark')) {
+    if (!await page.evaluate(() => window.__agentMarker === window.__CITY_DEBUG__ && document.documentElement.dataset.theme === 'dark')) {
       throw new Error('city lost in-place agent state');
     }
     await click('[data-proposal-dismiss]');
     await page.locator('[data-proposal-card]').waitFor({ state: 'hidden' });
-    await shot('06-agent-tab-dark-en.png');
+    await click('[data-byok-config-btn]');
+    await page.locator('[data-byok-baseurl]:visible').waitFor();
     for (const chip of await page.locator('[data-prompt-chip]').all()) {
       await chip.click();
       if (await page.locator('[data-byok-prompt]').inputValue() !== await chip.textContent()) throw new Error('city BYOK chip');
     }
     await click('[data-byok-send]');
-    await page.locator('[data-byok-output]').filter({ hasText: 'API settings' }).waitFor();
-    await click('[data-byok-config-btn]');
+    await page.locator('[data-byok-output]').filter({ hasText: 'API key' }).waitFor();
     await click('[data-byok-close]');
     await click('[data-playbook-btn="stormwater_pump"]');
     await click('[data-result-evolve]');
@@ -1575,14 +1648,17 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
     await page.locator('[data-switch-v10]:visible').waitFor();
     await click(agent);
     await click('[data-playbook-btn="stormwater_pump"]');
-    await page.locator('.proposal-title').filter({ hasText: 'FS-01' }).waitFor();
+    await page.locator('.agent-stages').filter({ hasText: 'FS-01' }).waitFor();
     await click('[data-proposal-approve]');
     await click('[data-result-audit]');
     await click(agent);
+    await click('[data-tool-drawer] summary');
     const tools = await page.locator('[data-direct-tool]').evaluateAll(items => items.map(el => el.dataset.directTool));
     if (tools.length !== 9) throw new Error('city v1.1 registry incomplete');
     for (const tool of tools) {
       await click(`[data-direct-tool="${tool}"]`);
+      await page.locator('.trace-badge').filter({ hasText: tool }).first().waitFor({ state: 'attached' });
+      if (await page.locator('[data-action-evidence]').count()) await click('[data-action-evidence] summary');
       await page.locator('.trace-badge:visible').filter({ hasText: tool }).waitFor({ timeout: 10_000 });
       if (await page.locator('[data-proposal-card]').isVisible()) await click('[data-proposal-dismiss]');
     }

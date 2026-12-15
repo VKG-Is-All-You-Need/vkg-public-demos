@@ -159,6 +159,7 @@ export function formatClosureReason(reason: string, locale: Locale): string {
 }
 
 const PROV_ACTION_LABELS: Record<string, { zh: string; en: string }> = {
+  undo_action: { zh: '撤回操作', en: 'Undo action' },
   adjust_signal_timing: { zh: '信号配时优化', en: 'adjust_signal_timing' },
   activate_emergency_corridor: { zh: '急救绿波走廊', en: 'activate_emergency_corridor' },
   dispatch_drainage_pump: { zh: '排涝泵站调度', en: 'dispatch_drainage_pump' },
@@ -203,6 +204,8 @@ export function formatProvRecordSummary(
   const reqArgs = asObj(req?.args);
 
   switch (record.actionType) {
+    case 'undo_action':
+      return locale === 'en' ? `Restored ${record.targetEntity} to its state before ${req?.auditId}.` : record.summary;
     case 'adjust_signal_timing': {
       const bInt = asObj(before?.intersection);
       const aInt = asObj(after?.intersection);

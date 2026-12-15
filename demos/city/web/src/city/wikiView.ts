@@ -126,7 +126,9 @@ function renderLinkPills(links: readonly WikiLinkItem[], emptyMsg: string): stri
 
 function renderNoteItem(note: WikiNoteEntry, openNoteIds?: ReadonlySet<string>): string {
   const statusBadge =
-    note.status === 'rejected'
+    note.status === 'rolled_back'
+      ? `<span class="wiki-badge">${escapeHtml(tr('已撤回', 'UNDONE'))}</span>`
+      : note.status === 'rejected'
       ? `<span class="wiki-badge is-rejected">${escapeHtml(tr('护栏拦截', 'BLOCKED'))}</span>`
       : note.status === 'evolved'
         ? `<span class="wiki-badge is-evolved">${escapeHtml(tr('本体演进', 'EVOLVED'))}</span>`

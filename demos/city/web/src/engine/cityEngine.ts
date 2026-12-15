@@ -81,6 +81,7 @@ export interface CityEngine {
     opts: { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean },
   ): Promise<ToolInvocationResult>;
   executeProposal(proposalId: string, actor?: string): Promise<ActionExecutionResult>;
+  undoProposal(id: string): Promise<ActionExecutionResult>;
   cancelProposal(id: string): Promise<void>;
   getProposal(proposalId: string): ActionProposal | null;
   runPlaybook(
@@ -204,6 +205,11 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
       invokeCityTool(toolId, args, createToolContext(opts)),
     async executeProposal(proposalId, actor) {
       const res = await actionEngine.executeProposal(proposalId, actor);
+      stateRevision = res.stateRevision;
+      return res;
+    },
+    async undoProposal(id) {
+      const res = await actionEngine.undoProposal(id);
       stateRevision = res.stateRevision;
       return res;
     },

@@ -23,7 +23,7 @@ import type { CityEvolutionResult } from '../engine/cityEvolution';
 import type { OperationalSnapshotOverlay, PgCityQueryResult } from '../engine/cityQueriesPg';
 import type { EntityWikiDossier, WikiSearchItem, WikiSelection } from '../engine/cityWiki';
 import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
-import { renderAgentResult } from './agentView';
+import { renderAgentResult, renderStages } from './agentView';
 import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookStepLog } from '../engine/playbooks';
 import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
 import { tCity, type CityMessageKey } from '../i18n/dict';
@@ -277,7 +277,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const proposalCard = root.querySelector<HTMLElement>('[data-proposal-card]')!;
   const agentTraceEl = root.querySelector<HTMLElement>('[data-agent-trace]')!;
   const directToolsEl = root.querySelector<HTMLElement>('[data-direct-tools]')!;
-  const byokConfigBtn = root.querySelector<HTMLButtonElement>('[data-byok-config-btn]')!;
   const byokPromptInput = root.querySelector<HTMLInputElement>('[data-byok-prompt]')!;
   const byokSendBtn = root.querySelector<HTMLButtonElement>('[data-byok-send]')!;
   const byokOutputEl = root.querySelector<HTMLElement>('[data-byok-output]')!;
@@ -288,7 +287,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const auditChainBadge = root.querySelector<HTMLElement>('[data-audit-chain-badge]')!;
   const auditListEl = root.querySelector<HTMLElement>('[data-audit-list]')!;
 
-  const byokDialog = document.querySelector<HTMLDialogElement>('[data-byok-dialog]')!;
+  const byokDialog = root.querySelector<HTMLDetailsElement>('[data-byok-dialog]')!;
   const byokBaseUrlInput = document.querySelector<HTMLInputElement>('[data-byok-baseurl]')!;
   const byokModelInput = document.querySelector<HTMLInputElement>('[data-byok-model]')!;
   const byokKeyInput = document.querySelector<HTMLInputElement>('[data-byok-apikey]')!;
@@ -726,6 +725,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let toastTimer = 0;
   let activePlaybook: PlaybookId | null = null;
   let agentBusy = false;
+  let demo: { stage: number; proposal?: ActionProposal } | null = null;
+  const showProgress = () => {
+    if (!demo) return;
+    proposalCard.hidden = false;
+    proposalCard.className = 'proposal-box is-working';
+    proposalCard.innerHTML = renderStages(currentLang(), demo.stage, demo.proposal);
+  };
   let showAgentScene = false;
   let agentError = false;
 
@@ -739,14 +745,19 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       const active = btn.dataset.playbookBtn === activePlaybook;
       btn.disabled = agentBusy || !ready;
       btn.setAttribute('aria-pressed', String(active));
-      const status = !active ? 'agent.run' : agentBusy ? 'agent.busy'
+      const status = !active ? 'agent.run' : agentBusy || demo ? 'agent.busy'
+        : activeProposalExecution?.status === 'rolled_back' ? 'agent.undone'
         : !activeProposal?.conforms ? 'agent.blocked' : activeProposalExecution ? 'agent.done' : 'agent.pending';
       btn.querySelector('.playbook-run')!.textContent = tCity(currentLang(), status);
     }
     for (const btn of [byokSendBtn, evolveV11Btn, switchV10Btn, ...root.querySelectorAll<HTMLButtonElement>(
       '[data-direct-tool], [data-proposal-card] button, [data-wiki-tool]',
-    )]) btn.disabled = agentBusy || !ready;
-    if (!toast.hidden) toast.textContent = tCity(currentLang(), activeProposalExecution?.committed ? 'agent.saved' : 'agent.record');
+    )]) btn.disabled = agentBusy || !!demo || !ready;
+    if (!toast.hidden) {
+      const status = activeProposalExecution?.status;
+      toast.textContent = tCity(currentLang(), status === 'rolled_back' ? 'agent.restored'
+        : status === 'committed' ? 'agent.saved' : 'agent.record');
+    }
   };
 
   const reveal = (el: HTMLElement) => {
@@ -754,12 +765,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const renderProposalCard = (proposal: ActionProposal | null, execution?: ActionExecutionResult) => {
+    const evidenceOpen = proposal === activeProposal && proposalCard.querySelector<HTMLDetailsElement>('[data-action-evidence]')?.open;
     activeProposal = proposal;
     activeProposalExecution = execution ?? null;
     proposalCard.hidden = !proposal;
-    proposalCard.className = 'proposal-box ' + (!proposal?.conforms ? 'is-blocked' : execution ? 'is-committed' : 'is-pass');
+    if (proposal) agentTraceEl.hidden = true;
+    proposalCard.className = 'proposal-box ' + (!proposal?.conforms ? 'is-blocked' : execution?.status === 'rolled_back' ? 'is-undone' : execution ? 'is-committed' : 'is-pass');
     proposalCard.innerHTML = proposal
-      ? renderAgentResult(proposal, execution ?? null, lastAgentTrace?.steps ?? [], currentLang()) : '';
+      ? renderAgentResult(proposal, execution ?? null, lastAgentTrace?.steps ?? [], currentLang(), activePlaybook) : '';
+    if (evidenceOpen) proposalCard.querySelector<HTMLDetailsElement>('[data-action-evidence]')!.open = true;
     syncAgentControls();
   };
 
@@ -776,7 +790,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const withAgentLock = async (work: () => Promise<void>) => {
-    if (!engine?.isReady() || agentBusy) return;
+    if (!engine?.isReady() || agentBusy || demo) return;
     agentBusy = true;
     agentError = false;
     syncAgentControls();
@@ -798,9 +812,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     infoTarget = null;
     select(null);
     const effect = proposal.visualEffect;
-    guardrailFlashRoadId = !proposal.conforms && effect.kind === 'guardrail_blocked' ? effect.roadId : null;
+    guardrailFlashRoadId = !execution && !proposal.conforms && effect.kind === 'guardrail_blocked' ? effect.roadId : null;
     renderProposalCard(proposal, execution);
-    if (showAgentScene) scene?.showAction(proposal, execution?.committed);
+    if (showAgentScene) scene?.showAction(proposal, execution?.status, !!execution || !activePlaybook);
     requestSnapshot(false);
     reveal(proposalCard);
   };
@@ -1136,8 +1150,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (tabId === 'agent') endTour();
     if (tabId !== 'evolution' && showAgentScene !== (tabId === 'agent')) {
       showAgentScene = tabId === 'agent';
-      if (activeProposal) {
-        scene?.showAction(showAgentScene ? activeProposal : null, activeProposalExecution?.committed);
+      if (activeProposal || demo?.proposal) {
+        scene?.showAction(showAgentScene ? activeProposal ?? demo?.proposal ?? null : null, activeProposalExecution?.status);
         requestSnapshot(false);
       }
     }
@@ -1380,30 +1394,68 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   );
 
   // Playbooks, Proposals, Direct Tools, Evolution
-  playbookButtons.forEach((btn) =>
-    btn.addEventListener('click', () => void withAgentLock(async () => {
-      const playbook = CITY_PLAYBOOKS.find(p => p.id === btn.dataset.playbookBtn)!;
-      const cleared = resetAgent();
-      activePlaybook = playbook.id;
-      syncAgentControls();
-      endTour();
-      t = playbook.recommendedSimTime;
-      setPlaying(false);
+  // Scene selection is interruptible. Only a human commit/undo holds the UI lock.
+  const runDemo = async (id: PlaybookId) => {
+    if (!engine?.isReady() || agentBusy) return;
+    const playbook = CITY_PLAYBOOKS.find(p => p.id === id)!;
+    const current: NonNullable<typeof demo> = { stage: 1 };
+    demo = current;
+    const cleared = resetAgent();
+    activePlaybook = id;
+    endTour();
+    setView('city');
+    infoTarget = null;
+    select(null);
+    t = playbook.recommendedSimTime;
+    setPlaying(false);
+    showProgress();
+    syncAgentControls();
+    reveal(proposalCard);
+    const pause = () => new Promise<void>(resolve => window.setTimeout(resolve, reduced ? 0 : 320));
+    const stale = () => signal.aborted || demo !== current;
+    try {
       await cleared;
-      const run = await engine!.runPlaybook(playbook.id, { simTime: t, sources: activeSourcesSet, detail });
-      renderAgentTrace(playbook.titleZh, playbook.titleEn, run.steps, run.narrativeZh, run.narrativeEn);
+      if (stale()) return;
+      const [run] = await Promise.all([
+        engine.runPlaybook(id, { simTime: t, sources: activeSourcesSet, detail }), pause(),
+      ]);
       if (!run.proposal) throw new Error('Missing playbook proposal');
+      current.proposal = run.proposal;
+      if (!stale() && showAgentScene) scene?.showAction(run.proposal);
+      for (const step of [2, 3]) {
+        if (stale()) break;
+        current.stage = step;
+        showProgress();
+        await pause();
+      }
+      if (stale()) {
+        if (!signal.aborted) await engine.cancelProposal(run.proposal.proposalId);
+        return;
+      }
+      demo = null;
+      lastAgentTrace = { titleZh: playbook.titleZh, titleEn: playbook.titleEn,
+        steps: run.steps, narrativeZh: run.narrativeZh, narrativeEn: run.narrativeEn };
       presentAction(run.proposal);
-    }), { signal }),
-  );
+    } catch (err) {
+      if (stale()) return;
+      console.error('[city] demo failed', err);
+      demo = null;
+      await resetAgent();
+      agentError = true;
+      syncAgentControls();
+    }
+  };
+  playbookButtons.forEach(btn => btn.addEventListener('click',
+    () => void runDemo(btn.dataset.playbookBtn as PlaybookId), { signal }));
 
   proposalCard.addEventListener('click', (event) => {
     const target = event.target as Element;
     const proposal = activeProposal;
     if (!proposal || agentBusy) return;
-    if (target.closest('[data-proposal-approve]')) {
+    const undo = target.closest('[data-result-undo]');
+    if (undo || target.closest('[data-proposal-approve]')) {
       void withAgentLock(async () => {
-        const result = await engine!.executeProposal(proposal.proposalId);
+        const result = await (undo ? engine!.undoProposal(proposal.proposalId) : engine!.executeProposal(proposal.proposalId));
         stateRevision = result.stateRevision;
         presentAction(proposal, result);
         window.clearTimeout(toastTimer);
@@ -1569,15 +1621,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     renderByokStatus();
   };
 
-  byokConfigBtn.addEventListener(
-    'click',
-    () => {
-      syncByokDialogFields();
-      byokDialog.showModal();
-    },
-    { signal },
-  );
-  byokCloseBtn.addEventListener('click', () => byokDialog.close(), { signal });
+  syncByokDialogFields();
+  byokCloseBtn.addEventListener('click', () => { byokDialog.open = false; }, { signal });
   byokSaveBtn.addEventListener(
     'click',
     () => {
@@ -1591,7 +1636,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       lastByokOutput = null;
       renderByokOutput();
       renderByokStatus();
-      byokDialog.close();
+      byokPromptInput.focus();
     },
     { signal },
   );
@@ -1623,7 +1668,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const sendByokPrompt = async () => {
     const promptText = byokPromptInput.value.trim();
-    if (agentBusy || !engine?.isReady()) return;
+    if (agentBusy || demo || !engine?.isReady()) return;
     const cfg = loadByokConfig();
     const apiKey = getByokApiKey();
     if (!apiKey || !cfg.baseUrl || !cfg.model || !promptText) {
@@ -2362,7 +2407,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       lastSelectionKey = '';
-      if (showAgentScene && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.committed);
+      if (showAgentScene && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.status);
       requestSnapshot(!activeProposal);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
       requestAnimationFrame(() => startDbBoot());
@@ -2395,7 +2440,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     syncTourLocale();
     renderDirectTools();
     syncAgentControls();
-    if (lastAgentTrace) {
+    showProgress();
+    if (showAgentScene && demo?.proposal) scene?.showAction(demo.proposal, undefined, false);
+    if (lastAgentTrace && !activeProposal) {
       renderAgentTrace(
         lastAgentTrace.titleZh,
         lastAgentTrace.titleEn,
@@ -2406,7 +2453,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     if (activeProposal) {
       renderProposalCard(activeProposal, activeProposalExecution ?? undefined);
-      if (showAgentScene) scene?.showAction(activeProposal, activeProposalExecution?.committed, false);
+      if (showAgentScene) scene?.showAction(activeProposal, activeProposalExecution?.status, false);
     }
     if (lastEvolutionResult) {
       renderEvolutionSteps(lastEvolutionResult);
