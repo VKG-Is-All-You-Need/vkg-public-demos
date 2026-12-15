@@ -8,6 +8,7 @@
  */
 import { city, type Building } from '../geo/city';
 import { rectCenter, seededRandom, type Point } from '../geo/spatial';
+import { shops } from './commerce';
 import { DAY, DAYS, at, hours } from './time';
 
 const byName = (name: string) => city.buildings.find((b) => b.name === name)!;
@@ -32,6 +33,7 @@ const nearestOffice = (p: Point) =>
 
 // ── 企业 ──
 export interface Company {
+  slug: string;
   id: number;
   name: string;
   buildingId: number;
@@ -42,10 +44,10 @@ const hospital = byName('市立医院');
 const designOffice = nearestOffice({ x: 300, y: 300 });
 
 export const companies: Company[] = [
-  { id: 1, name: '星河科技', buildingId: central.id },
-  { id: 2, name: '云杉设计', buildingId: designOffice.id },
-  { id: 3, name: '市立医院', buildingId: hospital.id },
-  { id: 4, name: '畅行出行', buildingId: 0 },
+  { id: 1, slug: 'starlight', name: '星河科技', buildingId: central.id },
+  { id: 2, slug: 'spruce', name: '云杉设计', buildingId: designOffice.id },
+  { id: 3, slug: 'hospital', name: '市立医院', buildingId: hospital.id },
+  { id: 4, slug: 'smoothride', name: '畅行出行', buildingId: 0 },
 ];
 export const companyById = new Map(companies.map((c) => [c.id, c]));
 
@@ -140,7 +142,7 @@ export const personas: Person[] = [
   persona({
     id: 'P06',
     name: '赵敏',
-    role: '街角咖啡店主',
+    role: '咖啡店主',
     homeId: zhaoHome.id,
     color: '#ff9f6b',
   }),
@@ -249,7 +251,13 @@ const outside = buildOutsiders();
 export const outsiders = outside.outsiders;
 export const staff = outside.staff;
 
-export const personById = new Map([...people, ...outsiders].map((p) => [p.id, p]));
+// Staff have their own shifts. A proprietor can own several venues without
+// being counted as physically present at all of them.
+export const shopStaff: Person[] = shops.map(shop => ({
+  id: shop.staffId, kind: 'outsider', persona: false, card: shop.staffId,
+  workplace: shop.buildingId, pace: 1.3,
+}));
+export const personById = new Map([...people, ...outsiders, ...shopStaff].map((p) => [p.id, p]));
 export const isPersona = (id: string) => personById.get(id)?.persona === true;
 
 // ── 排班：员工计划几点进门、几点离开（实际的门禁记录见 records.ts） ──

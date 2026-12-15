@@ -183,7 +183,12 @@ const TOOLS: RegisteredTool[] = [
           className: wiki.className,
           titleZh: wiki.titleZh,
           titleEn: wiki.titleEn,
-          facts: wiki.facts.filter(f => f.connected).map((f) => ({ label: f.labelEn, value: f.valueEn })),
+          facts: wiki.facts.filter(f => f.connected).map(f => ({
+            label: [f.labelEn, f.labelLink?.labelEn].filter(Boolean).join(' '),
+            value: f.valueEn,
+            entities: [...(f.labelLink ? [f.labelLink] : []), ...(f.links ?? [])]
+              .map(l => ({ key: l.targetKey, title: l.labelEn })),
+          })),
           currentMetric: wiki.timeSeries.currentValue,
           metricName: wiki.timeSeries.metric,
           links: wiki.outgoingLinks.map((l) => l.targetKey),
@@ -265,7 +270,7 @@ const TOOLS: RegisteredTool[] = [
       return { query: reqString(obj, 'query', 'search_entities', 60) };
     },
     async execute(args, ctx) {
-      const matches = await searchWikiEntities(ctx.pg, String(args.query), ctx.activeVersion);
+      const matches = await searchWikiEntities(ctx.pg, String(args.query), ctx.activeVersion, ctx.detail);
       return {
         toolId: 'search_entities',
         kind: 'read',

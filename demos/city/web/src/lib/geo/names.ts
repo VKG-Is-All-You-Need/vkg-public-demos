@@ -33,7 +33,7 @@ const ESTATES: Record<string, string> = {
 
 const TERMS: Record<string, string> = {
   // 具名建筑
-  拾光咖啡: 'Glimmer Cafe',
+  拾光咖啡: 'Shiguang Cafe',
   街角咖啡: 'Corner Cafe',
   梧桐咖啡: 'Parasol Cafe',
   云朵咖啡: 'Cloud Cafe',
@@ -80,7 +80,7 @@ const TERMS: Record<string, string> = {
   人民路: "People's Road",
   北园街: 'North Garden Street',
   // 企业
-  星河科技: 'Galaxy Tech',
+  星河科技: 'Starlight Tech',
   云杉设计: 'Spruce Design',
   畅行出行: 'SmoothRide',
   // 人物与职业
@@ -94,8 +94,10 @@ const TERMS: Record<string, string> = {
   产品经理: 'Product manager',
   后端工程师: 'Backend engineer',
   护士: 'Nurse',
+  医生: 'Doctor',
+  门店值班员: 'Shop attendant',
   网约车司机: 'Ride-hailing driver',
-  街角咖啡店主: 'Owner of Corner Cafe',
+  咖啡店主: 'Cafe owner',
   上班族: 'Office worker',
   公交司机: 'Bus driver',
   配送员: 'Courier',

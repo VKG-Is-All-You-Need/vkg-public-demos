@@ -84,7 +84,7 @@ export const SOURCES: DataSource[] = [
       id: 'mobility',
       system: 'Kafka → ClickHouse',
       catalog: 'mobility',
-      tables: ['transit_taps', 'ride_orders'],
+      tables: ['transit_taps', 'ride_orders', 'visits'],
       color: '#ff9f6b',
     },
     {
@@ -104,7 +104,7 @@ export const SOURCES: DataSource[] = [
       id: 'iot',
       system: 'MQTT → TimescaleDB',
       catalog: 'iot',
-      tables: ['devices', 'footfall', 'env_readings', 'lamp_readings'],
+      tables: ['devices', 'footfall_events', 'footfall_hourly', 'env_readings', 'lamp_readings'],
       color: '#7fd38a',
     },
     {
@@ -166,7 +166,7 @@ export const SOURCES: DataSource[] = [
       id: 'hr',
       system: 'SQL Server（HR）',
       catalog: 'hr',
-      tables: ['companies', 'employment', 'work_sessions', 'parking_permits', 'garage_entries'],
+      tables: ['companies', 'employment', 'work_sessions', 'access_events', 'parking_permits', 'garage_entries'],
       color: '#f29fb8',
     },
     {
@@ -187,7 +187,7 @@ export const SOURCES: DataSource[] = [
       id: 'community',
       system: 'PostgreSQL（社区 App）',
       catalog: 'community',
-      tables: ['residents', 'events', 'event_attendance'],
+      tables: ['people', 'residents', 'events', 'event_attendance'],
       color: '#c9a0f0',
     },
     { name: '社区应用', refresh: '实时', description: '居民住址、社区活动与报名记录。' },

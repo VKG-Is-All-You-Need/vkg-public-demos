@@ -98,8 +98,10 @@ export async function urbanWiki(
       (a.healthy ? 'Healthy' : 'Inspect') + (a.drip ? ' · Drip' : ' · Manual'));
     const kg = (a.dbh_cm * a.radius_m * (a.healthy ? 0.32 : 0.23)).toFixed(1);
     fact('gis', '估算年固碳量', 'Est. annual uptake', kg + ' kg CO₂/年', kg + ' kg CO₂/yr');
-    fact('iot', a.sensor_id + ' 空气湿度', a.sensor_id + ' humidity',
+    fact('iot', '空气湿度', 'Humidity',
       a.humidity === null ? '离线' : a.humidity + '%', a.humidity === null ? 'Offline' : a.humidity + '%');
+    facts.at(-1)!.labelLink = { targetKey: 'sensor:' + a.sensor_id, labelZh: a.sensor_id,
+      labelEn: a.sensor_id, relationZh: '邻近传感器', relationEn: 'Nearby sensor' };
   } else if (sel.type === 'lamp') {
     trendSource = 'iot';
     const { rows: [a] } = await pg.query<{ rated_watts: number; power_w: number }>(
@@ -113,7 +115,8 @@ export async function urbanWiki(
       `SELECT count(*) FILTER (WHERE kind = 'tree')::int trees, count(*) FILTER (WHERE kind = 'shrub')::int shrubs
        FROM gis.plantings WHERE park_slug = $1`, [sel.id]);
     fact('gis', '绿化清单', 'Plantings', a.trees + ' 株乔木 · ' + a.shrubs + ' 处灌木', a.trees + ' trees · ' + a.shrubs + ' shrubs');
-    fact('weather', '估算游客密度', 'Est. visitor density', ts.currentValue + ' 人/公顷', ts.currentValue + ' people/ha');
+    trendSource = 'mobility';
+    fact('mobility', '在园密度', 'Visitor density', ts.currentValue + ' 人/公顷', ts.currentValue + ' people/ha');
   } else if (sel.type === 'lake') {
     secondary = await urbanSeries(pg, ts.entityId, t, 'water_temp_c');
     const { rows: [a] } = await pg.query<{ area_m2: number }>('SELECT area_m2 FROM gis.water_bodies WHERE id = $1', [sel.id]);
@@ -121,9 +124,11 @@ export async function urbanWiki(
     fact('weather', '估算水位', 'Est. level', ts.currentValue + ' cm');
   } else if (sel.type === 'station') {
     const { rows: [a] } = await pg.query<{ line_zh: string; line_en: string }>('SELECT * FROM gis.stations WHERE id = $1', [sel.id]);
+    trendSource = 'mobility';
     fact('gis', '线路', 'Lines', a.line_zh, a.line_en);
   } else if (sel.type === 'stop') {
     const { rows: [a] } = await pg.query<{ x: number; y: number }>('SELECT * FROM gis.bus_stops WHERE id = $1', [sel.id]);
+    trendSource = 'mobility';
     fact('gis', '站台坐标', 'Platform', Math.round(a.x) + ', ' + Math.round(a.y));
   } else {
     const { rows: [a] } = await pg.query<{ humidity: number; precipitation: number }>(

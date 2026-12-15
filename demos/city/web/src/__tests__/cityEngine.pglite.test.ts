@@ -22,6 +22,9 @@ import { CITY_PLAYBOOKS } from '../engine/playbooks';
 import { setLang } from '../i18n/runtime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
 import { at } from '../lib/city/time';
+import { shops } from '../lib/city/commerce';
+import { busLoad, footfallCount } from '../lib/city/records';
+import { parkHectares } from '../engine/attendanceSeries';
 
 describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
   let engine: CityEngine;
@@ -205,6 +208,118 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
 
     const hits = await engine.searchEntities('医院');
     expect(hits.some((h) => h.entityKey === 'building:10')).toBe(true);
+  });
+
+  const clock = at(0, 8, 30);
+  const read = (key: string, detail = true, simTime = clock) =>
+    engine.getEntityWiki(key, { detail, simTime, sources: fullSources });
+  type Dossier = Awaited<ReturnType<typeof read>>;
+  const links = (wiki: Dossier) => [...wiki.outgoingLinks, ...wiki.backlinks].map(l => l.targetKey);
+  const render = (wiki: Dossier) => renderWikiDossierHtml(wiki, {
+    simTime: clock, collapsed: false, canBack: false, canForward: false,
+  });
+
+  it('connects the on-duty roster to access events, employees and the tower', async () => {
+    const office = await read('building:16');
+    const employer = await read('company:starlight');
+    const lin = await read('person:P01');
+    expect(office.facts.find(f => f.source === 'hr')?.links?.map(l => l.labelZh)).toEqual(['林晓']);
+    expect(office.timeSeries.currentValue).toBe(1);
+    expect(links(office)).toEqual(expect.arrayContaining(['company:starlight', 'person:P01']));
+    expect(employer.className).toBe(':Company');
+    expect(links(employer)).toEqual(expect.arrayContaining(['building:16', 'person:P01', 'person:P02']));
+    expect(employer.ledgers[0].rows.map(e => e.link.targetKey)).toEqual(['person:P01']);
+    expect(links(lin)).toEqual(expect.arrayContaining(['company:starlight', 'building:16', 'station:3']));
+    expect(lin.ledgers[0].rows.some(e => e.kind === 'in')).toBe(true);
+    expect(links(await read('building:10'))).toEqual(expect.arrayContaining(['person:P04', 'emergency:AMB-01']));
+  });
+
+  it('matches SQL rolling and cumulative footfall with individual records and reverse visitor links', async () => {
+    for (const t of [at(0,6), clock, at(1,19,30)]) {
+      const day = Math.floor(t / 86400);
+      const { rows: [expected] } = await engine.getPgRuntime().query<{ total: number; recent: number }>(`
+        SELECT count(*)::int total, count(*) FILTER(WHERE sim_time >= $1::float8 - 3600)::int recent
+        FROM mobility.visits WHERE kind IN ('shop','event') AND shop_id=1 AND day_idx=$2 AND sim_time < $1 AND sim_time >= $3`,
+        [t, day, at(day,6)]);
+      for (const key of ['building:1','merchant:shiguang_cafe','sensor:S01']) {
+        const wiki = await read(key, true, t);
+        const records = wiki.ledgers[0].rows;
+        expect(wiki.facts.find(f => f.source === 'iot')?.valueZh)
+          .toBe(`近1h ${expected.recent} 人次 · 今日累计 ${expected.total} 人次`);
+        expect(wiki.timeSeries.currentValue).toBe(expected.total);
+        expect(new Set(records.map(r => r.id)).size).toBe(expected.total);
+        expect(records.filter(r => r.time >= t - 3600)).toHaveLength(expected.recent);
+        if (t === clock) {
+          expect(links(wiki)).toContain('person:P06');
+          const named = records.find(r => !r.link.labelZh.startsWith('访客'))!;
+          const visitor = await read(named.link.targetKey);
+          expect(links(visitor)).toEqual(expect.arrayContaining(['building:1', 'merchant:shiguang_cafe', 'sensor:S01']));
+          expect(visitor.ledgers[0].rows.map(r => r.id)).toContain(named.id);
+          expect(links(wiki)).toContain(named.link.targetKey);
+        }
+      }
+    }
+    expect(links(await read('person:P06'))).toContain('merchant:shiguang_cafe');
+    expect(links(await read('sensor:S01'))).toEqual(expect.arrayContaining(['building:1', 'merchant:shiguang_cafe']));
+  }, 20_000);
+
+  it('ties each counter to its own venue and reconciles park, bus and station totals', async () => {
+    const pg = engine.getPgRuntime();
+    const t = at(0, 18);
+    const { rows: counts } = await pg.query<{ sensor_id: string; n: number }>(
+      'SELECT sensor_id, count(*)::int n FROM iot.footfall_events WHERE day_idx = 0 AND sim_time >= $1 AND sim_time < $2 GROUP BY sensor_id',
+      [at(0, 6), t]);
+    for (const shop of shops) {
+      expect(counts.find(c => c.sensor_id === shop.sensor)?.n ?? 0).toBe(footfallCount(shop, at(0,6), t));
+      const wiki = await read('sensor:' + shop.sensor, false, t);
+      expect(wiki.className).toBe(':FootfallSensor');
+      expect(links(wiki)).toEqual(expect.arrayContaining(['merchant:' + shop.slug, 'building:' + shop.buildingId]));
+      expect(wiki.timeSeries.currentValue).toBe(footfallCount(shop, at(0,6), t));
+    }
+    const park = await read('park:lakeside', true, t);
+    const active = park.facts.find(f => f.labelEn === 'In the park')!.links!;
+    expect(park.timeSeries.currentValue).toBe(Math.round(active.length / parkHectares * 100) / 100);
+    const station = await read('station:3', true, t);
+    expect(station.ledgers[0].rows.length).toBeGreaterThan(0);
+    expect(station.timeSeries.currentValue).toBe(station.ledgers[0].rows.length);
+    for (const id of ['B1','B2','B3','B4']) {
+      const bus = await read('vehicle:' + id, true, t);
+      expect(bus.timeSeries.currentValue).toBe(busLoad(id, t));
+      expect(bus.facts.find(f => f.labelEn === 'Passengers')?.links).toHaveLength(busLoad(id, t));
+    }
+  }, 15_000);
+
+  it('keeps aggregate records anonymous while preserving business links', async () => {
+    for (const key of ['building:16', 'company:starlight', 'building:1', 'merchant:shiguang_cafe',
+      'sensor:S01', 'building:10', 'person:P01', 'vehicle:V0001', 'park:lakeside', 'station:3']) {
+      const masked = await read(key, false);
+      expect(masked.ledgers).toHaveLength(0);
+      expect(links(masked).some(k => k.startsWith('person:'))).toBe(false);
+      expect(render(masked)).not.toMatch(/林晓|陈雨|赵敏|王磊|person:P0/);
+      expect(render(masked)).toContain('data-wiki-detail');
+    }
+    expect(links(await read('building:1', false))).toEqual(expect.arrayContaining(['merchant:shiguang_cafe','sensor:S01']));
+    expect(await engine.searchEntities('林晓', false)).toEqual([]);
+  });
+
+  it('resolves both languages in place across sensors, attendance, transit and visit ledgers', async () => {
+    for (const [q, key] of Object.entries({ Starlight: 'company:starlight', 星河科技: 'company:starlight',
+      Shiguang: 'merchant:shiguang_cafe', 拾光咖啡: 'merchant:shiguang_cafe', S01: 'sensor:S01',
+      林晓: 'person:P01', 赵敏: 'person:P06', E10: 'sensor:E10', WX01: 'weather:WX01' })) {
+      expect((await engine.searchEntities(q)).map(r => r.entityKey)).toContain(key);
+    }
+    for (const key of ['building:1','building:16','company:starlight','merchant:shiguang_cafe','sensor:S01',
+      'sensor:E10','person:P01','person:P06','vehicle:B1','station:3','park:lakeside','stop:7','tree:1','edge:14']) {
+      const wiki = await read(key);
+      for (const f of wiki.facts) {
+        if (f.labelLink) expect(links(wiki)).toContain(f.labelLink.targetKey);
+        for (const target of f.links ?? []) expect(links(wiki)).toContain(target.targetKey);
+      }
+      setLang('en');
+      expect(render(wiki)).not.toMatch(/[一-鿿]/);
+      setLang('zh');
+      expect(render(wiki)).toContain(wiki.titleZh);
+    }
   });
 
   it('commits Playbook #1 safe action atomically, updates DB/Wiki, and preserves valid PROV-O hash chain', async () => {

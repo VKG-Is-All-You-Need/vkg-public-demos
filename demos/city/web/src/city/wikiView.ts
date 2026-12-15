@@ -4,6 +4,7 @@
  * Security: ALL dynamic strings (entity titles, YAML, notes, LLM text, SQL, hashes)
  * pass through `escapeHtml` before insertion — zero unescaped HTML rendering.
  */
+import type { WikiLedger } from '../engine/wikiRecords';
 import { urbanMetrics } from '../engine/urbanSeries';
 import { escapeHtml } from 'vkg-3d-layers';
 import type { EntityTimeSeriesResult } from '../engine/cityQueriesPg';
@@ -40,6 +41,7 @@ function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string
   const labels = urbanMetrics[ts.metric];
   const metric = labels ? tr(labels[0], labels[1]) : ts.metric;
   const unit = ts.metric === 'visitor_density' ? tr('人/公顷', 'people/ha') : ts.unit;
+  const decimals = ts.metric === 'visitor_density' ? 2 : ts.unit === '' ? 0 : 1;
   if (labels && !pts.length) return '<p class="wiki-empty">' + tr('趋势数据源未接入', 'Trend source disconnected') + '</p>';
   if (pts.length === 0) {
     return `<p class="wiki-empty">${escapeHtml(tr('暂无当日时序采样点。', 'No time-series points for this day.'))}</p>`;
@@ -86,7 +88,7 @@ function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string
       <div class="wiki-spark-head">
         <span class="wiki-spark-metric">${escapeHtml(metric)}</span>
         <span class="wiki-spark-val ${exceeds ? 'is-alert' : ''}">
-          ${curVal.toFixed(1)} ${escapeHtml(unit)}
+          ${curVal.toFixed(decimals)} ${escapeHtml(unit)}
           ${ts.threshold !== null ? `<em>(${escapeHtml(tr('阈值', 'limit'))} ${ts.threshold})</em>` : ''}
         </span>
       </div>
@@ -107,6 +109,46 @@ function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string
         <span>24:00</span>
       </div>
     </div>`;
+}
+
+function inlineLink(ref: WikiLinkItem): string {
+  return `<button type="button" class="wiki-inline" data-wiki-link="${escapeHtml(ref.targetKey)}"
+    title="${escapeHtml(tr(ref.relationZh, ref.relationEn))}">${escapeHtml(tr(ref.labelZh, ref.labelEn))}</button>`;
+}
+
+function renderLedger(log: WikiLedger, open: boolean) {
+  const count = log.rows.length;
+  const summary = {
+    visits: tr(`查看今日累计 ${count} 条客流明细`, `View all ${count} visits today`),
+    access: tr(`今日门禁记录 · ${count} 条`, `Today's badge events · ${count}`),
+    journey: tr(`今日行程与打卡 · ${count} 条`, `Today's journey and check-ins · ${count}`),
+    passages: tr(`今日通行记录 · ${count} 条`, `Today's passages · ${count}`),
+  }[log.type];
+  if (!open && count > 100) {
+    return `<details class="wiki-ledger" data-wiki-list="${log.type}" data-total="${count}" data-deferred>
+      <summary>${escapeHtml(summary)} <small>${tr('PGlite 实查', 'PGlite')}</small></summary></details>`;
+  }
+  const kinds: Record<string, string> = {
+    in: tr('签到', 'In'), out: tr('签退', 'Out'), board: tr('上车', 'Board'), alight: tr('下车', 'Alight'),
+    transfer: tr('换乘', 'Transfer'), shop: tr('进店', 'Entry'), home: tr('居家', 'Home'),
+    work: tr('到岗', 'Work'), visit: tr('到访', 'Visit'), event: tr('活动', 'Event'),
+    run: tr('跑步', 'Run'), stroll: tr('散步', 'Walk'), drive: tr('驾驶', 'Drive'),
+    bus: tr('乘车', 'Bus'), taxi: tr('打车', 'Taxi'), ride: tr('乘车', 'Ride'),
+  };
+  return `<details class="wiki-ledger" data-wiki-list="${log.type}" data-total="${count}" ${open ? 'open' : ''}>
+    <summary>${escapeHtml(summary)} <small>${tr('PGlite 实查', 'PGlite')}</small></summary>
+    <div class="wiki-ledger-scroll">
+      <table>
+        <thead><tr><th>${tr('时间', 'Time')}</th><th>${tr('记录编号', 'Record ID')}</th><th>${tr('类型', 'Type')}</th>
+        <th>${log.type === 'journey' ? tr('对象', 'Place') : tr('人员', 'Person')}</th></tr></thead>
+        <tbody>${log.rows.map(r => `<tr data-record-id="${escapeHtml(r.id)}">
+          <td>${formatTime(r.time)}:${String(Math.floor(r.time % 60)).padStart(2, '0')}</td>
+          <td>${escapeHtml(r.id)}</td><td>${escapeHtml(kinds[r.kind] ?? tr('到访', 'Visit'))}</td>
+          <td>${inlineLink(r.link)}</td></tr>`).join('')}</tbody>
+      </table>
+      ${!count ? `<p class="wiki-empty">${tr('截至此刻暂无记录', 'No records yet')}</p>` : ''}
+    </div>
+  </details>`;
 }
 
 function renderLinkPills(links: readonly WikiLinkItem[], emptyMsg: string): string {
@@ -170,23 +212,35 @@ export function renderWikiDossierHtml(
     canBack: boolean;
     canForward: boolean;
     yamlOpen?: boolean;
+    openLists?: ReadonlySet<string>;
     openNoteIds?: ReadonlySet<string>;
   },
 ): string {
   const title = tr(wiki.titleZh, wiki.titleEn);
   const kind = tr(wiki.kindZh, wiki.kindEn);
   const outgoingHtml = renderLinkPills(wiki.outgoingLinks, tr('无出向关联', 'No outgoing links'));
-  const backlinksHtml = renderLinkPills(wiki.backlinks, tr('无反向引用', 'No backlinks'));
+  // A visit ledger already provides every visitor link, including repeat
+  // visits. Keep long reverse indexes compact while preserving the graph.
+  const manyVisits = wiki.ledgers.some(l => l.rows.length > 100);
+  const backlinksHtml = renderLinkPills(manyVisits ? wiki.backlinks.slice(0, 15) : wiki.backlinks, tr('无反向引用', 'No backlinks'));
 
-  const factsHtml = wiki.facts
-    .map(
-      (f) => `
-      <li class="${f.connected ? '' : 'is-off'}" style="--source:${sourceColor(f.source)}">
-        <span class="card-source">${escapeHtml(sourceLabel(f.source))}</span>
-        <span class="card-text"><strong>${escapeHtml(tr(f.labelZh, f.labelEn))}${tr('：', ': ')}</strong>${f.connected ? escapeHtml(tr(f.valueZh, f.valueEn)) : escapeHtml(tr('数据源未接入', 'Source disconnected'))}</span>
-      </li>`,
-    )
-    .join('');
+  const privatePerson = !wiki.detail && wiki.selection.type === 'person';
+  const factsHtml = wiki.facts.map((f, i) => {
+    const links = f.connected ? f.links ?? [] : [];
+    const label = tr(f.labelZh, f.labelEn);
+    const value = f.connected ? tr(f.valueZh, f.valueEn) : tr('数据源未接入', 'Source disconnected');
+    const extra = links.slice(3);
+    return `<li class="${f.connected ? '' : 'is-off'}" style="--source:${sourceColor(f.source)}">
+      <span class="card-source">${escapeHtml(sourceLabel(f.source))}</span>
+      <div class="card-text"><strong>${escapeHtml(label)}${f.labelLink && f.connected ? ' ' + inlineLink(f.labelLink) : ''}</strong>
+        ${escapeHtml(value)} ${links.slice(0, 3).map(inlineLink).join(' ')}
+        ${extra.length ? `<details class="wiki-more" data-wiki-list="row-${i}" ${options.openLists?.has('row-' + i) ? 'open' : ''}>
+          <summary>${tr('另 ' + extra.length + ' 个', extra.length + ' more')}</summary>
+          ${extra.map(inlineLink).join(' ')}</details>` : ''}
+      </div></li>`;
+  }).join('');
+  const ledgers = wiki.ledgers.map(log => renderLedger(log, options.openLists
+    ? options.openLists.has(log.type) : log.type === 'access' || log.type === 'journey')).join('');
 
   const quickToolsHtml = wiki.quickTools
     .map((ref) => {
@@ -220,7 +274,7 @@ export function renderWikiDossierHtml(
         <span class="card-drag-grip" aria-hidden="true">⋮⋮</span>
         <div class="wiki-nav-history">
           <button type="button" class="wiki-nav-btn" data-wiki-back ${options.canBack ? '' : 'disabled'} title="${escapeHtml(tr('后退', 'Back'))}">← ${escapeHtml(tr('后退', 'Back'))}</button>
-          <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Fwd'))} →</button>
+          <button type="button" class="wiki-nav-btn" data-wiki-forward ${options.canForward ? '' : 'disabled'} title="${escapeHtml(tr('前进', 'Forward'))}">${escapeHtml(tr('前进', 'Forward'))} →</button>
         </div>
       </div>
       <div class="card-actions">
@@ -237,19 +291,22 @@ export function renderWikiDossierHtml(
       </div>
     </div>
 
-    <p class="card-iri"><code>${escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
+    <p class="card-iri"><code>${privatePerson ? tr('已脱敏', 'Masked') : escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
 
     <div class="wiki-body">
-      <details class="wiki-yaml" data-wiki-frontmatter${options.yamlOpen ? ' open' : ''}>
+      ${!wiki.detail ? `<button type="button" class="wiki-unmask" data-wiki-detail>
+        ${tr('聚合脱敏中 · 切到明细查看具名对象', 'Privacy aggregate · Switch to Detail for named people')}</button>` : ''}
+      <details ${privatePerson ? 'hidden' : ''} class="wiki-yaml" data-wiki-frontmatter${options.yamlOpen ? ' open' : ''}>
         <summary>${escapeHtml(tr('本体元数据 YAML Frontmatter', 'Ontology YAML Frontmatter'))}</summary>
-        <pre class="wiki-yaml-pre"><code>${escapeHtml(wiki.yamlFrontmatter)}</code></pre>
+        <pre class="wiki-yaml-pre"><code>${privatePerson ? '' : escapeHtml(wiki.yamlFrontmatter)}</code></pre>
       </details>
 
       <section class="wiki-section">
-        <p class="wiki-section-title">${escapeHtml(tr('实时数据与时序趋势', 'Live PGlite Data & Sparkline'))}</p>
-        ${renderSparklineSvg(wiki.timeSeries, options.simTime)}
-        ${wiki.secondarySeries ? renderSparklineSvg(wiki.secondarySeries, options.simTime) : ''}
+
         <ul class="card-rows" role="list">${factsHtml}</ul>
+        ${ledgers}
+        ${privatePerson ? '' : renderSparklineSvg(wiki.timeSeries, options.simTime)}
+        ${wiki.secondarySeries ? renderSparklineSvg(wiki.secondarySeries, options.simTime) : ''}
       </section>
 
       <section class="wiki-section">
@@ -261,6 +318,7 @@ export function renderWikiDossierHtml(
         <div class="wiki-links-group">
           <span class="wiki-links-sub">${escapeHtml(tr('反向引用', 'Backlinks'))}</span>
           ${backlinksHtml}
+          ${manyVisits && wiki.backlinks.length > 15 ? `<p class="wiki-empty">${tr('全部访客链接见上方明细', 'All visitor links are in the ledger above.')}</p>` : ''}
         </div>
       </section>
 

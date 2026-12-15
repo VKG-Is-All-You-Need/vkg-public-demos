@@ -15,15 +15,13 @@ import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { formatOperationalStatus } from '../i18n/domain';
 import { city } from '../lib/geo/city';
 import { termIn } from '../lib/geo/names';
-import { shopByBuilding, shopById } from '../lib/city/commerce';
-import { personAt } from '../lib/city/mobility';
-import { companies, companyById, events, people, personById } from '../lib/city/people';
-import { BUS_LOOP, edgeById, isGate, nodeById, roads, signalState } from '../lib/city/roads';
+import { appendWikiRecords, link, vehicleLink, type WikiLedger } from './wikiRecords';
+import { shopByBuilding } from '../lib/city/commerce';
+import { edgeById, nodeById, roads } from '../lib/city/roads';
 import { ENV_SENSORS, STATION, readingAt, sensorById } from '../lib/city/sensors';
-import { DAY, dayOf, formatTime, startOfDay } from '../lib/city/time';
-import { busCrews, vehicleByDriver, vehicleById, vehicleByOwner } from '../lib/city/vehicles';
-import { statesAt, tripsOf, vehicleAt } from '../lib/city/traffic';
-import { busLoad, footfallCount, occupantsAt, presence, purchasesOf, sessionsOf, tapsOf } from '../lib/city/records';
+import { dayOf } from '../lib/city/time';
+import { vehicleByDriver, vehicleById, vehicleByOwner } from '../lib/city/vehicles';
+import { statesAt, vehicleAt } from '../lib/city/traffic';
 import { observationAt } from '../lib/city/weather';
 import type { SourceId } from '../lib/city/sources';
 import {
@@ -39,6 +37,8 @@ import {
 
 export type WikiSelection =
   | UrbanSelection
+  | { type: 'company'; id: string }
+  | { type: 'merchant'; id: string }
   | { type: 'building'; id: number }
   | { type: 'node'; id: number }
   | { type: 'edge'; id: number }
@@ -58,6 +58,8 @@ export interface WikiLinkItem {
 }
 
 export interface WikiFactRow {
+  labelLink?: WikiLinkItem;
+  links?: WikiLinkItem[];
   source: SourceId | 'ops' | 'hydro_ext';
   connected: boolean;
   labelZh: string;
@@ -103,6 +105,8 @@ export interface EntityWikiDossier {
   semanticVersion: SemanticVersionId;
   yamlFrontmatter: string;
   facts: WikiFactRow[];
+  ledgers: WikiLedger[];
+  detail: boolean;
   timeSeries: EntityTimeSeriesResult;
   secondarySeries?: EntityTimeSeriesResult;
   outgoingLinks: WikiLinkItem[];
@@ -171,7 +175,7 @@ function uniqueLinks(items: WikiLinkItem[]): WikiLinkItem[] {
   const seen = new Set<string>();
   const out: WikiLinkItem[] = [];
   for (const item of items) {
-    const k = `${item.targetKey}|${item.relationEn}`;
+    const k = item.targetKey;
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(item);
@@ -258,7 +262,19 @@ export async function generateEntityWiki(
   let gatedOut = false;
 
   let secondarySeries: EntityTimeSeriesResult | undefined;
-  if (sel.type === 'building') {
+  const ledgers: WikiLedger[] = [];
+  const profile = await appendWikiRecords(pg, sel, simTime, sources, detail, facts, ledgers);
+  if (profile) {
+    ({ titleZh, titleEn, className } = profile);
+    const entry = CITY_SEMANTIC_BUNDLES[activeVersion].classCatalog[className];
+    kindZh = entry.labelZh;
+    kindEn = entry.labelEn;
+    if (sel.type === 'person' && detail) {
+      const vehicle = vehicleByOwner.get(sel.id) ?? vehicleByDriver.get(sel.id);
+      if (vehicle) facts.push({ source: 'traffic', connected: sources.has('traffic'), labelZh: '关联车辆',
+        labelEn: 'Vehicle', valueZh: '', valueEn: '', links: [vehicleLink(vehicle.id)] });
+    }
+  } else if (sel.type === 'building') {
     const bRes = await pg.query<{
       id: number;
       name_zh: string;
@@ -274,7 +290,7 @@ export async function generateEntityWiki(
     titleEn = bRow ? bRow.name_en : `Building #${sel.id}`;
     const isHospital = bRow?.kind === '医院' || sel.id === 10;
     const shop = shopByBuilding.get(sel.id);
-    const company = companies.find((c) => c.buildingId === sel.id);
+
 
     className = isHospital
       ? ':Hospital'
@@ -303,6 +319,7 @@ export async function generateEntityWiki(
       facts.push({
         source: 'ops',
         connected: true,
+        links: lifeRes.rows.map(r => link('edge:' + r.id, r.name_zh, r.name_en, '急救通道', 'ER route')),
         labelZh: '急救生命线通道',
         labelEn: 'Ambulance Lifelines',
         valueZh: `开放 ${openCount} / ${lifeRes.rows.length} 条（SHACL 要求 >= 1）`,
@@ -317,8 +334,8 @@ export async function generateEntityWiki(
         facts.push({
           source: 'ops',
           connected: true,
-          labelZh: `急救驻防 ${amb.id}`,
-          labelEn: `Ambulance ${amb.id}`,
+          labelZh: '急救车', labelEn: 'Ambulance',
+          labelLink: link('emergency:' + amb.id, amb.id, amb.id, '驻防', 'Stationed here'),
           valueZh: `${amb.plate_zh} · 状态 ${formatOperationalStatus(amb.status, 'zh')} · ETA ${amb.eta_minutes} min`,
           valueEn: `${amb.plate_en} · status ${formatOperationalStatus(amb.status, 'en')} · ETA ${amb.eta_minutes} min`,
         });
@@ -353,13 +370,6 @@ export async function generateEntityWiki(
           relationZh: '防涝保护设施',
           relationEn: 'protectedByPump',
         },
-        {
-          targetKey: 'person:P04',
-          labelZh: '陈雨（医院护士）',
-          labelEn: 'Chen Yu (Nurse)',
-          relationZh: '在职医护人员',
-          relationEn: 'staffMember',
-        },
       );
 
       if (activeVersion === 'v1.1') {
@@ -379,45 +389,13 @@ export async function generateEntityWiki(
       );
     }
 
-    if (shop) {
-      const hourCnt = footfallCount(shop, simTime - 3600, simTime);
-      const dayCnt = footfallCount(shop, startOfDay(dayOf(simTime)), simTime);
-      facts.push({
-        source: 'commerce',
-        connected: sources.has('commerce'),
-        labelZh: '商户营业',
-        labelEn: 'Merchant Info',
-        valueZh: `${shop.name} · ${shop.category} · ${formatTime(shop.open[0])}–${formatTime(shop.open[1])}`,
-        valueEn: `${termIn(shop.name, 'en')} · ${termIn(shop.category, 'en')} · ${formatTime(shop.open[0])}–${formatTime(shop.open[1])}`,
-      });
-      facts.push({
-        source: 'iot',
-        connected: sources.has('iot'),
-        labelZh: `客流计 ${shop.sensor}`,
-        labelEn: `Counter ${shop.sensor}`,
-        valueZh: `近1h ${hourCnt} 人 · 今日累计 ${dayCnt} 人`,
-        valueEn: `${hourCnt} last hour · ${dayCnt} today`,
-      });
-    }
-
-    if (company) {
-      facts.push({
-        source: 'hr',
-        connected: sources.has('hr'),
-        labelZh: `企业 ${company.name}`,
-        labelEn: `Company ${termIn(company.name, 'en')}`,
-        valueZh: `此刻在岗 ${presence(company.id, simTime)} 人`,
-        valueEn: `${presence(company.id, simTime)} present now`,
-      });
-    }
-
     for (const s of ENV_SENSORS.filter((item) => item.buildingId === sel.id)) {
       const reading = readingAt(s, simTime);
       facts.push({
         source: 'iot',
         connected: sources.has('iot'),
-        labelZh: `传感器 ${s.id}`,
-        labelEn: `Sensor ${s.id}`,
+        labelZh: '传感器', labelEn: 'Sensor',
+        labelLink: link('sensor:' + s.id, s.id, s.id, '楼顶', 'Rooftop'),
         valueZh: reading ? `${reading.temperature.toFixed(1)}°C · 湿度 ${reading.humidity}%` : '离线',
         valueEn: reading ? `${reading.temperature.toFixed(1)}°C · RH ${reading.humidity}%` : 'Offline',
       });
@@ -430,18 +408,6 @@ export async function generateEntityWiki(
       });
     }
 
-    const residents = people.filter((p) => p.homeId === sel.id).slice(0, 4);
-    if (detail && residents.length > 0) {
-      for (const r of residents) {
-        backlinks.push({
-          targetKey: `person:${r.id}`,
-          labelZh: r.name ?? `居民 ${r.id}`,
-          labelEn: r.name ? termIn(r.name, 'en') : `Resident ${r.id}`,
-          relationZh: '登记住户',
-          relationEn: 'livesIn',
-        });
-      }
-    }
   } else if (sel.type === 'node') {
     const nRes = await pg.query<{
       id: number;
@@ -477,6 +443,7 @@ export async function generateEntityWiki(
     facts.push({
       source: 'traffic',
       connected: sources.has('traffic'),
+      links: waiting.map(([id]) => vehicleLink(id)),
       labelZh: '信号配时与排队',
       labelEn: 'Signal & Queue',
       valueZh: row?.is_gate
@@ -496,7 +463,7 @@ export async function generateEntityWiki(
         relationEn: 'connectsRoad',
       });
     }
-    if (sel.id === 7 || sel.id === 2 || sel.id === 3) {
+    if (sel.id === 7) {
       backlinks.push({
         targetKey: 'building:10',
         labelZh: '市立医院',
@@ -546,6 +513,7 @@ export async function generateEntityWiki(
     facts.push({
       source: 'traffic',
       connected: sources.has('traffic'),
+      links: onRoad.map(([id]) => vehicleLink(id)),
       labelZh: '实时交通与积水',
       labelEn: 'Live Traffic & Flood',
       valueZh: `在途 ${onRoad.length} 辆 · 通行系数 ${Number(row?.capacity_factor ?? 1).toFixed(2)} · 积水 ${Number(row?.flood_depth_cm ?? 0).toFixed(1)} cm`,
@@ -574,6 +542,10 @@ export async function generateEntityWiki(
         });
       }
     }
+    const units = await pg.query<{id: string}>('SELECT id FROM ops.emergency_vehicles WHERE assigned_road_id = $1', [sel.id]);
+    for (const u of units.rows) backlinks.push(link('emergency:' + u.id, u.id, u.id, '出动路线', 'Assigned vehicle'));
+    const pumps = await pg.query<{id: string}>('SELECT id FROM ops.drainage_pumps WHERE target_road_id = $1', [sel.id]);
+    for (const pump of pumps.rows) backlinks.push(link('pump:' + pump.id, pump.id, pump.id, '排涝', 'Drained by'));
     if (sel.id === 14) {
       outgoingLinks.push({
         targetKey: 'building:10',
@@ -588,13 +560,6 @@ export async function generateEntityWiki(
         labelEn: 'Hospital West Culvert Pump',
         relationZh: '排涝保护',
         relationEn: 'drainedBy',
-      });
-      backlinks.push({
-        targetKey: 'emergency:AMB-01',
-        labelZh: '急救 01 号 (AMB-01)',
-        labelEn: 'Ambulance AMB-01',
-        relationZh: '主要出车走廊',
-        relationEn: 'primaryRouteOf',
       });
       if (activeVersion === 'v1.1') {
         backlinks.push({
@@ -827,8 +792,9 @@ export async function generateEntityWiki(
     facts.push({
       source: 'weather',
       connected: sources.has('weather'),
-      labelZh: STATION.name,
-      labelEn: termIn(STATION.name, 'en'),
+      labelZh: '', labelEn: '',
+      labelLink: link('weather:' + STATION.id, STATION.name + ' ' + STATION.id,
+        termIn(STATION.name, 'en') + ' ' + STATION.id, '气象参考', 'Reference'),
       valueZh: `${station.temperature.toFixed(1)}°C · 湿度 ${station.humidity}%`,
       valueEn: `${station.temperature.toFixed(1)}°C · RH ${station.humidity}%`,
     });
@@ -855,14 +821,9 @@ export async function generateEntityWiki(
     facts.push({
       source: 'traffic',
       connected: sources.has('traffic'),
-      labelZh: '行驶状态',
-      labelEn: 'Traffic State',
-      valueZh: state
-        ? `${state.waiting ? '等红灯' : `${Math.round(state.speed * 3.6)} km/h`} · ${edgeById.get(state.edge)?.name ?? ''}`
-        : '此刻未在街区路段上',
-      valueEn: state
-        ? `${state.waiting ? 'Waiting at light' : `${Math.round(state.speed * 3.6)} km/h`} · ${termIn(edgeById.get(state.edge)?.name ?? '', 'en')}`
-        : 'Not currently on district roads',
+      labelZh: '行驶状态', labelEn: 'Traffic State',
+      valueZh: state ? (state.waiting ? '等红灯' : Math.round(state.speed * 3.6) + ' km/h') : '此刻未在街区路段上',
+      valueEn: state ? (state.waiting ? 'Waiting at light' : Math.round(state.speed * 3.6) + ' km/h') : 'Not on district roads',
     });
     if (state) {
       outgoingLinks.push({
@@ -873,113 +834,15 @@ export async function generateEntityWiki(
         relationEn: 'onRoad',
       });
     }
-    if (v?.owner) {
-      const owner = personById.get(v.owner);
-      const whoZh = detail && owner?.name ? owner.name : `居民 ${v.owner}`;
-      const whoEn = detail && owner?.name ? termIn(owner.name, 'en') : `Resident ${v.owner}`;
-      backlinks.push({
-        targetKey: `person:${v.owner}`,
-        labelZh: whoZh,
-        labelEn: whoEn,
-        relationZh: '停车许可车主',
-        relationEn: 'ownedBy',
-      });
+    if (detail && (v?.owner || v?.driver)) {
+      const { rows: [p] } = await pg.query<{id: string; name_zh: string; name_en: string}>(
+        'SELECT * FROM community.people WHERE id = $1', [v.owner ?? v.driver]);
+      if (p) facts.push({ source: 'traffic', connected: sources.has('traffic'),
+        labelZh: v.owner ? '登记车主' : '登记驾驶员', labelEn: v.owner ? 'Owner' : 'Registered driver',
+        valueZh: '', valueEn: '', links: [link('person:' + p.id, p.name_zh ?? p.id, p.name_en ?? p.id, '登记', 'Registered')] });
     }
-    if (v?.kind === 'bus') {
-      const { passengers } = occupantsAt(v.id, simTime);
-      facts.push({
-        source: 'mobility',
-        connected: sources.has('mobility'),
-        labelZh: '公交载客',
-        labelEn: 'Transit Load',
-        valueZh: `车上 ${busLoad(v.id, simTime)} 人（含实名追踪 ${passengers.length} 人）`,
-        valueEn: `${busLoad(v.id, simTime)} passengers on board`,
-      });
-    }
-    void BUS_LOOP;
-    void busCrews;
-    void tapsOf;
-    void tripsOf;
-  } else if (sel.type === 'person') {
-    const p = personById.get(sel.id);
-    className = p?.companyId ? ':Employee' : ':Person';
-    kindZh = p?.companyId ? '企业员工（虚构）' : '社区居民（虚构）';
-    kindEn = p?.companyId ? 'Employee (Fictional)' : 'Resident (Fictional)';
-    const showName = detail && p?.persona && p.name;
-    titleZh = showName ? p!.name! : `居民 ${sel.id}`;
-    titleEn = showName ? termIn(p!.name!, 'en') : `Resident ${sel.id}`;
-
-    const pState = personAt(sel.id, simTime);
-    facts.push({
-      source: 'community',
-      connected: sources.has('community'),
-      labelZh: '社区档案',
-      labelEn: 'Community Profile',
-      valueZh: p?.homeId
-        ? detail
-          ? `住址：${city.buildings.find((b) => b.id === p.homeId)?.name ?? p.homeId}`
-          : '已登记居民（聚合视图隐藏住址）'
-        : '街区外访客',
-      valueEn: p?.homeId
-        ? detail
-          ? `Home: ${termIn(city.buildings.find((b) => b.id === p.homeId)?.name ?? '', 'en')}`
-          : 'Registered resident (address hidden in aggregate mode)'
-        : 'Non-resident visitor',
-    });
-    if (p?.companyId) {
-      const comp = companyById.get(p.companyId);
-      const sess = sessionsOf(dayOf(simTime)).find((s) => s.personId === sel.id && s.start <= simTime);
-      facts.push({
-        source: 'hr',
-        connected: sources.has('hr'),
-        labelZh: '企业与门禁',
-        labelEn: 'Employment & Access',
-        valueZh: `${comp?.name ?? ''} · ${sess ? '今日已入园打卡' : '今日暂无入园记录'}`,
-        valueEn: `${comp ? termIn(comp.name, 'en') : ''} · ${sess ? 'Badge tap recorded today' : 'No badge tap yet'}`,
-      });
-      if (comp?.buildingId) {
-        outgoingLinks.push({
-          targetKey: `building:${comp.buildingId}`,
-          labelZh: city.buildings.find((b) => b.id === comp.buildingId)?.name ?? comp.name,
-          labelEn: termIn(comp.name, 'en'),
-          relationZh: '工作单位',
-          relationEn: 'worksAt',
-        });
-      }
-    }
-    if (detail && p?.homeId) {
-      outgoingLinks.push({
-        targetKey: `building:${p.homeId}`,
-        labelZh: city.buildings.find((b) => b.id === p.homeId)?.name ?? `建筑 #${p.homeId}`,
-        labelEn: termIn(city.buildings.find((b) => b.id === p.homeId)?.name ?? `Building #${p.homeId}`, 'en'),
-        relationZh: '居住于',
-        relationEn: 'livesIn',
-      });
-    }
-    const permitCar = vehicleByOwner.get(sel.id) ?? vehicleByDriver.get(sel.id);
-    if (detail && permitCar) {
-      outgoingLinks.push({
-        targetKey: `vehicle:${permitCar.id}`,
-        labelZh: permitCar.plate,
-        labelEn: termIn(permitCar.plate, 'en'),
-        relationZh: '关联车辆',
-        relationEn: 'usesVehicle',
-      });
-    }
-    if (pState?.leg.shop) {
-      const shop = shopById.get(pState.leg.shop);
-      if (shop) {
-        outgoingLinks.push({
-          targetKey: `building:${shop.buildingId}`,
-          labelZh: shop.name,
-          labelEn: termIn(shop.name, 'en'),
-          relationZh: '消费场所',
-          relationEn: 'visitedShop',
-        });
-      }
-    }
-    void events;
-    void purchasesOf;
+  } else if (sel.type === 'company' || sel.type === 'merchant' || sel.type === 'person') {
+    throw new Error('Unknown Wiki entity ' + entityKey);
   } else {
     const asset = await urbanWiki(pg, sel, timeSeries, simTime, sources);
     className = asset.title.cls;
@@ -991,10 +854,48 @@ export async function generateEntityWiki(
     facts.push(...asset.facts);
     secondarySeries = asset.secondary;
   }
-  if (!['person', 'building', 'emergency', 'vehicle', 'flood_sensor'].includes(sel.type)) {
+  if (!['person', 'building', 'company', 'merchant', 'emergency', 'vehicle', 'flood_sensor'].includes(sel.type)) {
     const links = await urbanLinks(pg, entityKey, options.previousKey);
     outgoingLinks.push(...links.outgoing);
     backlinks.push(...links.incoming);
+  }
+  if (sel.type === 'weather') {
+    for (const sensor of ENV_SENSORS) backlinks.push(link('sensor:' + sensor.id, sensor.id, sensor.id, '参考气象站', 'Uses weather data'));
+  }
+  if (activeVersion === 'v1.1' && (sel.type === 'building' || sel.type === 'edge')) {
+    const column = sel.type === 'edge' ? 'road_id' : 'building_id';
+    const sensors = await pg.query<{id: string}>(`SELECT id FROM hydro_ext.flood_sensors WHERE ${column} = $1`, [sel.id]);
+    for (const sensor of sensors.rows) backlinks.push(link('flood_sensor:' + sensor.id, sensor.id, sensor.id, '水位计', 'Water gauge'));
+  }
+  // Project existing graph neighbors inline, and feed structured facts back
+  // into the relationship index. A link is never inferred from translated text.
+  const references = uniqueLinks([...outgoingLinks, ...backlinks]).filter(l =>
+    !facts.some(f => f.labelLink?.targetKey === l.targetKey || f.links?.some(ref => ref.targetKey === l.targetKey)));
+  if (references.length) facts.push({ source: 'gis', connected: sources.has('gis'),
+    labelZh: '关联位置与设施', labelEn: 'Sites and assets', valueZh: '', valueEn: '', links: references });
+  for (const fact of facts) {
+    if (!fact.connected) continue;
+    for (const ref of [...(fact.labelLink ? [fact.labelLink] : []), ...(fact.links ?? [])]) {
+      if (ref.targetKey === entityKey || references.includes(ref)) continue;
+      const reverse = ref.targetKey.startsWith('person:') || ref.targetKey.startsWith('emergency:') ||
+        (sel.type === 'building' && ref.targetKey.startsWith('sensor:E'));
+      (reverse ? backlinks : outgoingLinks).push(ref);
+    }
+  }
+  for (const log of ledgers) {
+    const links = log.type === 'journey' ? outgoingLinks : backlinks;
+    for (const record of log.rows) links.push(record.link);
+  }
+  if (options.previousKey && backlinks.length > 15) {
+    const i = backlinks.findIndex(l => l.targetKey === options.previousKey);
+    if (i > 0) backlinks.unshift(...backlinks.splice(i, 1));
+  }
+  if (timeSeries.metric === 'entries' && !sources.has('iot') ||
+      timeSeries.metric === 'attendance' && !sources.has('hr') ||
+      ['passages', 'passengers', 'daily_records', 'occupancy'].includes(timeSeries.metric) && !sources.has('mobility') ||
+      sel.type === 'person' && !detail) {
+    timeSeries.points = [];
+    timeSeries.currentValue = null;
   }
 
   return {
@@ -1009,11 +910,12 @@ export async function generateEntityWiki(
     semanticVersion: activeVersion,
     get yamlFrontmatter() { return buildYamlFrontmatter(entityKey, iri, className, activeVersion); },
     secondarySeries,
+    detail, ledgers,
     facts,
     timeSeries,
     outgoingLinks: uniqueLinks(outgoingLinks),
     backlinks: uniqueLinks(backlinks),
-    notes,
+    notes: detail ? notes : notes.filter(n => n.authorType !== 'agent'),
     quickTools,
     ...(gatedOut ? { gatedOut: true } : {}),
   };
@@ -1037,6 +939,7 @@ export async function searchWikiEntities(
   pg: PgRuntime,
   query: string,
   activeVersion: SemanticVersionId,
+  detail = true,
 ): Promise<WikiSearchItem[]> {
   const q = query.trim().toLowerCase();
   const items: WikiSearchItem[] = [];
@@ -1067,44 +970,25 @@ export async function searchWikiEntities(
     // "tree" is also a substring of every English street name.
     if (['树', '树木', 'tree'].includes(q)) return urban;
     items.unshift(...urban);
-    const [bRes, eRes, sRes] = await Promise.all([
-      pg.query<{ id: number; name_zh: string; name_en: string; kind: string }>(
-        'SELECT id, name_zh, name_en, kind FROM gis.buildings ORDER BY id LIMIT 45',
-      ),
-      pg.query<{ id: number; name_zh: string; name_en: string }>(
-        'SELECT id, name_zh, name_en FROM gis.roads WHERE id <= 20 ORDER BY id',
-      ),
-      pg.query<{ id: string; mount_zh: string; mount_en: string }>(
-        "SELECT id, mount_zh, mount_en FROM iot.devices WHERE kind = 'env' ORDER BY id",
-      ),
-    ]);
-    for (const b of bRes.rows) {
-      items.push({
-        entityKey: `building:${b.id}`,
-        titleZh: b.name_zh,
-        titleEn: b.name_en,
-        className: b.id === 10 ? ':Hospital' : ':Building',
-        minVersion: 'v1.0',
-      });
-    }
-    for (const r of eRes.rows) {
-      items.push({
-        entityKey: `edge:${r.id}`,
-        titleZh: r.name_zh,
-        titleEn: r.name_en,
-        className: ':RoadSegment',
-        minVersion: 'v1.0',
-      });
-    }
-    for (const s of sRes.rows) {
-      items.push({
-        entityKey: `sensor:${s.id}`,
-        titleZh: `${s.id} (${s.mount_zh})`,
-        titleEn: `${s.id} (${s.mount_en})`,
-        className: ':EnvSensor',
-        minVersion: 'v1.0',
-      });
-    }
+    const matches = await pg.query<{key: string; zh: string; en: string; cls: string}>(`
+      WITH inventory AS (
+        SELECT 'company:' || slug AS key, name_zh AS zh, name_en AS en, ':Company' AS cls FROM hr.companies
+        UNION ALL SELECT 'merchant:' || slug, name_zh, name_en, ':Merchant' FROM commerce.shops
+        UNION ALL SELECT 'building:' || id, name_zh, name_en, CASE WHEN id = 10 THEN ':Hospital' ELSE ':Building' END FROM gis.buildings
+        UNION ALL SELECT 'sensor:' || id, '客流计 ' || id, 'Footfall Counter ' || id, ':FootfallSensor' FROM iot.devices WHERE kind = 'footfall'
+        UNION ALL SELECT 'sensor:' || id, id || ' · ' || mount_zh, id || ' · ' || mount_en, ':EnvSensor' FROM iot.devices WHERE kind = 'env'
+        UNION ALL SELECT 'person:' || id, coalesce(name_zh, '访客 ' || id), coalesce(name_en, 'Guest ' || id), ':Person'
+          FROM community.people WHERE $2 AND (name_zh IS NOT NULL OR lower(id) = $1 OR 'person:' || lower(id) = $1)
+        UNION ALL SELECT 'node:' || id, name_zh, name_en, ':Intersection' FROM gis.intersections
+        UNION ALL SELECT 'edge:' || id, name_zh, name_en, ':RoadSegment' FROM gis.roads
+        UNION ALL SELECT 'vehicle:' || id, plate_zh, plate_en, ':Vehicle' FROM traffic.vehicles
+        UNION ALL SELECT 'pump:' || id, id || ' · ' || name_zh, id || ' · ' || name_en, ':DrainagePump' FROM ops.drainage_pumps
+        UNION ALL SELECT 'emergency:' || id, id || ' · ' || plate_zh, id || ' · ' || plate_en, ':EmergencyVehicle' FROM ops.emergency_vehicles
+      ) SELECT * FROM inventory WHERE strpos(lower(key || ' ' || zh || ' ' || en || ' ' || cls), $1) > 0
+        ORDER BY lower(key) = $1 DESC, lower(split_part(key, ':', 2)) = $1 DESC,
+          (lower(zh) = $1 OR lower(en) = $1) DESC, length(key), key LIMIT 12`, [q, detail]);
+    for (const m of matches.rows) items.push({ entityKey: m.key, titleZh: m.zh, titleEn: m.en,
+      className: m.cls, minVersion: 'v1.0' });
     if (activeVersion === 'v1.1') {
       const fsRes = await pg.query<{ id: string; name_zh: string; name_en: string }>(
         'SELECT id, name_zh, name_en FROM hydro_ext.flood_sensors ORDER BY id',
@@ -1135,5 +1019,6 @@ export async function searchWikiEntities(
         i.titleZh.toLowerCase().includes(q) ||
         i.titleEn.toLowerCase().includes(q),
     )
+    .sort((a, b) => Number(b.entityKey.toLowerCase() === q) - Number(a.entityKey.toLowerCase() === q))
     .slice(0, 12);
 }

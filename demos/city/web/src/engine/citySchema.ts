@@ -161,15 +161,6 @@ CREATE TABLE IF NOT EXISTS iot.env_readings (
 );
 CREATE INDEX IF NOT EXISTS idx_iot_env_lookup ON iot.env_readings (device_id, sim_time);
 
-CREATE TABLE IF NOT EXISTS iot.footfall_hourly (
-  shop_id INTEGER NOT NULL,
-  building_id INTEGER NOT NULL,
-  day_idx INTEGER NOT NULL,
-  hour_idx INTEGER NOT NULL,
-  visitors INTEGER NOT NULL,
-  PRIMARY KEY (shop_id, day_idx, hour_idx)
-);
-
 -- 5. weather (Weather observations)
 CREATE TABLE IF NOT EXISTS weather.observations (
   sim_time INTEGER PRIMARY KEY,
@@ -185,10 +176,19 @@ CREATE TABLE IF NOT EXISTS weather.observations (
 CREATE INDEX IF NOT EXISTS idx_weather_day ON weather.observations (day_idx, sim_time);
 
 -- 6. commerce (Merchant system)
+-- Includes non-resident regulars and pseudonymous pass holders.
+CREATE TABLE IF NOT EXISTS community.people (
+  id TEXT PRIMARY KEY,
+  name_zh TEXT, name_en TEXT,
+  role_zh TEXT, role_en TEXT
+);
 CREATE TABLE IF NOT EXISTS commerce.shops (
+  slug TEXT UNIQUE NOT NULL,
+  owner_id TEXT NOT NULL REFERENCES community.people,
+  staff_id TEXT NOT NULL REFERENCES community.people,
   id INTEGER PRIMARY KEY,
   building_id INTEGER NOT NULL,
-  sensor_id TEXT NOT NULL,
+  sensor_id TEXT NOT NULL UNIQUE REFERENCES iot.devices,
   name_zh TEXT NOT NULL,
   name_en TEXT NOT NULL,
   category_zh TEXT NOT NULL,
@@ -210,6 +210,7 @@ CREATE INDEX IF NOT EXISTS idx_commerce_purchases_day_time ON commerce.member_pu
 
 -- 7. hr (Companies & access control)
 CREATE TABLE IF NOT EXISTS hr.companies (
+  slug TEXT UNIQUE NOT NULL,
   id INTEGER PRIMARY KEY,
   name_zh TEXT NOT NULL,
   name_en TEXT NOT NULL,
@@ -217,19 +218,46 @@ CREATE TABLE IF NOT EXISTS hr.companies (
 );
 
 CREATE TABLE IF NOT EXISTS hr.employment (
-  person_id TEXT PRIMARY KEY,
-  company_id INTEGER NOT NULL
+  person_id TEXT PRIMARY KEY REFERENCES community.people,
+  company_id INTEGER NOT NULL REFERENCES hr.companies
 );
 
 CREATE TABLE IF NOT EXISTS hr.work_sessions (
   id SERIAL PRIMARY KEY,
   day_idx INTEGER NOT NULL,
-  person_id TEXT NOT NULL,
-  company_id INTEGER NOT NULL,
-  start_time INTEGER NOT NULL,
-  end_time INTEGER NOT NULL
+  person_id TEXT NOT NULL REFERENCES hr.employment,
+  company_id INTEGER NOT NULL REFERENCES hr.companies,
+  start_time DOUBLE PRECISION NOT NULL,
+  end_time DOUBLE PRECISION NOT NULL,
+  UNIQUE(day_idx, person_id, start_time)
 );
+CREATE OR REPLACE VIEW hr.access_events AS
+  SELECT 'A-' || id || '-in' AS event_id, day_idx, person_id, company_id, start_time AS sim_time, 'in' AS kind FROM hr.work_sessions
+  UNION ALL SELECT 'A-' || id || '-out', day_idx, person_id, company_id, end_time, 'out' FROM hr.work_sessions;
 CREATE INDEX IF NOT EXISTS idx_hr_sessions_day ON hr.work_sessions (day_idx, company_id, start_time, end_time);
+
+-- A single interval per realized visit. Instantaneous taps have end_time = sim_time.
+CREATE TABLE IF NOT EXISTS mobility.visits (
+  visit_id TEXT PRIMARY KEY,
+  day_idx INTEGER NOT NULL,
+  person_id TEXT NOT NULL REFERENCES community.people,
+  venue_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  sim_time DOUBLE PRECISION NOT NULL,
+  end_time DOUBLE PRECISION NOT NULL,
+  shop_id INTEGER REFERENCES commerce.shops,
+  CHECK (end_time >= sim_time)
+);
+CREATE INDEX IF NOT EXISTS idx_visits_venue ON mobility.visits (day_idx, venue_key, sim_time);
+CREATE INDEX IF NOT EXISTS idx_visits_person ON mobility.visits (person_id, day_idx, sim_time);
+CREATE INDEX IF NOT EXISTS idx_visits_shop ON mobility.visits (day_idx, shop_id, sim_time) WHERE shop_id IS NOT NULL;
+CREATE OR REPLACE VIEW iot.footfall_events AS
+  SELECT visit_id, sensor_id, shop_id AS venue_id, building_id, day_idx, person_id,
+         sim_time, floor(sim_time / 60)::int AS sim_minute, end_time
+  FROM mobility.visits v JOIN commerce.shops s ON s.id = v.shop_id WHERE v.kind IN ('shop', 'event');
+CREATE OR REPLACE VIEW iot.footfall_hourly AS
+  SELECT venue_id AS shop_id, building_id, day_idx, floor(sim_time / 3600)::int % 24 AS hour_idx,
+         count(*)::int AS visitors FROM iot.footfall_events GROUP BY 1,2,3,4;
 
 CREATE TABLE IF NOT EXISTS hr.parking_permits (
   person_id TEXT PRIMARY KEY,

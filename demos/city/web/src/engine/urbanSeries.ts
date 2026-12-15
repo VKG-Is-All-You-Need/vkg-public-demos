@@ -1,8 +1,14 @@
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
-import { DAY, HOUR, bell, dayOf } from '../lib/city/time';
+import { DAY, HOUR, dayOf } from '../lib/city/time';
 import type { EntityTimeSeriesResult } from './cityQueriesPg';
 
 export const urbanMetrics: Record<string, [string, string, string]> = {
+  entries: ['今日累计进店', 'Entries today', ''],
+  passages: ['今日累计通行', 'Passages today', ''],
+  attendance: ['在岗人数', 'On duty', ''],
+  occupancy: ['楼内人数', 'People inside', ''],
+  daily_records: ['今日行程记录', 'Activity records today', ''],
+  passengers: ['车上乘客', 'Passengers on board', ''],
   canopy_delta_c: ['树冠降温', 'Canopy cooling', '°C'],
   soil_moisture_pct: ['土壤含水率估算', 'Estimated soil moisture', '%'],
   visitor_density: ['游客密度', 'Visitor density', '/ha'],
@@ -34,7 +40,6 @@ export async function urbanSeries(
   } else {
     const plant = kind === 'tree' || kind === 'shrub';
     metric = plant ? (preferredMetric === 'soil_moisture_pct' ? preferredMetric : 'canopy_delta_c')
-      : kind === 'park' ? 'visitor_density'
       : preferredMetric === 'water_temp_c' ? preferredMetric : 'water_level_cm';
     sql = `SELECT w.sim_time, w.temperature, w.humidity, w.precipitation,
         SUM(w.precipitation) OVER (ORDER BY w.sim_time ROWS 23 PRECEDING) AS rain,
@@ -59,10 +64,6 @@ export async function urbanSeries(
           break;
         case 'soil_moisture_pct':
           value = Math.min(62, 15 + r.humidity * 0.19 + 0.6 * r.rain + (r.drip ? 4 : 0) - 5 * sun);
-          break;
-        case 'visitor_density':
-          value = Math.round((3 + 42 * bell(h, 8, 1.6) + 28 * bell(h, 14, 3) + 62 * bell(h, 18, 2))
-            * (day >= 5 ? 1.6 : 1) / (1 + r.precipitation * 1.5));
           break;
         case 'water_temp_c':
           value = 11 + r.air * 0.42 + sun;

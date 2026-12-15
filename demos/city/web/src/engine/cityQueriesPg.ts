@@ -8,6 +8,7 @@
  * Execution provenance is reported honestly as `browser-pglite-parameterized-sql`
  * (never mislabeled as precompiled Ontop rewrites).
  */
+import { attendanceTarget, attendanceSeries } from './attendanceSeries';
 import { urbanSeries } from './urbanSeries';
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { currentLang, tr } from '../i18n/runtime';
@@ -131,31 +132,24 @@ function nowMs(): number {
     : Date.now();
 }
 
-const hydratedDays = new WeakMap<PgRuntime, Set<number>>();
+// Snapshots can ask for a query and an entity on the same new day concurrently.
+// Share the transaction, and let a failed load be retried from scratch.
+const hydratedDays = new WeakMap<PgRuntime, Map<number, Promise<void>>>();
 
-export async function ensureDayHydrated(pg: PgRuntime, dayIdx: number): Promise<void> {
-  const clamped = Math.max(0, Math.min(6, Math.floor(dayIdx)));
-  let set = hydratedDays.get(pg);
-  if (!set) {
-    set = new Set<number>();
-    hydratedDays.set(pg, set);
-  }
-  if (set.has(clamped)) return;
-
-  const existing = await pg.query<{ day_idx: number }>(
-    'SELECT DISTINCT day_idx FROM hr.work_sessions WHERE day_idx = $1 LIMIT 1',
-    [clamped],
-  );
-  if (existing.rows.length > 0) {
-    set.add(clamped);
-    return;
-  }
-
-  const sqls = buildDayEventSeedSql(clamped);
-  for (const sql of sqls) {
-    await pg.exec(sql);
-  }
-  set.add(clamped);
+export function ensureDayHydrated(pg: PgRuntime, dayIdx: number): Promise<void> {
+  const day = Math.max(0, Math.min(6, Math.floor(dayIdx)));
+  const days = hydratedDays.get(pg) ?? new Map<number, Promise<void>>();
+  hydratedDays.set(pg, days);
+  const pending = days.get(day);
+  if (pending) return pending;
+  const load = pg.runTransaction(async tx => {
+    for (const sql of buildDayEventSeedSql(day)) await tx.exec(sql);
+  }).catch(error => {
+    days.delete(day);
+    throw error;
+  });
+  days.set(day, load);
+  return load;
 }
 
 interface QuerySqlProbe {
@@ -212,16 +206,15 @@ ORDER BY d.id`,
   rainFootfall: {
     schemas: ['iot', 'weather', 'commerce', 'gis'],
     sql: `SELECT sh.id AS shop_id, sh.name_zh, sh.category_zh, sh.sensor_id,
-       COALESCE(SUM(f.visitors), 0)::INTEGER AS day_visitors,
-       COUNT(w.sim_time) FILTER (WHERE w.precipitation > 0)::INTEGER AS rain_slots
+       count(f.visit_id)::int AS day_visitors,
+       (SELECT count(*)::int FROM weather.observations WHERE day_idx = $1 AND sim_time <= $2::float8 AND precipitation > 0) AS rain_slots
 FROM commerce.shops sh
-LEFT JOIN iot.footfall_hourly f ON f.shop_id = sh.id AND f.day_idx = $1
-LEFT JOIN weather.observations w ON w.day_idx = $1 AND w.sim_time <= $2
-GROUP BY sh.id, sh.name_zh, sh.category_zh, sh.sensor_id
+LEFT JOIN iot.footfall_events f ON f.venue_id = sh.id AND f.day_idx = $1 AND f.sim_time >= $3 AND f.sim_time < $2
+GROUP BY sh.id
 ORDER BY sh.id`,
-    params: (ctx) => [dayOf(ctx.t), Math.round(ctx.t)],
-    noteZh: '从 PGlite 聚合商店小时客流与降水观测窗口，并对比同类无雨日基准。',
-    noteEn: 'Aggregates hourly shop footfall & precipitation windows from PGlite and compares dry baseline days.',
+    params: (ctx) => [dayOf(ctx.t), ctx.t, startOfDay(dayOf(ctx.t))],
+    noteZh: '从 PGlite 聚合商店逐笔进店记录与降水观测窗口，并对比同类无雨日基准。',
+    noteEn: 'Aggregates individual shop visits & precipitation windows from PGlite and compares dry baseline days.',
   },
   weatherSpeed: {
     schemas: ['traffic', 'weather', 'gis'],
@@ -742,7 +735,12 @@ export async function queryEntityTimeSeries(
   const to = day * DAY + DAY_END - 1;
   const t0 = nowMs();
 
-  if (/^(tree|shrub|lake|park|lamp):/.test(entityKey)) {
+  const target = attendanceTarget(entityKey);
+  if (target) {
+    await ensureDayHydrated(pg, day);
+    return attendanceSeries(pg, entityKey, simTime, target);
+  }
+  if (/^(tree|shrub|lake|lamp):/.test(entityKey)) {
     return urbanSeries(pg, entityKey, simTime, preferredMetric);
   }
   if (entityKey.startsWith('flood_sensor:') && activeVersion === 'v1.1') {

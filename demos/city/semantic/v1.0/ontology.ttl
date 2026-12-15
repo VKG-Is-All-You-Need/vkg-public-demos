@@ -187,3 +187,11 @@ city:weatherStation a owl:ObjectProperty ; rdfs:range city:WeatherStation .
 city:nearStation a owl:ObjectProperty ; rdfs:range city:Station .
 city:drainedBy a owl:ObjectProperty ; rdfs:range city:DrainagePump .
 city:atIntersection a owl:ObjectProperty ; rdfs:range city:Intersection .
+
+city:Merchant a owl:Class .
+city:FootfallSensor a owl:Class ; rdfs:subClassOf sosa:Sensor .
+city:Visit a owl:Class ; rdfs:subClassOf sosa:Observation .
+city:operatesAt a owl:ObjectProperty .
+city:hasOwner a owl:ObjectProperty .
+city:hasCounter a owl:ObjectProperty .
+city:visitor a owl:ObjectProperty .

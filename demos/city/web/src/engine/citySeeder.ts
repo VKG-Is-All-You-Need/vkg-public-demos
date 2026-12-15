@@ -5,6 +5,7 @@
  * into batched PostgreSQL INSERT statements across all 8 domain schemas + `ops` + `audit`,
  * plus idempotent `v1.1` `hydro_ext` flood-sensor seeds.
  */
+import { identityRows, visitRows } from './visitSeed';
 import { city } from '../lib/geo/city';
 import { termIn } from '../lib/geo/names';
 import { rectCenter } from '../lib/geo/spatial';
@@ -17,7 +18,6 @@ import {
   shiftsOf,
 } from '../lib/city/people';
 import {
-  footfallCount,
   purchasesOf,
   sessionsOf,
   tapsOf,
@@ -62,6 +62,16 @@ function batchInsert(
     chunks.push(`${prefix}${slice.join(',\n')}${suffix}`);
   }
   return chunks;
+}
+
+// One JSON payload per batch avoids parsing tens of thousands of SQL tuples in WASM.
+function insertRecords(table: string, columns: string[], rows: (string | number | null)[][]): string[] {
+  const sql: string[] = [];
+  for (let i = 0; i < rows.length; i += 2000) {
+    const data = rows.slice(i, i + 2000).map(row => Object.fromEntries(columns.map((col, j) => [col, row[j]])));
+    sql.push(`INSERT INTO ${table} SELECT * FROM json_populate_recordset(NULL::${table}, ${sqlStr(JSON.stringify(data))}) ON CONFLICT DO NOTHING;`);
+  }
+  return sql;
 }
 
 const HOSPITAL_BUILDING_ID = 10;
@@ -315,15 +325,17 @@ export function buildCityBaseSeedSql(): string[] {
     ),
   );
 
+  statements.push(...insertRecords('community.people', ['id','name_zh','name_en','role_zh','role_en'], identityRows()));
+
   // 8. commerce.shops
   const shopRows = shops.map(
     (s) =>
-      `(${s.id}, ${s.buildingId}, ${sqlStr(s.sensor)}, ${sqlStr(s.name)}, ${sqlStr(termIn(s.name, 'en'))}, ${sqlStr(s.category)}, ${sqlStr(termIn(s.category, 'en'))}, ${s.open[0]}, ${s.open[1]})`,
+      `(${sqlStr(s.slug)}, ${sqlStr(s.ownerId)}, ${sqlStr(s.staffId)}, ${s.id}, ${s.buildingId}, ${sqlStr(s.sensor)}, ${sqlStr(s.name)}, ${sqlStr(termIn(s.name, 'en'))}, ${sqlStr(s.category)}, ${sqlStr(termIn(s.category, 'en'))}, ${s.open[0]}, ${s.open[1]})`,
   );
   statements.push(
     ...batchInsert(
       'commerce.shops',
-      ['id', 'building_id', 'sensor_id', 'name_zh', 'name_en', 'category_zh', 'category_en', 'open_sec', 'close_sec'],
+      ['slug', 'owner_id', 'staff_id', 'id', 'building_id', 'sensor_id', 'name_zh', 'name_en', 'category_zh', 'category_en', 'open_sec', 'close_sec'],
       shopRows,
       'ON CONFLICT (id) DO NOTHING',
     ),
@@ -331,12 +343,12 @@ export function buildCityBaseSeedSql(): string[] {
 
   // 9. hr.companies, hr.employment, hr.parking_permits
   const companyRows = companies.map(
-    (c) => `(${c.id}, ${sqlStr(c.name)}, ${sqlStr(termIn(c.name, 'en'))}, ${c.buildingId})`,
+    (c) => `(${sqlStr(c.slug)}, ${c.id}, ${sqlStr(c.name)}, ${sqlStr(termIn(c.name, 'en'))}, ${c.buildingId})`,
   );
   statements.push(
     ...batchInsert(
       'hr.companies',
-      ['id', 'name_zh', 'name_en', 'building_id'],
+      ['slug', 'id', 'name_zh', 'name_en', 'building_id'],
       companyRows,
       'ON CONFLICT (id) DO NOTHING',
     ),
@@ -378,6 +390,8 @@ export function buildCityBaseSeedSql(): string[] {
       'ON CONFLICT (id) DO NOTHING',
     ),
   );
+  statements.push(`UPDATE community.residents r SET name_zh = p.name_zh, name_en = p.name_en,
+    role_zh = p.role_zh, role_en = p.role_en FROM community.people p WHERE r.id = p.id;`);
   const eventRows = events.map(
     (e) =>
       `(${e.id}, ${sqlStr(e.title)}, ${sqlStr(termIn(e.title, 'en'))}, ${sqlStr(e.venue.kind)}, ${e.venue.id}, ${e.start}, ${e.end})`,
@@ -556,7 +570,7 @@ export function buildDayEventSeedSql(day: number): string[] {
   // hr.work_sessions
   const sessions = sessionsOf(day);
   const sessionRows = sessions.map(
-    (s) => `(${day}, ${sqlStr(s.personId)}, ${s.companyId}, ${Math.round(s.start)}, ${Math.round(s.end)})`,
+    (s) => `(${day}, ${sqlStr(s.personId)}, ${s.companyId}, ${s.start}, ${s.end})`,
   );
   statements.push(
     ...batchInsert(
@@ -566,27 +580,8 @@ export function buildDayEventSeedSql(day: number): string[] {
     ),
   );
 
-  // iot.footfall_hourly
-  const footfallRows: string[] = [];
-  for (const shop of shops) {
-    for (let h = 6; h < 24; h += 1) {
-      const from = day * DAY + hours(h);
-      const to = day * DAY + hours(h + 1);
-      const cnt = footfallCount(shop, from, to);
-      if (cnt > 0) {
-        footfallRows.push(`(${shop.id}, ${shop.buildingId}, ${day}, ${h}, ${cnt})`);
-      }
-    }
-  }
-  statements.push(
-    ...batchInsert(
-      'iot.footfall_hourly',
-      ['shop_id', 'building_id', 'day_idx', 'hour_idx', 'visitors'],
-      footfallRows,
-      'ON CONFLICT (shop_id, day_idx, hour_idx) DO NOTHING',
-    ),
-  );
-
+  statements.push(...insertRecords('mobility.visits',
+    ['visit_id', 'day_idx', 'person_id', 'venue_key', 'kind', 'sim_time', 'end_time', 'shop_id'], visitRows(day)));
   // mobility.transit_taps (limit or full batch)
   const taps = tapsOf(day);
   const tapRows = taps.map(

@@ -25,7 +25,9 @@ export interface Shop {
   base: number;
   /** 降雨对客流的影响：-0.75 表示大雨时下降 75%。临街、临水的店受影响大，也更怕大风。 */
   rainEffect: number;
-  owner?: string;
+  slug: string;
+  ownerId: string;
+  staffId: string;
 }
 
 const PROFILES: Record<ShopCategory, [number, number, number][]> = {
@@ -59,11 +61,14 @@ const PROFILES: Record<ShopCategory, [number, number, number][]> = {
 
 function buildShops(): Shop[] {
   const shops: Shop[] = [];
-  const add = (building: Building, partial: Omit<Shop, 'id' | 'sensor' | 'buildingId'>) =>
+  const add = (building: Building, partial: Omit<Shop, 'id' | 'sensor' | 'buildingId' | 'slug' | 'ownerId' | 'staffId'>) =>
     shops.push({
       id: shops.length + 1,
       sensor: `S${String(shops.length + 1).padStart(2, '0')}`,
       buildingId: building.id,
+      slug: building.name === '拾光咖啡' ? 'shiguang_cafe' : 'shop_' + building.id,
+      ownerId: ['拾光咖啡', '街角咖啡'].includes(building.name) ? 'P06' : 'W' + building.id,
+      staffId: 'W' + building.id,
       ...partial,
     });
 
@@ -84,7 +89,6 @@ function buildShops(): Shop[] {
         open: [hours(7), hours(22)],
         base: 55,
         rainEffect: effects[building.name] ?? 0,
-        owner: building.name === '街角咖啡' ? '赵敏' : undefined,
       });
     } else if (building.kind === '商场') {
       add(building, {

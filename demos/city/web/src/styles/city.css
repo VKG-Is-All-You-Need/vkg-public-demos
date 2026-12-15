@@ -3498,3 +3498,93 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 .wiki-spark-box + .wiki-spark-box {
   margin-top: 8px;
 }
+
+/* Linked facts and the observation ledger live inside the draggable dossier. */
+.detail-card :is(.wiki-body, .wiki-section, .card-rows, .wiki-ledger) {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.detail-card .card-text { overflow-wrap: anywhere; }
+.detail-card .card-text strong { color: var(--ink); }
+.detail-card :is(.card-source, .wiki-section-title, .card-iri) { color: var(--ink-2); }
+.wiki-inline, .wiki-unmask {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent-ink) 24%, transparent);
+  border-radius: 6px;
+  font-weight: 650;
+  line-height: 1.5;
+  padding: 1px 6px;
+  margin-block: 1px;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wiki-inline::after { content: ' ↗'; font-size: .83em; }
+.wiki-inline:hover, .wiki-unmask:hover { border-color: var(--accent-ink); text-decoration: underline; }
+.wiki-inline:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.wiki-unmask { padding: 7px 9px; font-size: 12px; }
+.wiki-more { display: inline; }
+.wiki-more > summary { display: inline-block; text-decoration: underline; }
+.wiki-more > summary, .wiki-ledger > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.wiki-ledger {
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.wiki-ledger > summary { padding: 8px 10px; }
+.wiki-ledger > summary small { float: right; color: var(--ink-2); font: 11px var(--font-mono); }
+.wiki-ledger-scroll { max-height: 176px; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.wiki-ledger table { border-spacing: 0; width: 100%; font-size: 11.5px; text-align: left; color: var(--ink); }
+.wiki-ledger th { background: var(--surface-2); position: sticky; top: 0; color: var(--ink-2); }
+.wiki-ledger :is(th,td) { padding: 4px 5px; border-top: 1px solid var(--line); }
+.wiki-ledger td:nth-child(-n+2) { font: 11px var(--font-mono); white-space: nowrap; }
+.wiki-ledger td:last-child { min-width: 94px; }
+.wiki-ledger td .wiki-inline { padding: 1px 4px; }
+.detail-card .wiki-nav-row {
+  position: sticky;
+  top: -14px;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: 0 -4px 0 5px var(--surface);
+  padding-block: 4px;
+}
+@media (min-width: 1450px) {
+  .city-stage:has(.is-linked-wiki:not([hidden], .is-dragged, .is-collapsed)) .top {
+    left: calc(50% + 244px);
+  }
+  .city-stage:has(.is-linked-wiki:not([hidden], .is-dragged, .is-collapsed)) .hud-db { display: none; }
+  .detail-card.is-linked-wiki:not(.is-dragged, .is-collapsed) {
+    left: 348px;
+    width: min(432px, calc(50% - 310px));
+    translate: none;
+    max-height: calc(100% - 108px);
+  }
+}
+
+.viewport:has(.is-linked-wiki:not([hidden]))[data-view="city"] .geo-pin:not(.pin-selected, .pin-action) {
+  visibility: hidden;
+}
+.viewport:has(.is-linked-wiki:not([hidden])) .pin-selected {
+  background: #073953;
+  border-color: #67d7ff;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 5px 12px;
+  color: #fff;
+}
+.detail-card .wiki-more summary { padding: 2px 4px; }
+.detail-card .wiki-links { max-height: 160px; overflow: auto; scrollbar-width: thin; }
+
+.detail-card .wiki-ledger summary { list-style-position: inside; }
+.detail-card .wiki-iri, .detail-card .wiki-empty, .detail-card .wiki-links-sub { color: var(--ink-2); }
+.detail-card.is-linked-wiki .wiki-section { padding-top: 0; border-top: 0; }
+.detail-card.is-linked-wiki .card-rows li { padding-block: 5px; }
+.detail-card[data-active-entity-key^="sensor:S"] .card-source { font-size: 11.5px; }
+.detail-card[data-active-entity-key^="sensor:S"] .card-rows li { grid-template-columns: 92px minmax(0, 1fr); gap: 6px; }

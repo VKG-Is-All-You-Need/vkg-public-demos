@@ -22,7 +22,7 @@
     rr:predicateObjectMap [ rr:predicate city:floodDepthCm ; rr:objectMap [ rr:column "flood_depth_cm" ; rr:datatype xsd:double ] ] .
 
 <#MapVehicle> a rr:TriplesMap ;
-    rr:logicalTable [ rr:sqlQuery "SELECT id, kind, plate FROM traffic.vehicles" ] ;
+    rr:logicalTable [ rr:sqlQuery "SELECT id, kind, plate_zh AS plate FROM traffic.vehicles" ] ;
     rr:subjectMap [ rr:template "https://vkg.city/entity/vehicle/{id}" ; rr:class city:Vehicle ] .
 
 <#MapEnvSensor> a rr:TriplesMap ;
@@ -38,19 +38,19 @@
     rr:subjectMap [ rr:template "https://vkg.city/entity/shop/{id}" ; rr:class city:Shop ] .
 
 <#MapResident> a rr:TriplesMap ;
-    rr:logicalTable [ rr:sqlQuery "SELECT id, home_id FROM community.residents" ] ;
+    rr:logicalTable [ rr:sqlQuery "SELECT id FROM community.people" ] ;
     rr:subjectMap [ rr:template "https://vkg.city/entity/person/{id}" ; rr:class city:Person ] .
 
 <#MapEmployment> a rr:TriplesMap ;
-    rr:logicalTable [ rr:sqlQuery "SELECT person_id, company_id FROM hr.employment" ] ;
+    rr:logicalTable [ rr:sqlQuery "SELECT person_id, slug FROM hr.employment e JOIN hr.companies c ON e.company_id = c.id" ] ;
     rr:subjectMap [ rr:template "https://vkg.city/entity/person/{person_id}" ; rr:class city:Employee ] ;
     rr:predicateObjectMap [
         rr:predicate city:worksFor ;
-        rr:objectMap [ rr:template "https://vkg.city/entity/company/{company_id}" ]
+        rr:objectMap [ rr:template "https://vkg.city/entity/company/{slug}" ]
     ] .
 
 <#MapParkingPermit> a rr:TriplesMap ;
-    rr:logicalTable [ rr:sqlQuery "SELECT person_id, plate FROM hr.parking_permits" ] ;
+    rr:logicalTable [ rr:sqlQuery "SELECT person_id, plate_zh AS plate FROM hr.parking_permits" ] ;
     rr:subjectMap [ rr:template "https://vkg.city/entity/person/{person_id}" ] ;
     rr:predicateObjectMap [
         rr:predicate city:hasParkingPermit ;
@@ -120,3 +120,25 @@
 <#MapWeatherStation> a rr:TriplesMap ;
     rr:logicalTable [ rr:sqlQuery "SELECT * FROM weather.stations" ] ;
     rr:subjectMap [ rr:template "https://vkg.city/entity/weather/{id}" ; rr:class city:WeatherStation ] .
+
+<#MapCompany> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT slug, NULLIF(building_id, 0) AS building_id FROM hr.companies" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/company/{slug}" ; rr:class city:Company ] ;
+    rr:predicateObjectMap [ rr:predicate city:operatesAt ; rr:objectMap [ rr:template "https://vkg.city/entity/building/{building_id}" ] ] .
+
+<#MapMerchant> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "commerce.shops" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/merchant/{slug}" ; rr:class city:Merchant ] ;
+    rr:predicateObjectMap [ rr:predicate city:operatesAt ; rr:objectMap [ rr:template "https://vkg.city/entity/building/{building_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:hasOwner ; rr:objectMap [ rr:template "https://vkg.city/entity/person/{owner_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:hasCounter ; rr:objectMap [ rr:template "https://vkg.city/entity/sensor/{sensor_id}" ] ] .
+
+<#MapFootfallSensor> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT id FROM iot.devices WHERE kind = 'footfall'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/sensor/{id}" ; rr:class city:FootfallSensor ] .
+
+<#MapVisit> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "iot.footfall_events" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/visit/{visit_id}" ; rr:class city:Visit ] ;
+    rr:predicateObjectMap [ rr:predicate city:visitor ; rr:objectMap [ rr:template "https://vkg.city/entity/person/{person_id}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate sosa:madeBySensor ; rr:objectMap [ rr:template "https://vkg.city/entity/sensor/{sensor_id}" ] ] .

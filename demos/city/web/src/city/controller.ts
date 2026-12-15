@@ -553,14 +553,21 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       canBack: wikiBackStack.length > 0,
       canForward: wikiForwardStack.length > 0,
       yamlOpen: prevYamlOpen,
+      openLists: sameEntity ? new Set([...card.querySelectorAll<HTMLDetailsElement>('[data-wiki-list][open]')]
+        .map(el => el.dataset.wikiList!)) : undefined,
       openNoteIds: prevOpenNoteIds,
     });
     if (html !== lastCardHtml) {
       lastCardHtml = html;
+      const logScroll = sameEntity ? card.querySelector('.wiki-ledger-scroll')?.scrollTop : 0;
       card.innerHTML = html;
+      const log = card.querySelector('.wiki-ledger-scroll');
+      if (log && logScroll) log.scrollTop = logScroll;
       card.scrollTop = prevScrollTop;
     }
     card.dataset.activeEntityKey = wiki.entityKey;
+    card.classList.toggle('is-linked-wiki', /^(company|merchant|person|sensor|vehicle):/.test(wiki.entityKey) ||
+      wiki.selection.type === 'building' && wiki.selection.id !== 10);
     card.classList.toggle('is-urban', /^(tree|shrub|park|lake|lamp|station|stop|weather):/.test(wiki.entityKey));
     card.classList.remove('is-info');
     card.classList.toggle('is-collapsed', cardCollapsed);
@@ -577,7 +584,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const key = JSON.stringify(info);
     if (key !== lastSelectionKey) {
       lastSelectionKey = key;
-      scene?.select(info);
+      scene?.select(!detail && info.selection.type === 'person' ? null : info);
     }
   };
 
@@ -599,7 +606,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         card.scrollTop = 0;
       }
       card.classList.remove('is-collapsed');
-      card.classList.remove('is-urban');
+      card.classList.remove('is-urban', 'is-linked-wiki');
       card.classList.add('is-info');
       card.hidden = false;
       cardDrag.reclamp();
@@ -912,6 +919,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       renderResult(pgRes, pgRes.provenance);
       scene?.setOperationalOverlay(overlay);
       scene?.showResult(pgRes, fresh);
+      if (wiki && wiki.detail !== detail) return;
       if (wiki && selection && wiki.entityKey === selectionToEntityKey(selection as WikiSelection)) renderWikiCard(wiki);
       else renderFallbackCard();
     } else {
@@ -1094,6 +1102,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const setDetail = (value: boolean) => {
     detail = value;
+    lastWikiSearchItems = [];
+    renderWikiSearchResults();
+    if (!value) wikiSearchInput.value = '';
+    if (!value && selection) {
+      lastSelectionKey = '';
+      lastWikiDossier = null;
+      card.hidden = true;
+      scene?.select(null);
+    }
     detailButtons.forEach((button) =>
       button.setAttribute('aria-pressed', String(button.dataset.cityDetail === String(value))),
     );
@@ -1123,8 +1140,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       cardDrag.reset();
       return;
     }
-    if (via === 'link' || via === 'back' || via === 'forward') {
-      scene?.focus(next as FocusTarget);
+    if ((detail || next.type !== 'person') && (via === 'link' || via === 'back' || via === 'forward')) {
+      scene?.focus(next);
     }
     requestSnapshot(false);
   };
@@ -1239,7 +1256,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const sel = parseEntityKey(entityKey) as Selection;
     setView('city');
     select(sel, via);
-    scene?.focus(sel as FocusTarget);
+    if (detail || sel.type !== 'person') scene?.focus(sel);
   };
 
   const handleActionToolInvocation = async (toolId: string, args: Record<string, unknown>) => {
@@ -1277,6 +1294,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     });
   };
 
+  // Large venues only materialize full tables when opened. The disclosure
+  // state is retained as live snapshots or in-place translations arrive.
+  card.addEventListener('toggle', event => {
+    const list = event.target;
+    if (list instanceof HTMLDetailsElement && list.open && list.hasAttribute('data-deferred')
+        && lastWikiDossier && lastWikiDossier.detail === detail) renderWikiCard(lastWikiDossier);
+  }, { capture: true, signal });
+
   card.addEventListener(
     'click',
     (event) => {
@@ -1305,11 +1330,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
           select(next, 'forward');
         }
       } else if (target.closest('[data-wiki-fly]')) {
-        if (selection) {
+        if (selection && (detail || selection.type !== 'person')) {
           setView('city');
           scene?.focus(selection as FocusTarget);
         }
+      } else if (target.closest('[data-wiki-detail]')) {
+        setDetail(true);
       } else if (wikiLink?.dataset.wikiLink) {
+        setView('city');
         const next = parseEntityKey(wikiLink.dataset.wikiLink) as Selection;
         select(next, 'link');
       } else if (wikiTool?.dataset.wikiTool) {
@@ -1372,8 +1400,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       }
       searchTimer = window.setTimeout(async () => {
         if (!engine) return;
-        const matches = await engine.searchEntities(q);
-        if (wikiSearchInput.value.trim() !== q) return;
+        const allowPeople = detail;
+        const matches = await engine.searchEntities(q, allowPeople);
+        if (allowPeople !== detail || wikiSearchInput.value.trim() !== q) return;
         lastWikiSearchItems = matches;
         renderWikiSearchResults();
       }, 120);
@@ -1386,7 +1415,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     (event) => {
       const jump = (event.target as Element).closest<HTMLElement>('[data-wiki-jump]');
       if (jump?.dataset.wikiJump) {
-        wikiSearchResults.hidden = true;
+        wikiSearchInput.value = '';
+        lastWikiSearchItems = [];
+        renderWikiSearchResults();
         void openEntityByKey(jump.dataset.wikiJump);
       }
     },

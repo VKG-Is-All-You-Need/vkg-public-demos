@@ -67,7 +67,7 @@ export interface CityEngine {
     entityKey: string,
     opts: { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean; previousKey?: string },
   ): Promise<EntityWikiDossier>;
-  searchEntities(query: string): Promise<WikiSearchItem[]>;
+  searchEntities(query: string, detail?: boolean): Promise<WikiSearchItem[]>;
   getTimeSeries(
     entityKey: string,
     simTime: number,
@@ -195,7 +195,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
         activeVersion,
         detail: opts.detail,
       }),
-    searchEntities: (query) => searchWikiEntities(pg, query, activeVersion),
+    searchEntities: (query, detail) => searchWikiEntities(pg, query, activeVersion, detail),
     getTimeSeries: (entityKey, simTime, preferredMetric) =>
       queryEntityTimeSeries(pg, entityKey, simTime, activeVersion, preferredMetric),
     getOperationalOverlay: (guardrailFlashRoadId = null) =>

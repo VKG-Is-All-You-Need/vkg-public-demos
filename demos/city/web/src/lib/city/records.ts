@@ -6,7 +6,7 @@
  * - 企业与门禁：上下班记录，即当天第一次进门与最后一次离开。
  * 车上有哪些人也由行程得出。
  */
-import { type Shop } from './commerce';
+import { shopByBuilding, type Shop } from './commerce';
 import { dayPeople, type LegMode } from './mobility';
 import { companyById, personById } from './people';
 import { DAY, dayOf } from './time';
@@ -85,19 +85,23 @@ function buildRecords(day: number): DayRecords {
           },
         );
       }
-      if (leg.mode === 'shop' && leg.shop !== undefined) {
-        const list = entries.get(leg.shop) ?? [];
+      const shopId = leg.shop ?? (leg.mode === 'event' && leg.building ? shopByBuilding.get(leg.building)?.id : undefined);
+      if (shopId !== undefined && (leg.mode === 'shop' || leg.mode === 'event')) {
+        const list = entries.get(shopId) ?? [];
         list.push(leg.start);
-        entries.set(leg.shop, list);
+        entries.set(shopId, list);
         // 逛到一半在收银台结账
         if (leg.amount && person.member) {
           purchases.push({
             member: person.member,
-            shop: leg.shop,
+            shop: shopId,
             time: Math.min(leg.end - 60, leg.start + 900),
             amount: leg.amount,
           });
         }
+      }
+      if (leg.mode === 'drive' && company?.buildingId === 0 && leg.end > leg.start) {
+        sessions.push({ personId: id, companyId: company.id, start: leg.start, end: leg.end });
       }
       if (leg.mode === 'work' && company?.buildingId && leg.building === company.buildingId) {
         if (session) session.end = leg.end;

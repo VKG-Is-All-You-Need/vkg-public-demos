@@ -41,6 +41,12 @@ Browser-native **Dynamic Ontology × VKG × LLM Wiki** urban digital twin preser
 
 Select a tree or search for **tree**, **park**, **lake** or **lamp**. The same deterministic inventory feeds the instanced meshes and GIS tables. Environmental curves are illustrative estimates based on ten-minute weather observations. Nearby sensors report air humidity separately from estimated soil moisture. Lamp power and 3D lighting share the same daily schedule.
 
+## 人员与客流记录 / People and visits
+
+周一 08:30 搜索「中央大厦」，点击「星河科技」或「林晓」查看员工及门禁记录。搜索「拾光咖啡」，点击「客流计 S01」展开当日记录。一次进店计一次人次，重复到访保留独立编号。当天从 06:00 开始，区间含起点、不含当前时刻。员工在岗和顾客在店分别统计。聚合模式隐藏个人记录和人物搜索结果。
+
+At 08:30 on Monday, search for **Central Tower** and follow **Starlight Tech** to **Lin Xiao**. Open **Shiguang Cafe** and **Footfall Counter S01** to inspect the 61 entries recorded since 06:00, including 52 in the last hour. Entries come from simulated visits in PGlite. Repeat visits count separately. Each has a timestamp, record ID and fictional person or guest pass. Aggregate mode hides personal links, individual logs and person search results.
+
 ## 智能体与动作 / Agent
 
 点击「演示」，看 AI 查实况、算效果、做安全检查。前三个场景可以点「同意执行方案」，在回执里查看对象百科、审计记录或「撤回此次操作」。撤回会恢复这次操作改动的业务数据、时序读数和 3D 场景，并追加一条审计记录。第四个场景会自动阻止封路，「确认拦截并留痕」只记录拦截，医院通道保持开放。
@@ -60,6 +66,7 @@ npm install
 npm run typecheck -w demos/city/web
 npm run test -w demos/city/web
 npm run build:site
+npm run verify:browser -- --city-links-only --screenshots-dir .runtime/city-links
 npm run verify:browser -- --city-nature-only --screenshots-dir .runtime/city-nature
 npm run verify:browser -- --city-agent-only --screenshots-dir .runtime/city-agent
 npm run dev -w demos/city/web       # http://127.0.0.1:19500

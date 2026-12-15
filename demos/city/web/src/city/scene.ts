@@ -20,13 +20,14 @@ import { MODEL_CATALOG } from '../render/modelCatalog';
 import { loadCatalogModels } from '../render/glbLoader';
 import { installCityEnvironment } from '../render/environment';
 import { PickRegistry } from '../render/instancedBatch';
+import type { WikiSelection } from '../engine/cityWiki';
 import type { ActionProposal, ActionExecutionResult } from '../engine/cityActions';
 import { tr } from '../i18n/runtime';
 import { term } from '../lib/geo/names';
 import { CITY, GRID, city, type Building } from '../lib/geo/city';
 import { pointInPolygon, rectCenter, seededRandom, type Point } from '../lib/geo/spatial';
 import { shopById, shops, type Shop } from '../lib/city/commerce';
-import { hasItinerary, isRide, pedestriansAt, personAt, type Pedestrian } from '../lib/city/mobility';
+import { hasItinerary, itinerary, isRide, pedestriansAt, personAt, type Pedestrian } from '../lib/city/mobility';
 import { urbanPositions, lampSpots, brightnessAt, type UrbanSelection } from '../lib/city/urban';
 import { platformOf } from '../lib/city/plans';
 import { companies, companyById, events, personById, personas } from '../lib/city/people';
@@ -55,17 +56,7 @@ import { BLOCK_HEIGHT, createWorld, heightOf, toWorld, type Mode } from './world
 export type { Mode } from './world';
 export type View = 'city' | 'layers';
 
-export type Selection =
-  | UrbanSelection
-  | { type: 'building'; id: number }
-  | { type: 'vehicle'; id: string }
-  | { type: 'person'; id: string }
-  | { type: 'sensor'; id: string }
-  | { type: 'node'; id: number }
-  | { type: 'edge'; id: number }
-  | { type: 'pump'; id: string }
-  | { type: 'emergency'; id: string }
-  | { type: 'flood_sensor'; id: string };
+export type Selection = WikiSelection;
 
 export interface SelectionInfo {
   selection: Selection;
@@ -74,18 +65,7 @@ export interface SelectionInfo {
   sources: SourceId[];
 }
 
-export type FocusTarget =
-  | UrbanSelection
-  | { type: 'node'; id: number }
-  | { type: 'edge'; id: number }
-  | { type: 'building'; id: number }
-  | { type: 'vehicle'; id: string }
-  | { type: 'persona'; id: string }
-  | { type: 'sensor'; id: string }
-  | { type: 'pump'; id: string }
-  | { type: 'emergency'; id: string }
-  | { type: 'flood_sensor'; id: string }
-  | { type: 'point'; at: Point };
+export type FocusTarget = Selection | { type: 'persona'; id: string } | { type: 'point'; at: Point };
 
 export type InfoTarget =
   | { type: 'source'; id: SourceId }
@@ -1538,8 +1518,10 @@ export async function createCityScene(
         return centerOf(shopById.get(entity.ref as number)!.buildingId);
       case 'weather':
         return STATION.at;
-      case 'sensor':
-        return sensorById.get(entity.ref as string)!.at;
+      case 'sensor': {
+        const shop = shops.find(s => s.sensor === entity.ref);
+        return shop ? centerOf(shop.buildingId) : sensorById.get(entity.ref as string)!.at;
+      }
       case 'road': {
         const edge = edgeById.get(entity.ref as number)!;
         const a = nodeById.get(edge.a)!;
@@ -1944,13 +1926,30 @@ export async function createCityScene(
   };
   const near = (distance: number) => distance * frame(1.4, 2.2);
 
-  const urbanAt = (target: Selection | FocusTarget | null) =>
-    target && 'id' in target ? urbanPositions.get(target.type + ':' + target.id) : undefined;
+  const urbanAt = (target: Selection | FocusTarget | null) => {
+    if (!target || !('id' in target)) return;
+    if (target.type === 'company') {
+      const org = companies.find(c => c.slug === target.id);
+      if (!org) return;
+      if (!org.buildingId) return { p: personAt('P05', simT) ?? { x: 80, y: 120 }, height: 4 };
+      return { p: centerOf(org.buildingId), height: heightOf(buildingOf(org.buildingId)) };
+    }
+    if (target.type === 'merchant' || target.type === 'sensor') {
+      const shop = shops.find(s => target.type === 'merchant' ? s.slug === target.id : s.sensor === target.id);
+      if (!shop) return;
+      const b = buildingOf(shop.buildingId);
+      const p = centerOf(b.id);
+      if (target.type === 'sensor') return { p: { x: p.x, y: b.footprint.y - 1 }, height: 3 };
+      return { p, height: heightOf(b) };
+    }
+    return urbanPositions.get(target.type + ':' + target.id);
+  };
   const focusUrban = (target: Selection | FocusTarget) => {
     const asset = urbanAt(target);
     if (!asset) return false;
     follow = null;
-    const distance = target.type === 'park' ? 425 : target.type === 'lake' ? 295 : 102;
+    const distance = target.type === 'company' ? 330 : target.type === 'merchant' ? 215 :
+      target.type === 'sensor' ? 160 : target.type === 'park' ? 425 : target.type === 'lake' ? 295 : 102;
     const center = toWorld(asset.p, BLOCK_HEIGHT + asset.height * 0.35);
     // A steeper approach keeps street furniture visible beside tall buildings.
     const direction = camera.position.clone().sub(controls.target).setY(0).normalize();
@@ -3031,7 +3030,21 @@ export async function createCityScene(
     syncGraph(false, performance.now() - 10000);
   };
 
+  const wikiCard = container.querySelector<HTMLElement>('[data-city-card]')!;
+  const wideScreen = window.matchMedia('(min-width: 1450px)');
+  let selectedPersonPin: Pin | undefined;
   stage.onFrame((now, dt) => {
+    // Match the space reserved by the docked dossier. The projection is
+    // shared by WebGL, screen picking and the DOM labels.
+    const docked = view === 'city' && wideScreen.matches &&
+      wikiCard.matches('.is-linked-wiki:not([hidden], .is-dragged, .is-collapsed)');
+    if (docked) {
+      const w = container.clientWidth, h = container.clientHeight;
+      const top = selection?.type === 'building' || selection?.type === 'person' ? -70 : 0;
+      if (w && h && (!camera.view?.enabled || camera.view.width !== w || camera.view.height !== h || camera.view.offsetY !== top)) {
+        camera.setViewOffset(w, h, -244, top, w, h);
+      }
+    } else if (camera.view?.enabled) camera.clearViewOffset();
     const t0 = performance.now();
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -560, 560);
     controls.target.z = THREE.MathUtils.clamp(controls.target.z, -440, 520);
@@ -3171,6 +3184,10 @@ export async function createCityScene(
       const state = personAt(selection.id, simT);
       const riding = Boolean(state?.leg.vehicle && isRide(state.leg.mode));
       const indoor = state?.leg.building !== undefined && !riding;
+      if (selectedPersonPin) {
+        selectedPersonPin.shown = !!p;
+        if (p) selectedPersonPin.anchor.copy(p).setY(indoor ? roofOf(buildingOf(state!.leg.building!)) + 10 : p.y + 9);
+      }
       selectedHalo.visible = Boolean(p) && !indoor;
       if (p) selectedHalo.position.copy(p).setY(p.y + 0.4);
       selectedHalo.scale.setScalar(riding ? 1 : 0.45);
@@ -3208,16 +3225,20 @@ export async function createCityScene(
   };
 
   const refreshSelectionEntity = () => {
+    const selected = selectionInfo?.selection;
+    const shop = selected?.type === 'merchant' ? shops.find(s => s.slug === selected.id) : undefined;
+    const company = selected?.type === 'company' ? companies.find(c => c.slug === selected.id) : undefined;
     selectionEntity = selectionInfo
       ? {
           key: 'sel',
           kind:
+            selectionInfo.selection.type === 'merchant' ? 'shop' :
             selectionInfo.selection.type === 'node'
               ? 'intersection'
               : selectionInfo.selection.type === 'edge'
                 ? 'road'
                 : selectionInfo.selection.type,
-          ref: selectionInfo.selection.id,
+          ref: shop?.id ?? company?.id ?? selectionInfo.selection.id,
           label: selectionInfo.label,
           cls: selectionInfo.cls,
           sources: selectionInfo.sources,
@@ -3275,13 +3296,14 @@ export async function createCityScene(
       syncSelectionClass();
       selection = info?.selection ?? null;
       stage.removePins('pin-selected');
+      selectedPersonPin = undefined;
       const asset = urbanAt(selection);
       if (info && asset) {
         stage.addPin(escapeHtml(info.label), toWorld(asset.p, BLOCK_HEIGHT + asset.height + 9), 'pin-selected', 'city');
         if (selectionChanged && view === 'city') focusUrban(info.selection);
       } else if (info?.selection.type === 'building') {
         const building = buildingOf(info.selection.id);
-        if (!emphasis.has(building.id)) {
+        if (!emphasis.has(building.id) || wikiCard.classList.contains('is-linked-wiki')) {
           stage.addPin(
             escapeHtml(info.label),
             toWorld(rectCenter(building.footprint), roofOf(building) + 10),
@@ -3330,6 +3352,7 @@ export async function createCityScene(
         const v = vehicleViewById.get(info.selection.id);
         if (selectionChanged && v?.active) stage.flyTo(v.position.clone().setY(0), near(300));
       } else if (info?.selection.type === 'person' && view === 'city') {
+        selectedPersonPin = stage.addPin(escapeHtml(info.label), new THREE.Vector3(), 'pin-selected', 'city', false);
         const changed = follow?.type !== 'person' || follow.id !== info.selection.id;
         follow = { type: 'person', id: info.selection.id };
         const p = followPoint();
@@ -3402,10 +3425,15 @@ export async function createCityScene(
           break;
         }
         case 'vehicle':
+        case 'person':
         case 'persona': {
           follow = { type: target.type === 'vehicle' ? 'vehicle' : 'person', id: target.id };
           const p = followPoint();
           if (p) stage.flyTo(p, near(300));
+          else if (target.type === 'person') {
+            const last = itinerary(target.id, dayOf(simT)).filter(l => l.start <= simT && l.building).at(-1);
+            if (last?.building) stage.flyTo(toWorld(centerOf(last.building)), near(320));
+          }
           break;
         }
       }

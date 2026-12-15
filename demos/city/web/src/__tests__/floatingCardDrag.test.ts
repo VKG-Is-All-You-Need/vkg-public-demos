@@ -184,7 +184,7 @@ describe('demos/city floatingCardDrag layout, clamping & interactive target guar
       kindZh: '住宅',
       kindEn: 'Residential',
       yamlFrontmatter: 'entity: building:1\nclass: :Building',
-      facts: [],
+      facts: [], detail: true, ledgers: [],
       timeSeries: {
         entityId: 'building:1',
         metric: 'occupancy',

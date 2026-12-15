@@ -693,11 +693,11 @@ const PLANS: Record<string, Plan> = {
       off,
       PLACES.office,
       day === 3
-        ? tr('在星河科技工作（加班）', 'Working at Galaxy Tech (overtime)')
-        : tr('在星河科技工作', 'Working at Galaxy Tech'),
+        ? tr('在星河科技工作（加班）', 'Working at Starlight Tech (overtime)')
+        : tr('在星河科技工作', 'Working at Starlight Tech'),
     );
     if (day === 1) {
-      p.walk(10, PLACES.cafe, tr('步行至拾光咖啡', 'Walk to Glimmer Cafe'));
+      p.walk(10, PLACES.cafe, tr('步行至拾光咖啡', 'Walk to Shiguang Cafe'));
       p.stay('event', p.time(20, 10), PLACES.cafe, term('读书会'));
       p.walk(6, S('中心站'), tr('步行至中心站', 'Walk to Central Station'));
     } else if (day === 2) {
@@ -745,9 +745,9 @@ const PLANS: Record<string, Plan> = {
     }
     p.stay('home', p.departure(`P02-${day}-am`), home, tr('在家', 'At home'));
     p.drive(`P02-${day}-am`, tr('开车上班', 'Drive to work'), PLACES.office);
-    p.stay('work', p.time(18, 35), PLACES.office, tr('在星河科技工作', 'Working at Galaxy Tech'));
+    p.stay('work', p.time(18, 35), PLACES.office, tr('在星河科技工作', 'Working at Starlight Tech'));
     if (day === 1) {
-      p.walk(10, PLACES.cafe, tr('步行至拾光咖啡', 'Walk to Glimmer Cafe'));
+      p.walk(10, PLACES.cafe, tr('步行至拾光咖啡', 'Walk to Shiguang Cafe'));
       p.stay('event', p.time(20, 10), PLACES.cafe, term('读书会'));
     }
     p.drive(`P02-${day}-pm`, tr('开车回家', 'Drive home'), home);
@@ -784,7 +784,7 @@ const PLANS: Record<string, Plan> = {
       'work',
       p.time(20, 40),
       PLACES.office,
-      tr('在星河科技工作（加班）', 'Working at Galaxy Tech (overtime)'),
+      tr('在星河科技工作（加班）', 'Working at Starlight Tech (overtime)'),
     );
     if (day === 1 || day === 3) {
       p.walk(20, PLACES.parkGate, tr('步行至湖滨公园', 'Walk to Lakeside Park'));
@@ -824,7 +824,7 @@ const PLANS: Record<string, Plan> = {
         PLACES.clinic,
         tr('在市立医院值班', 'On shift at City Hospital'),
       );
-      p.taxi('P04-1-taxi', tr('乘网约车去拾光咖啡', 'Ride-hailing car to Glimmer Cafe'));
+      p.taxi('P04-1-taxi', tr('乘网约车去拾光咖啡', 'Ride-hailing car to Shiguang Cafe'));
       p.stay('event', p.time(20, 10), PLACES.cafe, term('读书会'));
       p.walk(14, home, tr('步行回家', 'Walk home'));
     } else {
@@ -839,7 +839,7 @@ const PLANS: Record<string, Plan> = {
     p.rest(home);
     return p.legs;
   },
-  // 赵敏：街角咖啡店主，每天开店；周三在店里主持市集筹备会，周六在市集摆摊
+  // 赵敏：咖啡店主，每天开店；周三在店里主持市集筹备会，周六在市集摆摊
   P06: (day) => {
     const p = schedule('P06', day);
     const home = homeOf('P06');
@@ -854,7 +854,9 @@ const PLANS: Record<string, Plan> = {
       );
       p.walk(20, PLACES.corner, tr('步行回店里', 'Walk back to the cafe'));
     } else {
-      p.walk(15, PLACES.corner, tr('步行至店里', 'Walk to the cafe'));
+      p.walk(15, PLACES.cafe, tr('步行至拾光咖啡', 'Walk to Shiguang Cafe'));
+      p.stay('work', p.time(9, 30), PLACES.cafe, tr('经营拾光咖啡', 'Running Shiguang Cafe'));
+      p.walk(12, PLACES.corner, tr('步行至街角咖啡', 'Walk to Corner Cafe'));
     }
     if (day === 2) {
       p.stay('work', p.time(15), PLACES.corner, tr('经营街角咖啡', 'Running Corner Cafe'));
@@ -895,6 +897,13 @@ function buildDay(day: number): DayPeople {
     }
   }
   for (const [id, stints] of crew) legs.set(id, crewLegs(personById.get(id)!, stints, day));
+  for (const shop of shops) {
+    legs.set(shop.staffId, [{
+      mode: 'work', building: shop.buildingId, path: [shopCenter(shop)],
+      start: day * DAY + shop.open[0], end: day * DAY + shop.open[1],
+      label: tr('门店值班', 'Shop shift'),
+    }]);
+  }
   const outdoor: DayPeople['outdoor'] = [];
   for (const [person, list] of legs) {
     for (const leg of list)

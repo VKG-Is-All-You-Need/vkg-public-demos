@@ -1344,6 +1344,118 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
   }
 }
 
+async function verifyCityEntityLinks(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({ viewport: { width: 1680, height: 954 } });
+  const mon = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
+  const card = page.locator('[data-city-card]');
+  const facts = card.locator('.card-rows');
+  const nav = async (button, key) => {
+    await button.click({ timeout: 15_000 });
+    await page.locator(`[data-active-entity-key="${key}"]:visible .card-title`).waitFor({ timeout: 15_000 });
+  };
+  const inline = key => facts.locator(`.wiki-inline[data-wiki-link="${key}"]`).first();
+  const open = async (query, key) => {
+    await page.locator('[data-wiki-search]').fill(query);
+    await nav(page.locator(`[data-wiki-search-results] [data-wiki-jump="${key}"]`), key);
+  };
+  const shot = async name => {
+    if (await card.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw new Error('Wiki overflow ' + name);
+    if (!screenshotsDir) return;
+    await page.mouse.move(2, 2);
+    for (let i = 0; ; i++) {
+      try {
+        await page.locator('[data-city-stage]').evaluate(el => window.scrollTo({
+          top: scrollY + el.getBoundingClientRect().top - 85, behavior: 'instant',
+        }));
+        await saveScreenshot(page, screenshotsDir, name, 1550);
+        return;
+      } catch (error) {
+        if (i >= 2 || !String(error).includes('Unable to capture screenshot')) throw error;
+      }
+    }
+  };
+  try {
+    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.locator('[data-city-stage]').scrollIntoViewIfNeeded();
+    await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__?.ready,
+      null, { timeout: 90_000 }));
+    await page.evaluate(() => {
+      const d = window.__CITY_DEBUG__;
+      d.endTour();
+      d.setPlaying(false);
+      d.setDay(0);
+      d.setTimeOfDay(8 * 3600 + 1800);
+      window.__wikiMarker = d;
+    });
+    if (await page.locator('html').getAttribute('data-theme') !== 'light') await page.click('[data-theme-toggle]');
+    await open('中央大厦', 'building:16');
+    await inline('person:P01').filter({ hasText: '林晓' }).waitFor();
+    await inline('company:starlight').filter({ hasText: '星河科技' }).waitFor();
+    if (!(await facts.innerText()).includes('此刻在岗 1 人')) throw new Error('Wrong on-duty count');
+    await shot('01-office-company-person-links-zh.png');
+    await nav(inline('company:starlight'), 'company:starlight');
+    await card.locator('[data-wiki-list="access"] [data-record-id]').first().waitFor();
+    await shot('02-company-wiki-zh.png');
+    await nav(inline('person:P01'), 'person:P01');
+    await inline('company:starlight').waitFor();
+    await inline('building:16').waitFor();
+    await nav(card.locator('[data-wiki-back]'), 'company:starlight');
+    await nav(card.locator('[data-wiki-back]'), 'building:16');
+    await nav(card.locator('[data-wiki-forward]'), 'company:starlight');
+    await page.click('[data-city-detail="false"]');
+    await card.locator('[data-wiki-detail]').waitFor();
+    if (await card.locator('[data-wiki-link^="person:"]').count() || (await card.innerText()).includes('林晓')) {
+      throw new Error('Aggregate view exposed personal records');
+    }
+    await card.locator('[data-wiki-detail]').click();
+    await inline('person:P01').waitFor();
+    await open('拾光咖啡', 'building:1');
+    await inline('person:P06').filter({ hasText: '赵敏' }).waitFor();
+    await inline('sensor:S01').waitFor();
+    await shot('03-cafe-s01-links-zh.png');
+    await nav(inline('merchant:shiguang_cafe'), 'merchant:shiguang_cafe');
+    await nav(inline('person:P06'), 'person:P06');
+    await nav(card.locator('[data-wiki-back]'), 'merchant:shiguang_cafe');
+    await nav(card.locator('[data-wiki-back]'), 'building:1');
+    await nav(inline('sensor:S01'), 'sensor:S01');
+    console.log('[verify-browser] City opened S01');
+    const ledger = card.locator('[data-wiki-list="visits"]');
+    await ledger.locator('summary').click();
+    const records = ledger.locator('tbody tr');
+    await records.first().waitFor();
+    const ids = await records.evaluateAll(rows => rows.map(row => row.dataset.recordId));
+    const [recent, total] = await facts.innerText().then(s => s.match(/近1h (\d+) 人次 · 今日累计 (\d+) 人次/)?.slice(1).map(Number) ?? []);
+    const entriesLastHour = await records.evaluateAll(rows => rows.filter(r => r.cells[0].textContent >= '07:30:00').length);
+    if (!total || ids.length !== total || new Set(ids).size !== total || recent !== entriesLastHour) {
+      throw new Error('Footfall mismatch ' + JSON.stringify({ recent, total, entriesLastHour, rows: ids.length }));
+    }
+    console.log('[verify-browser] Checked individual S01 visits', { recent, total });
+    await page.click('[data-theme-toggle]');
+    await page.click('header [data-lang-toggle]');
+    await card.locator('.card-title').filter({ hasText: 'Footfall Counter S01' }).waitFor();
+    await records.first().waitFor();
+    assertNoCjk('English counter Wiki', await card.textContent());
+    if (await records.count() !== total) throw new Error('Record count changed after locale switch');
+    const visitor = ledger.locator('tbody .wiki-inline').filter({ hasNotText: 'Guest ' }).first();
+    await visitor.scrollIntoViewIfNeeded();
+    await shot('04-s01-sensor-wiki-visits-en.png');
+    await nav(visitor, await visitor.getAttribute('data-wiki-link'));
+    await inline('sensor:S01').waitFor();
+    assertNoCjk('English visitor Wiki', await card.textContent());
+    await nav(card.locator('[data-wiki-back]'), 'sensor:S01');
+    await page.click('header [data-lang-toggle]');
+    await card.locator('.card-title').filter({ hasText: '客流计 S01' }).waitFor();
+    if (!await page.evaluate(() => window.__wikiMarker === window.__CITY_DEBUG__)) throw new Error('City reloaded');
+    await open('E10', 'sensor:E10');
+    await nav(inline('weather:WX01'), 'weather:WX01');
+    await open('B1', 'vehicle:B1');
+    mon.assertClean('City Wiki links');
+    console.log('[verify-browser] City Wiki links, badge events, anonymous mode and locale round trip passed', { recent, total });
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyCityNature(browser, baseUrl, screenshotsDir) {
   const page = await browser.newPage({ viewport: { width: 1680, height: 910 } });
   const mon = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
@@ -1414,13 +1526,13 @@ async function verifyCityNature(browser, baseUrl, screenshotsDir) {
     await screenshot('04-tree-wiki-en-inplace.png');
     await page.click('header [data-lang-toggle]');
     await search.fill('');
-    await card.locator('[data-wiki-link="park:lakeside"]').click();
+    await card.locator('.wiki-link-pill[data-wiki-link="park:lakeside"]').click();
     await expectCard('park:lakeside');
     await pick('park', 'lakeside');
-    await card.locator('[data-wiki-link="station:2"]').waitFor();
-    await card.locator('[data-wiki-link="tree:1"]').waitFor();
+    await card.locator('.wiki-link-pill[data-wiki-link="station:2"]').waitFor();
+    await card.locator('.wiki-link-pill[data-wiki-link="tree:1"]').waitFor();
     await screenshot('02-park-lake-wiki-zh.png');
-    await card.locator('[data-wiki-link="station:2"]').click();
+    await card.locator('.wiki-link-pill[data-wiki-link="station:2"]').click();
     await expectCard('station:2');
     await page.waitForFunction(() => {
       const target = window.__CITY_DEBUG__.getCameraPose()?.target;
@@ -1444,9 +1556,9 @@ async function verifyCityNature(browser, baseUrl, screenshotsDir) {
     await pick('lamp', 1);
     await card.locator('.wiki-spark-val', { hasText: '100.0' }).waitFor();
     await screenshot('03-streetlight-wiki-dark.png');
-    await card.locator('[data-wiki-link="edge:1"]').click();
+    await card.locator('.wiki-link-pill[data-wiki-link="edge:1"]').click();
     await expectCard('edge:1');
-    await card.locator('[data-wiki-link="lamp:1"]').waitFor();
+    await card.locator('.wiki-link-pill[data-wiki-link="lamp:1"]').waitFor();
     mon.assertClean('City nature');
     console.log('[verify-browser] City nature passed in both themes and locales');
   } finally {
@@ -1884,7 +1996,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       { timeout: 10_000 },
     );
 
-    await page.locator('[data-wiki-link="edge:14"]').click();
+    await page.locator('.card-rows [data-wiki-link="edge:14"]').first().click();
     await page.waitForFunction(
       () =>
         !(document.querySelector('[data-city-card] .card-title')?.textContent || '').includes('市立医院'),
@@ -2594,6 +2706,15 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-links-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityEntityLinks(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-nature-only')) {
       const browser = await launchBrowser();
       try {
@@ -2635,6 +2756,7 @@ async function main() {
       const browser = await launchBrowser();
       try {
         await verifyCityDemo(browser, baseUrl, screenshotsDir);
+        await verifyCityEntityLinks(browser, baseUrl, screenshotsDir);
         await verifyCityNature(browser, baseUrl, screenshotsDir);
         await verifyCityAgent(browser, baseUrl, screenshotsDir);
       } finally {
