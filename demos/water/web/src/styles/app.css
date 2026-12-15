@@ -533,6 +533,7 @@ kbd {
 }
 
 .drawer-tab {
+  min-width: 0;
   padding: 6px 4px;
   border-radius: 8px;
   border: 1px solid transparent;
@@ -541,6 +542,8 @@ kbd {
   color: var(--muted);
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: all 0.18s;
 }
 

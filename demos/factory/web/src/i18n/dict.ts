@@ -461,7 +461,7 @@ const FACTORY_EN: Record<FactoryMessageKey, string> = {
   'common.portalBackLabel': '← All Demos',
   'common.portalBackTitle': 'Back to all industrial demos portal',
 
-  'topbar.title': 'Smart Factory · Dynamic Ontology AI Ops',
+  'topbar.title': 'Smart Factory · Dynamic Ontology',
   'topbar.kpiMinRulLabel': 'Min Asset RUL',
   'topbar.kpiMinRulTitle': 'Lowest predicted Remaining Useful Life across all assets',
   'topbar.kpiAtRiskLabel': 'Orders at Risk',
@@ -475,7 +475,7 @@ const FACTORY_EN: Record<FactoryMessageKey, string> = {
   'topbar.viewAria': '3D View Switch',
   'topbar.viewPhysical': '3D Shopfloor',
   'topbar.viewLayers': 'VKG Layers',
-  'topbar.resetBtn': 'Reset Demo',
+  'topbar.resetBtn': 'Reset',
   'topbar.resettingBtn': 'Resetting...',
   'topbar.resetBtnTitle': 'Reset operational baseline while preserving the full PROV-O audit chain',
   'topbar.themeLight': 'Light',

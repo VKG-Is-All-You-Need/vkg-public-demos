@@ -4,7 +4,7 @@
 
 Browser-native **Virtual Knowledge Graph (VKG / OBDA)** and **Dynamic Ontology** industrial twins powered by in-browser PostgreSQL (`@electric-sql/pglite` WASM), PostGIS 3.7 WASM, EPANET 2.2 WASM, W3C SHACL guardrails (`shacl-engine`), pure-JS SHA-256 PROV-O audit chains (`@noble/hashes`), precompiled Ontop SQL rewrites, and interactive Three.js 4-layer VKG visualization.
 
-All 5 scenarios run **100% client-side with zero backend or Docker required** out of the box (`demos/grid`, `demos/netops`, `demos/water`, `demos/factory`, and `demos/city` all run real in-browser **PGlite WASM** multi-schema PostgreSQL + W3C SHACL guardrails + SHA-256 PROV-O chains; the first four also offer optional `VITE_RUNTIME_MODE=http` Docker stacks).
+All 5 scenarios default to **Simplified Chinese (`zh`)** with **live zero-reload Chinese ↔ English (`zh ↔ en`) switching** across the Portal and every 3D twin (via `packages/vkg-i18n`, URL `?lang=zh|en`, and unified `localStorage['vkg-public-demos-lang']`). They run **100% client-side with zero backend or Docker required** out of the box (`demos/grid`, `demos/netops`, `demos/water`, `demos/factory`, and `demos/city` all run real in-browser **PGlite WASM** multi-schema PostgreSQL + W3C SHACL guardrails + SHA-256 PROV-O chains; the first four also offer optional `VITE_RUNTIME_MODE=http` Docker stacks).
 
 ---
 
@@ -16,7 +16,7 @@ All 5 scenarios run **100% client-side with zero backend or Docker required** ou
 | 2 | **[NetOps](demos/netops/)** | AI Data Center & Telecom (`NORIA-O`, `OpenTelemetry`, `RoCEv2 RDMA`, `W3C SHACL`, `PROV-O`) | `PGlite 0.6.1`, `shacl-engine`, `@noble/hashes`, `Three.js` | [Launch NetOps](https://vkg-is-all-you-need.github.io/vkg-public-demos/netops/) | `19200 / 19201 / 19202 / 19203` |
 | 3 | **[Water](demos/water/)** | Urban Lifeline Water (`OGC GeoSPARQL`, `SAREF4WATR`, `NGSI-LD`, `W3C SHACL`, `PROV-O`) | `PGlite 0.6.1` + `PostGIS 3.7 WASM`, `EPANET 2.2 WASM`, `shacl-engine`, `Three.js` | [Launch Water](https://vkg-is-all-you-need.github.io/vkg-public-demos/water/) | `19300 / 19301 / 19302 / 19303` |
 | 4 | **[Factory](demos/factory/)** | Smart Manufacturing (`IEC 63278 AAS v3`, `W3C SOSA`, `Brick Schema`, `W3C SHACL`, `PROV-O`) | `PGlite 0.6.1`, AAS v3 JSON Parser, `shacl-engine`, `Three.js` | [Launch Factory](https://vkg-is-all-you-need.github.io/vkg-public-demos/factory/) | `19400 / 19401 / 19402 / 19403` |
-| 5 | **[City](demos/city/)** | Smart City Dynamic Ontology × LLM Wiki (`W3C SOSA/SSN`, `GeoSPARQL`, `OWL-Time`, `SHACL`, `PROV-O`) | `PGlite 0.6.1` (8-Schema + `ops`/`audit`/`v1.1 hydro_ext`), `shacl-engine`, `@noble/hashes`, `Three.js` + CC0 `.glb` | [Launch City](https://vkg-is-all-you-need.github.io/vkg-public-demos/city/) | `—` (100% browser-native, zh/en + BYOK) |
+| 5 | **[City](demos/city/)** | Smart City Dynamic Ontology × LLM Wiki (`W3C SOSA/SSN`, `GeoSPARQL`, `OWL-Time`, `SHACL`, `PROV-O`) | `PGlite 0.6.1` (8-Schema + `ops`/`audit`/`v1.1 hydro_ext`), `shacl-engine`, `@noble/hashes`, `Three.js` + CC0 `.glb` | [Launch City](https://vkg-is-all-you-need.github.io/vkg-public-demos/city/) | `—` (100% browser-native, live zh/en + BYOK) |
 
 ---
 
@@ -69,7 +69,8 @@ See each demo's `README.md` and `compose.yaml` (using local-dev placeholder cred
 vkg-public-demos/
 ├── packages/
 │   ├── vkg-3d-layers/         # Shared Three.js 4-layer VKG engine, tour state machine, spotlight guide & tokens
-│   └── vkg-browser-runtime/   # Shared PGlite runtime, SHACL validator, SHA-256 PROV-O chain & semantic catalog
+│   ├── vkg-browser-runtime/   # Shared PGlite runtime, SHACL validator, SHA-256 PROV-O chain & semantic catalog
+│   └── vkg-i18n/              # Shared zero-dependency zh/en locale store, ?lang= URL/storage sync & parity helpers
 ├── demos/
 │   ├── grid/                  # demo.json, README.md, semantic/, db/, backend/, cli.py, compose.yaml, web/
 │   ├── netops/
@@ -94,9 +95,9 @@ vkg-public-demos/
 ## Adding a New Demo
 
 `scripts/build-site.mjs` discovers scenarios automatically from `demos/*/demo.json`. To add a new demo:
-1. Create `demos/<new-slug>/demo.json` (with `slug`, `title`, `subtitle`, `domain`, `description`, `tags`, `engines`, `highlights`, `order`, `hasBackend`, `defaultMode`).
+1. Create `demos/<new-slug>/demo.json` (with `slug`, `order`, `hasBackend`, `defaultMode`, and `i18n.{zh,en}` containing `title`, `subtitle`, `domain`, `description`, `tags`, `engines`, `highlights`).
 2. Add `demos/<new-slug>/README.md`.
-3. Add `demos/<new-slug>/web/` importing `vkg-3d-layers` and `vkg-browser-runtime` with `base: './'`.
+3. Add `demos/<new-slug>/web/` importing `vkg-3d-layers`, `vkg-browser-runtime`, and `vkg-i18n` with `base: './'`.
 4. Run `npm run build:site`, `npm run verify:hygiene`, and `npm run verify:browser`.
 
 Full details and checklist are in [CONTRIBUTING.md](CONTRIBUTING.md).

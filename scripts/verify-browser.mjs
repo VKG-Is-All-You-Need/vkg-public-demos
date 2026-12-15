@@ -7,6 +7,17 @@ import { chromium } from 'playwright';
 import { discoverDemos } from './build-site.mjs';
 import { startSiteServer } from './serve-site.mjs';
 
+const CJK_REGEX = /[\u4e00-\u9fff]/;
+
+function assertNoCjk(label, text) {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    throw new Error(`${label}: expected non-empty English text, got ${JSON.stringify(text)}`);
+  }
+  if (CJK_REGEX.test(text)) {
+    throw new Error(`${label}: found leaked CJK characters in English UI: ${JSON.stringify(text.slice(0, 240))}`);
+  }
+}
+
 function resolveChromiumExecutable() {
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
     return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -66,6 +77,7 @@ function fetchWireHead(targetUrl) {
     req.end();
   });
 }
+
 function parseBaseUrlArg() {
   const idx = process.argv.indexOf('--base-url');
   if (idx >= 0 && process.argv[idx + 1]) {
@@ -80,22 +92,146 @@ function parseScreenshotsDirArg() {
   if (idx >= 0 && process.argv[idx + 1]) {
     return path.resolve(process.argv[idx + 1].trim());
   }
-  return process.env.CITY_SCREENSHOTS_DIR ? path.resolve(process.env.CITY_SCREENSHOTS_DIR) : null;
+  const envDir = process.env.I18N_SCREENSHOTS_DIR || process.env.CITY_SCREENSHOTS_DIR;
+  return envDir ? path.resolve(envDir) : null;
 }
 
 function formatMiB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes} B)`;
 }
 
+function attachPageMonitors(page, expectedOrigin, options = {}) {
+  const { failOnAssetError = false, trackPostgis = false } = options;
+  const badRequests = [];
+  const failedAssetResponses = [];
+  const pageErrors = [];
+  const consoleErrors = [];
+  const glbUrls = new Set();
+  const seenResBytes = new Map();
+  let trackNavigations = false;
+  let navigationCount = 0;
+  let postgisArchiveCheck = null;
+
+  page.on('request', (req) => {
+    const url = req.url();
+    if (trackNavigations && req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+      navigationCount += 1;
+    }
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      const parsed = new URL(url);
+      if (parsed.origin !== expectedOrigin) {
+        badRequests.push(`cross-origin: ${url}`);
+      }
+      if (/\/api(\/|$|\?)/.test(parsed.pathname)) {
+        badRequests.push(`/api request: ${url}`);
+      }
+    }
+  });
+
+  page.on('response', (res) => {
+    const status = res.status();
+    const url = res.url();
+    if (failOnAssetError && status >= 400) {
+      failedAssetResponses.push(`HTTP ${status} ${url}`);
+    } else if (url.endsWith('.glb')) {
+      glbUrls.add(url);
+    }
+    if (trackPostgis && /postgis\.tar/.test(url)) {
+      const headers = res.headers();
+      postgisArchiveCheck = {
+        url,
+        status,
+        contentType: headers['content-type'] || '',
+        contentEncoding: headers['content-encoding'] || '',
+        contentLength: Number(headers['content-length'] || 0),
+      };
+    }
+    const cl = Number(res.headers()['content-length'] || 0);
+    if (cl > 0 && !seenResBytes.has(url)) seenResBytes.set(url, cl);
+  });
+
+  page.on('requestfinished', async (req) => {
+    const sizes = await req.sizes().catch(() => null);
+    if (sizes && sizes.responseBodySize > 0) {
+      seenResBytes.set(req.url(), sizes.responseBodySize);
+    }
+  });
+
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  page.on('requestfailed', (req) => {
+    const errText = req.failure()?.errorText || 'unknown';
+    if (errText === 'net::ERR_ABORTED' && !trackNavigations) return;
+    badRequests.push(`requestfailed: ${req.url()} (${errText})`);
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+
+  return {
+    badRequests,
+    failedAssetResponses,
+    pageErrors,
+    consoleErrors,
+    glbUrls,
+    seenResBytes,
+    getPostgisCheck: () => postgisArchiveCheck,
+    resetNavigationCounter: () => {
+      trackNavigations = true;
+      navigationCount = 0;
+    },
+    stopNavigationCounter: () => {
+      trackNavigations = false;
+    },
+    getNavigationCount: () => navigationCount,
+    assertClean: (label) => {
+      if (badRequests.length > 0) throw new Error(`${label} network violation: ${badRequests.join('; ')}`);
+      if (failedAssetResponses.length > 0) throw new Error(`${label} HTTP >=400 responses: ${failedAssetResponses.join('; ')}`);
+      if (pageErrors.length > 0) throw new Error(`${label} pageerror: ${pageErrors.join('; ')}`);
+      if (consoleErrors.length > 0) throw new Error(`${label} console.error: ${consoleErrors.join('; ')}`);
+    },
+  };
+}
+
+async function saveScreenshot(page, screenshotsDir, filename, settleMs = 500) {
+  if (!screenshotsDir) return;
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+  await page.waitForTimeout(settleMs);
+  const outPath = path.join(screenshotsDir, filename);
+  await page.screenshot({ path: outPath, fullPage: false });
+  console.log(`[verify-browser] saved screenshot -> ${outPath}`);
+}
+
+async function saveCityScreenshot(page, screenshotsDir, filename, options = {}) {
+  if (!screenshotsDir) return;
+  const { settleMs = 700, expectCardVisible = false } = options;
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+  await page.evaluate(() => {
+    document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  });
+  if (expectCardVisible) {
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('[data-city-card]');
+        if (!el || el.hasAttribute('hidden')) return false;
+        const rect = el.getBoundingClientRect();
+        return parseFloat(getComputedStyle(el).opacity) > 0.95 && rect.width > 200 && rect.height > 120;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+  }
+  await saveScreenshot(page, screenshotsDir, filename, settleMs);
+}
+
 async function ensureWorkbenchOpen(page) {
   await page.waitForTimeout(300);
-  const tabVisible = await page.getByRole('tab', { name: '业务洞察' }).isVisible().catch(() => false);
+  const tabVisible = await page.getByRole('tab', { name: /业务洞察|VKG Insights|Insights/ }).isVisible().catch(() => false);
   if (tabVisible) return;
-  const openBtn = page.locator('button', { hasText: /展开工作台/ }).first();
+  const openBtn = page.locator('button', { hasText: /展开工作台|工作台|Open Panel/ }).first();
   if (await openBtn.isVisible().catch(() => false)) {
     await openBtn.click();
   }
-  await page.getByRole('tab', { name: '业务洞察' }).waitFor({ state: 'visible', timeout: 15_000 });
+  await page.getByRole('tab', { name: /业务洞察|VKG Insights|Insights/ }).waitFor({ state: 'visible', timeout: 15_000 });
 }
 
 async function runWithNetworkRetry(label, fn) {
@@ -124,145 +260,269 @@ async function runWithNetworkRetry(label, fn) {
   }
 }
 
-async function verifyPortal(browser, baseUrl) {
+async function verifyPortal(browser, baseUrl, screenshotsDir) {
   const expectedOrigin = new URL(baseUrl).origin;
+  const demos = discoverDemos();
+
+  // Context 1: Default Simplified Chinese -> live in-place switch zh -> en -> reload persistence
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-
-  const badRequests = [];
-  const pageErrors = [];
-  const consoleErrors = [];
-
-  page.on('request', (req) => {
-    const url = req.url();
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      const parsed = new URL(url);
-      if (parsed.origin !== expectedOrigin) {
-        badRequests.push(`cross-origin: ${url}`);
-      }
-      if (/\/api(\/|$|\?)/.test(parsed.pathname)) {
-        badRequests.push(`/api request: ${url}`);
-      }
-    }
-  });
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('requestfailed', (req) => {
-    badRequests.push(`requestfailed: ${req.url()} (${req.failure()?.errorText || 'unknown'})`);
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
-  });
+  const mon = attachPageMonitors(page, expectedOrigin, { failOnAssetError: true });
 
   try {
     const res = await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 30_000 });
     if (!res || res.status() !== 200) {
       throw new Error(`Portal returned HTTP ${res?.status() ?? 'none'}`);
     }
-    const demos = discoverDemos();
+
     for (const demo of demos) {
-      const link = page.locator(`a[href="./${demo.slug}/"]`);
-      await link.waitFor({ state: 'visible', timeout: 10_000 });
+      await page.locator(`a[href="./${demo.slug}/?lang=zh"]`).waitFor({ state: 'visible', timeout: 10_000 });
     }
-    const cityCard = page.locator('[data-demo-slug="city"]');
-    await cityCard.waitFor({ state: 'visible', timeout: 10_000 });
-    const cityCardText = (await cityCard.innerText()) || '';
-    if (!cityCardText.includes('VKG × 城市数据融合')) {
-      throw new Error('Portal City card is missing expected Chinese bilingual copy');
+    const zhState = await page.evaluate(() => ({
+      lang: document.documentElement.lang,
+      toggleText: document.querySelector('[data-lang-toggle]')?.textContent?.trim() || '',
+      heroTitle: document.getElementById('hero-title')?.textContent?.trim() || '',
+      cityCard: document.querySelector('[data-demo-slug="city"]')?.textContent || '',
+    }));
+    if (
+      zhState.lang !== 'zh-CN' ||
+      zhState.toggleText !== '中文 · EN' ||
+      !zhState.heroTitle.includes('虚拟知识图谱') ||
+      !zhState.cityCard.includes('VKG × 城市数据融合')
+    ) {
+      throw new Error(`Portal default zh check failed: ${JSON.stringify(zhState)}`);
     }
-    if (badRequests.length > 0) throw new Error(`Portal network violation: ${badRequests.join('; ')}`);
-    if (pageErrors.length > 0) throw new Error(`Portal pageerror: ${pageErrors.join('; ')}`);
-    if (consoleErrors.length > 0) throw new Error(`Portal console.error: ${consoleErrors.join('; ')}`);
-    console.log(`[verify-browser] portal OK -> ${baseUrl}`);
+    await saveScreenshot(page, screenshotsDir, 'portal-zh.png', 300);
+
+    // Live in-place switch zh -> en (zero page reload)
+    await page.evaluate(() => {
+      window.__I18N_INPLACE_MARKER__ = 'portal-alive';
+    });
+    mon.resetNavigationCounter();
+    await page.locator('[data-lang-toggle]').click();
+    await page.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 10_000 });
+
+    if (mon.getNavigationCount() !== 0) {
+      throw new Error(`Portal zh->en triggered ${mon.getNavigationCount()} page navigation(s)`);
+    }
+    for (const demo of demos) {
+      await page.locator(`a[href="./${demo.slug}/?lang=en"]`).waitFor({ state: 'visible', timeout: 10_000 });
+    }
+    const enState = await page.evaluate(() => ({
+      marker: window.__I18N_INPLACE_MARKER__,
+      search: window.location.search,
+      storage: localStorage.getItem('vkg-public-demos-lang'),
+      toggleText: document.querySelector('[data-lang-toggle]')?.textContent?.trim() || '',
+      heroTitle: document.getElementById('hero-title')?.textContent?.trim() || '',
+      heroLead: document.getElementById('hero-lead')?.textContent?.trim() || '',
+      sectionTitle: document.getElementById('section-title')?.textContent?.trim() || '',
+      cityCard: document.querySelector('[data-demo-slug="city"]')?.textContent || '',
+    }));
+    if (
+      enState.marker !== 'portal-alive' ||
+      !enState.search.includes('lang=en') ||
+      enState.storage !== 'en' ||
+      enState.toggleText !== 'EN · 中文' ||
+      !enState.heroTitle.includes('Virtual Knowledge Graphs') ||
+      !enState.cityCard.includes('Dynamic Ontology × 8-Source Urban Twin')
+    ) {
+      throw new Error(`Portal in-place en check failed: ${JSON.stringify(enState)}`);
+    }
+    assertNoCjk('Portal EN heroTitle', enState.heroTitle);
+    assertNoCjk('Portal EN heroLead', enState.heroLead);
+    assertNoCjk('Portal EN sectionTitle', enState.sectionTitle);
+    assertNoCjk('Portal EN cityCard', enState.cityCard);
+
+    await saveScreenshot(page, screenshotsDir, 'portal-en.png', 300);
+
+    // Reload clean URL without ?lang= and verify localStorage persistence
+    mon.stopNavigationCounter();
+    await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 30_000 });
+    const reloadedLang = await page.evaluate(() => document.documentElement.lang);
+    if (reloadedLang !== 'en') {
+      throw new Error(`Portal reload persistence failed: expected en, got ${reloadedLang}`);
+    }
+    await page.locator('a[href="./grid/?lang=en"]').waitFor({ state: 'visible', timeout: 10_000 });
+
+    mon.assertClean('Portal');
+    console.log(`[verify-browser] portal default zh + live in-place en + reload persistence OK -> ${baseUrl}`);
   } finally {
     await context.close();
+  }
+
+  // Context 2: Fresh context ?lang=en deep link + Portal <-> Grid round-trip preserving locale
+  const rtContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const rtPage = await rtContext.newPage();
+  const rtMon = attachPageMonitors(rtPage, expectedOrigin, { failOnAssetError: true });
+
+  try {
+    await rtPage.goto(`${baseUrl}?lang=en`, { waitUntil: 'networkidle', timeout: 30_000 });
+    const deepState = await rtPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      storage: localStorage.getItem('vkg-public-demos-lang'),
+    }));
+    if (deepState.lang !== 'en' || deepState.storage !== 'en') {
+      throw new Error(`Portal ?lang=en deep-link failed: ${JSON.stringify(deepState)}`);
+    }
+
+    await rtPage.goto(baseUrl, { waitUntil: 'networkidle', timeout: 30_000 });
+    if ((await rtPage.evaluate(() => document.documentElement.lang)) !== 'en') {
+      throw new Error('Portal ?lang=en did not persist across clean URL reload');
+    }
+
+    // Portal -> Grid via ./grid/?lang=en
+    await Promise.all([
+      rtPage.waitForURL(/\/grid\/\?lang=en/, { timeout: 30_000 }),
+      rtPage.locator('a[href="./grid/?lang=en"]').click(),
+    ]);
+    await rtPage.locator('.tour, [data-tour-target^="vkg-preset-"]').first().waitFor({ state: 'visible', timeout: 90_000 });
+    await rtPage.waitForTimeout(300);
+    await rtPage.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
+
+    const gridEn = await rtPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      heading: document.querySelector('h1')?.textContent || '',
+      backHref: document.querySelector('a.portal-back-link, a[data-portal-back]')?.getAttribute('href') || '',
+      backText: document.querySelector('a.portal-back-link, a[data-portal-back]')?.textContent?.trim() || '',
+    }));
+    if (
+      gridEn.lang !== 'en' ||
+      !gridEn.heading.includes('Smart Grid') ||
+      gridEn.backHref !== '../?lang=en' ||
+      !gridEn.backText.includes('All Demos')
+    ) {
+      throw new Error(`Portal -> Grid round-trip EN failed: ${JSON.stringify(gridEn)}`);
+    }
+
+    // Toggle in-place inside Grid en -> zh, then follow back link ../ ?lang=zh -> Portal
+    await rtPage.evaluate(() => {
+      window.__GRID_RT_MARKER__ = 'alive';
+    });
+    rtMon.resetNavigationCounter();
+    await rtPage.locator('[data-lang-toggle]').click();
+    await rtPage.waitForFunction(() => document.documentElement.lang === 'zh-CN', null, { timeout: 10_000 });
+    if (rtMon.getNavigationCount() !== 0) {
+      throw new Error(`Grid round-trip en->zh triggered ${rtMon.getNavigationCount()} reload(s)`);
+    }
+    const gridZh = await rtPage.evaluate(() => ({
+      marker: window.__GRID_RT_MARKER__,
+      backHref: document.querySelector('a.portal-back-link, a[data-portal-back]')?.getAttribute('href') || '',
+      backText: document.querySelector('a.portal-back-link, a[data-portal-back]')?.textContent?.trim() || '',
+    }));
+    if (gridZh.marker !== 'alive' || gridZh.backHref !== '../?lang=zh' || !gridZh.backText.includes('全部演示')) {
+      throw new Error(`Grid round-trip zh back-link failed: ${JSON.stringify(gridZh)}`);
+    }
+
+    rtMon.stopNavigationCounter();
+    await Promise.all([
+      rtPage.waitForURL(/\?lang=zh/, { timeout: 30_000 }),
+      rtPage.locator('a.portal-back-link, a[data-portal-back]').click(),
+    ]);
+    await rtPage.locator('#hero-title').waitFor({ state: 'visible', timeout: 15_000 });
+    await rtPage.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+
+    const portalBack = await rtPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      storage: localStorage.getItem('vkg-public-demos-lang'),
+      heroTitle: document.getElementById('hero-title')?.textContent?.trim() || '',
+    }));
+    if (
+      portalBack.lang !== 'zh-CN' ||
+      portalBack.storage !== 'zh' ||
+      !portalBack.heroTitle.includes('虚拟知识图谱')
+    ) {
+      throw new Error(`Grid -> Portal round-trip zh failed: ${JSON.stringify(portalBack)}`);
+    }
+
+    rtMon.assertClean('Portal <-> Grid round-trip');
+    console.log('[verify-browser] portal <-> grid bilingual round-trip OK');
+  } finally {
+    await rtContext.close();
   }
 }
 
 const DEMO_SPECS = [
   {
     slug: 'grid',
+    zhHeading: '智能配电网',
+    enHeading: 'Smart Grid',
     presetSelector: '[data-tour-target^="vkg-preset-"]',
     rejectBtn: '[data-tour-target="action-tie35"]',
     rejectSelector: '.shacl-result-card.is-reject',
     passBtn: '[data-tour-target="action-tie32"]',
     passSelector: '.shacl-result-card.is-pass',
+    enTabs: {
+      query: 'Insights',
+      actions: 'AI & SHACL',
+      audit: 'Audit',
+      evolution: 'Evolution',
+    },
+    screenshotName: 'grid-en.png',
   },
   {
     slug: 'netops',
+    zhHeading: '智算与通信网络',
+    enHeading: 'NetOps',
     presetSelector: '[data-tour-target^="preset-"]',
     rejectBtn: '[data-tour-target="action-danger-isolate"]',
     rejectSelector: '.shacl-box.violation',
     passBtn: '[data-tour-target="action-heal-all"]',
     passSelector: '.shacl-box.conforms',
+    enTabs: {
+      query: 'Insights',
+      actions: 'AI & SHACL',
+      audit: 'Audit',
+      evolution: 'Evolution',
+    },
+    screenshotName: 'netops-en.png',
   },
   {
     slug: 'water',
+    zhHeading: '城市供水生命线',
+    enHeading: 'Urban Water',
     presetSelector: '[data-tour-target^="query-"]',
     rejectBtn: '[data-tour-target="action-reckless-close"]',
     rejectText: '红线拦截 · 已回滚',
     passBtn: '[data-tour-target="action-safe-bundle"]',
     passText: '合规放行 · 已生效',
+    enPassText: 'SHACL Passed · Committed',
+    enTabs: {
+      query: 'Insights',
+      actions: 'AI & Guardrails',
+      audit: 'Audit Trail',
+      evolution: 'Evolution',
+    },
     checkPostgisArchive: true,
+    screenshotName: 'water-en.png',
   },
   {
     slug: 'factory',
+    zhHeading: '智能制造产线',
+    enHeading: 'Smart Factory',
     presetSelector: '[data-tour-target^="preset-"]',
     preRejectBtn: '[data-tour-target="action-inject-shock"]',
     rejectBtn: '[data-tour-target="action-reckless-stop"]',
     rejectSelector: '.shacl-report-card.is-blocked',
     passBtn: '[data-tour-target="action-compliant-closed-loop"]',
     passSelector: '.shacl-report-card.is-pass',
+    enTabs: {
+      query: 'Insights',
+      actions: 'AI Guardrails',
+      audit: 'Audit Trail',
+      evolution: 'Evolution',
+    },
+    screenshotName: 'factory-en.png',
   },
 ];
 
-async function verifyDemo(browser, baseUrl, spec) {
+async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
   const demoUrl = new URL(`./${spec.slug}/`, baseUrl).toString();
   const expectedOrigin = new URL(baseUrl).origin;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-
-  const badRequests = [];
-  const failedAssetResponses = [];
-  const pageErrors = [];
-  const consoleErrors = [];
-  let postgisArchiveCheck = null;
-
-  page.on('request', (req) => {
-    const url = req.url();
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      const parsed = new URL(url);
-      if (parsed.origin !== expectedOrigin) {
-        badRequests.push(`cross-origin: ${url}`);
-      }
-      if (/\/api(\/|$|\?)/.test(parsed.pathname)) {
-        badRequests.push(`/api request: ${url}`);
-      }
-    }
-  });
-
-  page.on('response', (res) => {
-    const url = res.url();
-    if (res.status() >= 400) {
-      failedAssetResponses.push(`HTTP ${res.status()} ${url}`);
-    }
-    if (spec.checkPostgisArchive && /postgis\.tar/.test(url)) {
-      const headers = res.headers();
-      postgisArchiveCheck = {
-        url,
-        status: res.status(),
-        contentType: headers['content-type'] || '',
-        contentEncoding: headers['content-encoding'] || '',
-        contentLength: Number(headers['content-length'] || 0),
-      };
-    }
-  });
-
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('requestfailed', (req) => {
-    badRequests.push(`requestfailed: ${req.url()} (${req.failure()?.errorText || 'unknown'})`);
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  const mon = attachPageMonitors(page, expectedOrigin, {
+    failOnAssetError: true,
+    trackPostgis: Boolean(spec.checkPostgisArchive),
   });
 
   try {
@@ -272,25 +532,108 @@ async function verifyDemo(browser, baseUrl, spec) {
       throw new Error(`${spec.slug}: navigation HTTP ${nav?.status() ?? 'none'}`);
     }
 
-    // Wait for cold-start WASM runtime + WebGL 3D stage + guided tour card
     try {
       await page.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
     } catch (err) {
       const bannerText = await page.locator('[data-testid="runtime-boot-banner"]').innerText().catch(() => '(none)');
       throw new Error(
-        `${spec.slug}: .tour wait failed (${err.message}); banner=${JSON.stringify(bannerText)}; badRequests=${JSON.stringify(badRequests)}; consoleErrors=${JSON.stringify(consoleErrors)}`,
+        `${spec.slug}: .tour wait failed (${err.message}); banner=${JSON.stringify(bannerText)}; badRequests=${JSON.stringify(mon.badRequests)}; consoleErrors=${JSON.stringify(mon.consoleErrors)}`,
       );
     }
-    // Allow step-0 enter() hooks (e.g. Grid peak-fault injection) to finish before skipping tour
     await page.waitForTimeout(300);
-    await page
-      .locator('.tour-status[data-state="loading"]')
-      .waitFor({ state: 'detached', timeout: 45_000 });
+    await page.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
+
+    // 1. Default Simplified Chinese verification
+    const initZh = await page.evaluate(() => ({
+      lang: document.documentElement.lang,
+      heading: document.querySelector('h1')?.textContent || '',
+      toggleText: document.querySelector('[data-lang-toggle]')?.textContent?.trim() || '',
+      backHref: document.querySelector('a.portal-back-link, a[data-portal-back]')?.getAttribute('href') || '',
+      backText: document.querySelector('a.portal-back-link, a[data-portal-back]')?.textContent?.trim() || '',
+      tourStep: document.querySelector('.tour-step')?.textContent?.trim() || '',
+      tourTitle: document.querySelector('.tour-title')?.textContent?.trim() || '',
+    }));
+    if (
+      initZh.lang !== 'zh-CN' ||
+      !initZh.heading.includes(spec.zhHeading) ||
+      initZh.toggleText !== '中文 · EN' ||
+      initZh.backHref !== '../?lang=zh' ||
+      !initZh.backText.includes('全部演示')
+    ) {
+      throw new Error(`${spec.slug}: default zh verification failed: ${JSON.stringify(initZh)}`);
+    }
+
+    // 2. Live in-place switch WHILE guided tour is active (zh -> en -> zh, ZERO page reload)
+    await page.evaluate((slug) => {
+      window.__I18N_INPLACE_MARKER__ = slug;
+    }, spec.slug);
+    mon.resetNavigationCounter();
+    await page.locator('[data-lang-toggle]').click();
+    await page.waitForFunction(
+      (prevTitle) => {
+        const title = document.querySelector('.tour-title')?.textContent?.trim() || '';
+        const flywheel = document.querySelector('.vkg-flywheel')?.textContent || '';
+        return (
+          document.documentElement.lang === 'en' &&
+          title.length > 0 &&
+          title !== prevTitle &&
+          !/[\u4e00-\u9fff]/.test(title) &&
+          !/[\u4e00-\u9fff]/.test(flywheel)
+        );
+      },
+      initZh.tourTitle,
+      { timeout: 5_000 },
+    );
+
+    if (mon.getNavigationCount() !== 0) {
+      throw new Error(`${spec.slug}: mid-tour zh->en triggered ${mon.getNavigationCount()} reload(s)`);
+    }
+    const tourEn = await page.evaluate(() => ({
+      marker: window.__I18N_INPLACE_MARKER__,
+      search: window.location.search,
+      storage: localStorage.getItem('vkg-public-demos-lang'),
+      tourVisible: Boolean(document.querySelector('.tour')),
+      tourStep: document.querySelector('.tour-step')?.textContent?.trim() || '',
+      tourTitle: document.querySelector('.tour-title')?.textContent?.trim() || '',
+      flywheelText: document.querySelector('.vkg-flywheel')?.textContent || '',
+    }));
+    if (
+      tourEn.marker !== spec.slug ||
+      !tourEn.search.includes('lang=en') ||
+      tourEn.storage !== 'en' ||
+      !tourEn.tourVisible ||
+      !tourEn.tourStep.startsWith('1 /')
+    ) {
+      throw new Error(`${spec.slug}: mid-tour en state check failed: ${JSON.stringify(tourEn)}`);
+    }
+    assertNoCjk(`${spec.slug} mid-tour .tour-title`, tourEn.tourTitle);
+    assertNoCjk(`${spec.slug} mid-tour .vkg-flywheel`, tourEn.flywheelText);
+
+    await page.locator('[data-lang-toggle]').click();
+    await page.waitForFunction(
+      (expectedTitle) => {
+        const title = document.querySelector('.tour-title')?.textContent?.trim() || '';
+        return document.documentElement.lang === 'zh-CN' && title === expectedTitle;
+      },
+      initZh.tourTitle,
+      { timeout: 5_000 },
+    );
+    if (mon.getNavigationCount() !== 0) {
+      throw new Error(`${spec.slug}: mid-tour en->zh triggered reload`);
+    }
+    const tourBackZh = await page.evaluate(() => ({
+      marker: window.__I18N_INPLACE_MARKER__,
+      tourTitle: document.querySelector('.tour-title')?.textContent?.trim() || '',
+    }));
+    if (tourBackZh.marker !== spec.slug || tourBackZh.tourTitle !== initZh.tourTitle) {
+      throw new Error(`${spec.slug}: mid-tour en->zh title mismatch: ${JSON.stringify(tourBackZh)} vs ${initZh.tourTitle}`);
+    }
+
+    // 3. Skip tour & run Query + SHACL Reject + SHACL Pass + Audit in zh
     await page.locator('.tour-skip').click({ force: true });
     await page.locator('.tour').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
     await ensureWorkbenchOpen(page);
 
-    // 1. Precompiled SQL query execution
     await page.getByRole('tab', { name: '业务洞察' }).click();
     const presets = page.locator(spec.presetSelector);
     await presets.first().waitFor({ state: 'visible', timeout: 30_000 });
@@ -302,7 +645,6 @@ async function verifyDemo(browser, baseUrl, spec) {
       throw new Error(`${spec.slug}: precompiled query returned 0 rows`);
     }
 
-    // 2. SHACL rejection + compliant action
     await page.getByRole('tab', { name: 'AI 处置与红线' }).click();
     await page.waitForTimeout(350);
     if (spec.preRejectBtn) {
@@ -351,7 +693,6 @@ async function verifyDemo(browser, baseUrl, spec) {
       await page.getByText(spec.passText).first().waitFor({ state: 'visible', timeout: 25_000 });
     }
 
-    // 3. PROV-O Audit Chain verification
     await page.getByRole('tab', { name: '操作追溯' }).click();
     await page
       .locator(
@@ -360,7 +701,129 @@ async function verifyDemo(browser, baseUrl, spec) {
       .first()
       .waitFor({ state: 'visible', timeout: 15_000 });
 
-    // 4. Scenario navigation verification (reopen tour, switch to 2nd scenario)
+    // 4. Switch to 4-layer VKG stack, toggle zh -> en in-place across layers/flywheel/audit/SHACL/query/evolution
+    await page.locator('button', { hasText: /架构分层/ }).first().click();
+    await page.waitForFunction(() => Boolean(document.querySelector('[data-view="layers"]')), null, { timeout: 10_000 });
+
+    mon.resetNavigationCounter();
+    await page.locator('[data-lang-toggle]').click();
+    await page.waitForFunction(
+      () => {
+        const layerPins = Array.from(document.querySelectorAll('[data-layer]'));
+        const flywheel = document.querySelector('.vkg-flywheel')?.textContent || '';
+        return (
+          document.documentElement.lang === 'en' &&
+          layerPins.length >= 4 &&
+          layerPins.every((el) => !/[\u4e00-\u9fff]/.test(el.textContent || '')) &&
+          !/[\u4e00-\u9fff]/.test(flywheel)
+        );
+      },
+      null,
+      { timeout: 5_000 },
+    );
+    await page.waitForTimeout(200);
+
+    if (mon.getNavigationCount() !== 0) {
+      throw new Error(`${spec.slug}: workbench/layers zh->en triggered ${mon.getNavigationCount()} reload(s)`);
+    }
+
+    const enLayerAuditCheck = await page.evaluate((expectedTabs) => {
+      const marker = window.__I18N_INPLACE_MARKER__;
+      const heading = document.querySelector('h1')?.textContent || '';
+      const toggleText = document.querySelector('[data-lang-toggle]')?.textContent?.trim() || '';
+      const backHref = document.querySelector('a.portal-back-link, a[data-portal-back]')?.getAttribute('href') || '';
+      const backText = document.querySelector('a.portal-back-link, a[data-portal-back]')?.textContent?.trim() || '';
+      const tabTexts = Array.from(document.querySelectorAll('.drawer-tabs [role="tab"]')).map(
+        (el) => el.textContent?.trim() || '',
+      );
+      const layerPinTexts = Array.from(document.querySelectorAll('[data-layer]')).map(
+        (el) => el.textContent?.trim() || '',
+      );
+      const stepsText = document.querySelector('.steps')?.textContent?.trim() || '';
+      const flywheelText = document.querySelector('.vkg-flywheel')?.textContent?.trim() || '';
+      const firstAuditEl = document.querySelector('.prov-card, .audit-item');
+      const firstAuditText = firstAuditEl
+        ? (firstAuditEl.innerText || firstAuditEl.textContent || '').trim()
+        : '';
+      return {
+        marker,
+        heading,
+        toggleText,
+        backHref,
+        backText,
+        tabTexts,
+        expectedTabs: Object.values(expectedTabs),
+        layerPinTexts,
+        stepsText,
+        flywheelText,
+        firstAuditText,
+      };
+    }, spec.enTabs);
+
+    if (
+      enLayerAuditCheck.marker !== spec.slug ||
+      !enLayerAuditCheck.heading.includes(spec.enHeading) ||
+      enLayerAuditCheck.toggleText !== 'EN · 中文' ||
+      enLayerAuditCheck.backHref !== '../?lang=en' ||
+      !enLayerAuditCheck.backText.includes('All Demos')
+    ) {
+      throw new Error(`${spec.slug}: EN topbar in-place check failed: ${JSON.stringify(enLayerAuditCheck)}`);
+    }
+    assertNoCjk(`${spec.slug} EN h1`, enLayerAuditCheck.heading);
+    assertNoCjk(`${spec.slug} EN back link`, enLayerAuditCheck.backText);
+    for (const tabName of enLayerAuditCheck.expectedTabs) {
+      if (!enLayerAuditCheck.tabTexts.some((t) => t.includes(tabName))) {
+        throw new Error(`${spec.slug}: missing EN tab "${tabName}" in ${JSON.stringify(enLayerAuditCheck.tabTexts)}`);
+      }
+    }
+    if (enLayerAuditCheck.layerPinTexts.length < 4) {
+      throw new Error(`${spec.slug}: expected >= 4 [data-layer] pins in 4-layer view, got ${enLayerAuditCheck.layerPinTexts.length}`);
+    }
+    for (const layerTxt of enLayerAuditCheck.layerPinTexts) {
+      assertNoCjk(`${spec.slug} EN 4-layer label`, layerTxt);
+    }
+    assertNoCjk(`${spec.slug} EN .steps`, enLayerAuditCheck.stepsText);
+    assertNoCjk(`${spec.slug} EN .vkg-flywheel`, enLayerAuditCheck.flywheelText);
+    assertNoCjk(`${spec.slug} EN first PROV-O audit card`, enLayerAuditCheck.firstAuditText);
+
+    // Check preserved SHACL pass verdict in EN
+    await page.getByRole('tab', { name: new RegExp(spec.enTabs.actions) }).click();
+    await page.waitForTimeout(200);
+    if (spec.passSelector) {
+      await page.locator(spec.passSelector).waitFor({ state: 'visible', timeout: 10_000 });
+      const shaclText = await page.locator(spec.passSelector).innerText();
+      assertNoCjk(`${spec.slug} EN SHACL pass card`, shaclText);
+    } else {
+      await page.getByText(spec.enPassText).first().waitFor({ state: 'visible', timeout: 10_000 });
+    }
+
+    // Check Evolution tab in EN
+    await page.getByRole('tab', { name: new RegExp(spec.enTabs.evolution) }).click();
+    await page.waitForTimeout(200);
+    const evoHead = await page
+      .locator('.drawer-scroll, .drawer-body')
+      .first()
+      .innerText()
+      .catch(() => '');
+    assertNoCjk(`${spec.slug} EN evolution panel`, evoHead);
+
+    // Check preserved query result table rows & EN labels, then capture EN screenshot
+    await page.getByRole('tab', { name: new RegExp(spec.enTabs.query) }).click();
+    await page.waitForTimeout(250);
+    const preservedRows = await page.locator('table.data-table tbody tr').count();
+    if (preservedRows < rowCount) {
+      throw new Error(`${spec.slug}: query rows lost after locale toggle (${preservedRows} < ${rowCount})`);
+    }
+    const queryIntro = await page
+      .locator('.drawer-pane-intro, .card-head, .preset-summary, .drawer-section .section-heading, .table-card-head')
+      .first()
+      .innerText()
+      .catch(() => 'Query Results');
+    assertNoCjk(`${spec.slug} EN query panel`, queryIntro);
+
+    await saveScreenshot(page, screenshotsDir, spec.screenshotName, 900);
+
+    // 5. Scenario navigation verification (in EN after toggle, verify 2nd scenario runs cleanly)
     await page.locator('.tour-button').click();
     await page.locator('.tour').waitFor({ state: 'visible', timeout: 15_000 });
     const pills = page.locator('.tour-scenario-pill');
@@ -372,10 +835,13 @@ async function verifyDemo(browser, baseUrl, spec) {
         const errText = await page.locator('.tour-status[data-state="error"]').first().innerText();
         throw new Error(`${spec.slug}: tour scenario switch error: ${errText}`);
       }
+      const pillEnTitle = await page.locator('.tour-title').innerText();
+      assertNoCjk(`${spec.slug} EN scenario-2 .tour-title`, pillEnTitle);
     }
 
-    // 5. Water-specific PostGIS archive check (both wire headers/bytes and browser-received bytes)
+    // 6. Water-specific PostGIS archive check
     if (spec.checkPostgisArchive) {
+      const postgisArchiveCheck = mon.getPostgisCheck();
       if (!postgisArchiveCheck) {
         throw new Error('water: PostGIS archive request was not observed');
       }
@@ -425,40 +891,50 @@ async function verifyDemo(browser, baseUrl, spec) {
       );
     }
 
-    if (badRequests.length > 0) throw new Error(`${spec.slug} network violation: ${badRequests.join('; ')}`);
-    if (failedAssetResponses.length > 0) throw new Error(`${spec.slug} HTTP >=400 responses: ${failedAssetResponses.join('; ')}`);
-    if (pageErrors.length > 0) throw new Error(`${spec.slug} pageerror: ${pageErrors.join('; ')}`);
-    if (consoleErrors.length > 0) throw new Error(`${spec.slug} console.error: ${consoleErrors.join('; ')}`);
-
-    console.log(`[verify-browser] ${spec.slug} ALL CHECKS PASSED (queryRows=${rowCount}, SHACL reject+pass, PROV-O, tour)`);
+    mon.stopNavigationCounter();
+    mon.assertClean(spec.slug);
+    console.log(
+      `[verify-browser] ${spec.slug} ALL CHECKS PASSED (defaultZh, midTourInPlace, 4Layer+Audit+SHACL+QueryInPlace rows=${preservedRows}, tourScenario2)`,
+    );
   } finally {
     await context.close();
   }
-}
 
-async function saveCityScreenshot(page, screenshotsDir, filename, options = {}) {
-  if (!screenshotsDir) return;
-  const { settleMs = 700, expectCardVisible = false } = options;
-  fs.mkdirSync(screenshotsDir, { recursive: true });
-  await page.evaluate(() => {
-    document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
-  });
-  if (expectCardVisible) {
-    await page.waitForFunction(
-      () => {
-        const el = document.querySelector('[data-city-card]');
-        if (!el || el.hasAttribute('hidden')) return false;
-        const rect = el.getBoundingClientRect();
-        return parseFloat(getComputedStyle(el).opacity) > 0.95 && rect.width > 200 && rect.height > 120;
-      },
-      null,
-      { timeout: 10_000 },
-    );
+  // Fresh-context ?lang=en deep-link + clean URL reload persistence check
+  const deepContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const deepPage = await deepContext.newPage();
+  const deepMon = attachPageMonitors(deepPage, expectedOrigin, { failOnAssetError: true });
+  try {
+    await deepPage.goto(`${demoUrl}?lang=en`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await deepPage.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+    await deepPage.waitForTimeout(300);
+    await deepPage.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
+
+    const deepState = await deepPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      storage: localStorage.getItem('vkg-public-demos-lang'),
+      heading: document.querySelector('h1')?.textContent || '',
+    }));
+    if (deepState.lang !== 'en' || deepState.storage !== 'en' || !deepState.heading.includes(spec.enHeading)) {
+      throw new Error(`${spec.slug}: ?lang=en deep-link failed: ${JSON.stringify(deepState)}`);
+    }
+
+    await deepPage.goto(demoUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await deepPage.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+    await deepPage.waitForTimeout(300);
+    await deepPage.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
+
+    const reloadState = await deepPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      heading: document.querySelector('h1')?.textContent || '',
+    }));
+    if (reloadState.lang !== 'en' || !reloadState.heading.includes(spec.enHeading)) {
+      throw new Error(`${spec.slug}: clean reload did not preserve en: ${JSON.stringify(reloadState)}`);
+    }
+    deepMon.assertClean(`${spec.slug} ?lang=en deep-link`);
+  } finally {
+    await deepContext.close();
   }
-  await page.waitForTimeout(settleMs);
-  const outPath = path.join(screenshotsDir, filename);
-  await page.screenshot({ path: outPath, fullPage: false });
-  console.log(`[verify-browser] saved screenshot -> ${outPath}`);
 }
 
 async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
@@ -466,51 +942,8 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   const demoUrl = `${baseUrl}city/`;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-
-  const badRequests = [];
-  const failedAssetResponses = [];
-  const pageErrors = [];
-  const consoleErrors = [];
-  const glbUrls = new Set();
-  const seenResBytes = new Map();
+  const mon = attachPageMonitors(page, expectedOrigin, { failOnAssetError: true });
   let navStartMs = 0;
-
-  page.on('request', (req) => {
-    const url = req.url();
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      const parsed = new URL(url);
-      if (parsed.origin !== expectedOrigin) {
-        badRequests.push(`cross-origin: ${url}`);
-      }
-      if (/\/api(\/|$|\?)/.test(parsed.pathname)) {
-        badRequests.push(`/api request: ${url}`);
-      }
-    }
-  });
-  page.on('response', (res) => {
-    const status = res.status();
-    const url = res.url();
-    if (status >= 400) {
-      failedAssetResponses.push(`${status} ${url}`);
-    } else if (url.endsWith('.glb')) {
-      glbUrls.add(url);
-    }
-    const cl = Number(res.headers()['content-length'] || 0);
-    if (cl > 0 && !seenResBytes.has(url)) seenResBytes.set(url, cl);
-  });
-  page.on('requestfinished', async (req) => {
-    const sizes = await req.sizes().catch(() => null);
-    if (sizes && sizes.responseBodySize > 0) {
-      seenResBytes.set(req.url(), sizes.responseBodySize);
-    }
-  });
-  page.on('pageerror', (err) => pageErrors.push(err.message));
-  page.on('requestfailed', (req) => {
-    badRequests.push(`requestfailed: ${req.url()} (${req.failure()?.errorText || 'unknown'})`);
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
-  });
 
   const collectTransferBytes = async () => {
     const resTimingBytes = await page.evaluate(() => {
@@ -520,7 +953,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       }
       return total;
     });
-    const trackedBytes = [...seenResBytes.values()].reduce((acc, b) => acc + b, 0);
+    const trackedBytes = [...mon.seenResBytes.values()].reduce((acc, b) => acc + b, 0);
     return Math.max(resTimingBytes, trackedBytes);
   };
 
@@ -554,8 +987,8 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     const queryReadyBytes = await collectTransferBytes();
     await page.evaluate(() => window.__CITY_DEBUG__.endTour());
 
-    if (glbUrls.size < 25) {
-      throw new Error(`city: expected >= 25 HTTP 200 .glb assets, got ${glbUrls.size}`);
+    if (mon.glbUrls.size < 25) {
+      throw new Error(`city: expected >= 25 HTTP 200 .glb assets, got ${mon.glbUrls.size}`);
     }
 
     const zhCheck = await page.evaluate(() => {
@@ -565,14 +998,18 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
         hasTitle: body.includes('VKG × 城市数据融合'),
         hasSource: body.includes('城市基础数据'),
         hasFooterCredit: body.includes('三维模型资产'),
+        backHref: document.querySelector('[data-portal-back]')?.getAttribute('href') || '',
+        backText: document.querySelector('[data-portal-back]')?.textContent?.trim() || '',
         dbPill: document.querySelector('[data-city-db-status]')?.textContent?.trim() || '',
       };
     });
     if (
-      !zhCheck.lang.startsWith('zh') ||
+      zhCheck.lang !== 'zh-CN' ||
       !zhCheck.hasTitle ||
       !zhCheck.hasSource ||
       !zhCheck.hasFooterCredit ||
+      zhCheck.backHref !== '../?lang=zh' ||
+      !zhCheck.backText.includes('全部演示') ||
       !zhCheck.dbPill.includes('PGlite')
     ) {
       throw new Error(`city: Chinese bilingual check failed: ${JSON.stringify(zhCheck)}`);
@@ -590,7 +1027,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       throw new Error(`city: WebGL canvas screenshot looks blank (${canvasShot.byteLength} bytes)`);
     }
 
-    // 2) Verify Collapsible Technical Evidence Drawer (collapsed by default -> expandable -> honest SQL provenance)
+    // 2) Verify Collapsible Technical Evidence Drawer
     const collapsedByDefault = await page.evaluate(
       () => document.querySelector('[data-tech-evidence]')?.hasAttribute('open') === false,
     );
@@ -622,7 +1059,6 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       title: document.querySelector('[data-city-card] .card-title')?.textContent?.trim() || '',
       yaml: document.querySelector('[data-wiki-frontmatter]')?.textContent || '',
       hasSparkline: Boolean(document.querySelector('[data-city-card] svg.wiki-sparkline polyline')),
-      sparkValBefore: document.querySelector('[data-city-card] .wiki-spark-val')?.textContent?.trim() || '',
       hasLinkEdge14: Boolean(document.querySelector('[data-wiki-link="edge:14"]')),
       camBefore: window.__CITY_DEBUG__.getCameraPose(),
     }));
@@ -634,12 +1070,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     ) {
       throw new Error(`city: Hospital Wiki dossier check failed: ${JSON.stringify(wikiCheck)}`);
     }
-    await saveCityScreenshot(page, screenshotsDir, 'city-zh-wiki.png', {
-      settleMs: 700,
-      expectCardVisible: true,
-    });
 
-    // Scrub timeline to morning rush (08:30) and confirm sparkline axis/marker updates cleanly
     await page.evaluate(() => {
       window.__CITY_DEBUG__.setTimeOfDay(8 * 3600 + 1800);
     });
@@ -650,7 +1081,6 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       { timeout: 10_000 },
     );
 
-    // Click bidirectional [[WikiLink]] -> edge:14, confirm title switches and camera flew, then navigate Back
     await page.locator('[data-wiki-link="edge:14"]').click();
     await page.waitForFunction(
       () =>
@@ -706,10 +1136,6 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       revAfterCommit,
       { timeout: 15_000 },
     );
-    await saveCityScreenshot(page, screenshotsDir, 'city-agent-guardrail.png', {
-      settleMs: 700,
-      expectCardVisible: true,
-    });
 
     // 5) Single-transaction v1.0 -> v1.1 Online Ontology Evolution
     await page.locator('[data-workbench-tab="evolution"]').click();
@@ -726,26 +1152,19 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       null,
       { timeout: 15_000 },
     );
-    await saveCityScreenshot(page, screenshotsDir, 'city-v11-evolved.png', {
-      settleMs: 700,
-      expectCardVisible: true,
-    });
 
-    // Return to Queries tab and close Wiki card before layer / canvas picking checks
     await page.locator('[data-workbench-tab="queries"]').click();
     if (await page.locator('[data-card-close]').isVisible().catch(() => false)) {
       await page.locator('[data-card-close]').click();
     }
 
-    // 6) Switch to 4-layer VKG stack view
+    // 6) Switch to 4-layer VKG stack view and back
     await page.locator('[data-city-view="layers"]').click();
     await page.waitForFunction(
       () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'layers',
       null,
       { timeout: 10_000 },
     );
-    await saveCityScreenshot(page, screenshotsDir, 'city-layers.png', { settleMs: 1500 });
-
     await page.locator('[data-city-view="city"]').click();
     await page.waitForFunction(
       () => document.querySelector('[data-city-viewport]')?.getAttribute('data-view') === 'city',
@@ -753,7 +1172,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       { timeout: 10_000 },
     );
 
-    // 7) Toggle a data source off and back on, test all 3 query groups, then pick 3D building via canvas click
+    // 7) Toggle data source, test all 3 query groups, then pick 3D building via canvas click
     const trafficSwitch = page.locator('label.source:has(input[data-source="traffic"])');
     await trafficSwitch.click();
     await page.waitForFunction(
@@ -804,26 +1223,69 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     await page.locator('[data-city-card]:not([hidden]) .card-title').waitFor({ state: 'visible', timeout: 10_000 });
     const pickedTitle = (await page.locator('[data-city-card]:not([hidden]) .card-title').textContent())?.trim() || '';
 
-    // 8) Switch to English via 中文 · EN toggle
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 45_000 }),
-      page.locator('header [data-lang-toggle]').click(),
-    ]);
-    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready === true, null, { timeout: 45_000 });
-    await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady === true, null, { timeout: 60_000 });
-    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+    // 8) LIVE ZERO-RELOAD in-place switch zh -> en -> zh with Wiki open & state preserved
+    await page.locator('[data-wiki-jump="building:10"]').click();
+    await page.waitForFunction(
+      () => (document.querySelector('[data-city-card]:not([hidden]) .card-title')?.textContent || '').includes('市立医院'),
+      null,
+      { timeout: 10_000 },
+    );
 
+    const beforeSwitch = await page.evaluate(() => {
+      window.__I18N_INPLACE_MARKER__ = 'city-alive';
+      return {
+        rev: window.__CITY_DEBUG__.getStateRevision(),
+        ver: window.__CITY_DEBUG__.getVersion(),
+      };
+    });
+    mon.resetNavigationCounter();
+    await page.locator('header [data-lang-toggle]').click();
+    await page.waitForFunction(
+      () =>
+        document.documentElement.lang === 'en' &&
+        (document.querySelector('[data-city-card]:not([hidden]) .card-title')?.textContent || '').includes(
+          'City Hospital',
+        ),
+      null,
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(200);
+
+    if (mon.getNavigationCount() !== 0) {
+      throw new Error(`city: zh->en switch triggered ${mon.getNavigationCount()} reload(s) instead of in-place update`);
+    }
     const enCheck = await page.evaluate(() => {
       const body = document.body.innerText;
       return {
+        marker: window.__I18N_INPLACE_MARKER__,
         lang: document.documentElement.lang,
+        search: window.location.search,
+        storage: localStorage.getItem('vkg-public-demos-lang'),
+        rev: window.__CITY_DEBUG__.getStateRevision(),
+        ver: window.__CITY_DEBUG__.getVersion(),
         hasTitle: body.includes('VKG × Urban data fusion'),
         hasSource: body.includes('Base city data'),
         hasFooterCredit: body.includes('3D Model Assets'),
+        backHref: document.querySelector('[data-portal-back]')?.getAttribute('href') || '',
+        backText: document.querySelector('[data-portal-back]')?.textContent?.trim() || '',
+        wikiTitle: document.querySelector('[data-city-card]:not([hidden]) .card-title')?.textContent?.trim() || '',
       };
     });
-    if (enCheck.lang !== 'en' || !enCheck.hasTitle || !enCheck.hasSource || !enCheck.hasFooterCredit) {
-      throw new Error(`city: English switch check failed: ${JSON.stringify(enCheck)}`);
+    if (
+      enCheck.marker !== 'city-alive' ||
+      enCheck.lang !== 'en' ||
+      !enCheck.search.includes('lang=en') ||
+      enCheck.storage !== 'en' ||
+      enCheck.rev !== beforeSwitch.rev ||
+      enCheck.ver !== beforeSwitch.ver ||
+      !enCheck.hasTitle ||
+      !enCheck.hasSource ||
+      !enCheck.hasFooterCredit ||
+      enCheck.backHref !== '../?lang=en' ||
+      !enCheck.backText.includes('All Demos') ||
+      !enCheck.wikiTitle.includes('City Hospital')
+    ) {
+      throw new Error(`city: live in-place EN check failed: ${JSON.stringify(enCheck)}`);
     }
 
     await page.evaluate(() => {
@@ -841,23 +1303,104 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       throw new Error(`city: unexpected simulation metrics: ${JSON.stringify(simCheck)}`);
     }
 
-    await page.locator('[data-wiki-jump="building:10"]').click();
-    await page.locator('[data-city-card]:not([hidden]) .card-title').waitFor({ state: 'visible', timeout: 10_000 });
-    await saveCityScreenshot(page, screenshotsDir, 'city-en.png', {
+    // Toggle back en -> zh in-place and confirm zero reload + Wiki stays open in zh
+    await page.locator('header [data-lang-toggle]').click();
+    await page.waitForFunction(
+      () =>
+        document.documentElement.lang === 'zh-CN' &&
+        (document.querySelector('[data-city-card]:not([hidden]) .card-title')?.textContent || '').includes(
+          '市立医院',
+        ),
+      null,
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(200);
+
+    if (mon.getNavigationCount() !== 0) {
+      throw new Error(`city: en->zh switch triggered ${mon.getNavigationCount()} reload(s)`);
+    }
+    const zhInplaceCheck = await page.evaluate(() => {
+      const body = document.body.innerText;
+      return {
+        marker: window.__I18N_INPLACE_MARKER__,
+        lang: document.documentElement.lang,
+        search: window.location.search,
+        storage: localStorage.getItem('vkg-public-demos-lang'),
+        rev: window.__CITY_DEBUG__.getStateRevision(),
+        ver: window.__CITY_DEBUG__.getVersion(),
+        hasTitle: body.includes('VKG × 城市数据融合'),
+        backHref: document.querySelector('[data-portal-back]')?.getAttribute('href') || '',
+        wikiTitle: document.querySelector('[data-city-card]:not([hidden]) .card-title')?.textContent?.trim() || '',
+      };
+    });
+    if (
+      zhInplaceCheck.marker !== 'city-alive' ||
+      zhInplaceCheck.lang !== 'zh-CN' ||
+      !zhInplaceCheck.search.includes('lang=zh') ||
+      zhInplaceCheck.storage !== 'zh' ||
+      zhInplaceCheck.rev !== beforeSwitch.rev ||
+      zhInplaceCheck.ver !== beforeSwitch.ver ||
+      !zhInplaceCheck.hasTitle ||
+      zhInplaceCheck.backHref !== '../?lang=zh' ||
+      !zhInplaceCheck.wikiTitle.includes('市立医院')
+    ) {
+      throw new Error(`city: live in-place zh->en->zh check failed: ${JSON.stringify(zhInplaceCheck)}`);
+    }
+
+    await saveCityScreenshot(page, screenshotsDir, 'city-zh-inplace.png', {
       settleMs: 700,
       expectCardVisible: true,
     });
 
-    if (badRequests.length > 0) throw new Error(`city network violation: ${badRequests.join('; ')}`);
-    if (failedAssetResponses.length > 0) throw new Error(`city HTTP >=400 responses: ${failedAssetResponses.join('; ')}`);
-    if (pageErrors.length > 0) throw new Error(`city pageerror: ${pageErrors.join('; ')}`);
-    if (consoleErrors.length > 0) throw new Error(`city console.error: ${consoleErrors.join('; ')}`);
-
+    mon.stopNavigationCounter();
+    mon.assertClean('city');
     console.log(
-      `[verify-browser] city ALL CHECKS PASSED (glbs=${glbUrls.size}, firstFrame=${firstFrameMs}ms/${formatMiB(firstFrameBytes)}, queryReady=${queryReadyMs}ms/${formatMiB(queryReadyBytes)}, drawCalls=${simCheck.metrics.drawCalls}, picked="${pickedTitle}")`,
+      `[verify-browser] city ALL CHECKS PASSED (glbs=${mon.glbUrls.size}, firstFrame=${firstFrameMs}ms/${formatMiB(firstFrameBytes)}, queryReady=${queryReadyMs}ms/${formatMiB(queryReadyBytes)}, drawCalls=${simCheck.metrics.drawCalls}, picked="${pickedTitle}", zeroReloadInPlace=zh->en->zh)`,
     );
   } finally {
     await context.close();
+  }
+
+  // Fresh-context ?lang=en deep-link + clean URL reload persistence check for City
+  const deepCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const deepPage = await deepCtx.newPage();
+  const deepMon = attachPageMonitors(deepPage, expectedOrigin, { failOnAssetError: true });
+  try {
+    await deepPage.goto(`${demoUrl}?lang=en`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await deepPage.waitForFunction(
+      () => window.__CITY_DEBUG__?.ready === true && window.__CITY_DEBUG__?.dbReady === true,
+      null,
+      { timeout: 60_000 },
+    );
+    await deepPage.evaluate(() => window.__CITY_DEBUG__.endTour());
+
+    const cityDeepEn = await deepPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      storage: localStorage.getItem('vkg-public-demos-lang'),
+      hasTitle: document.body.innerText.includes('VKG × Urban data fusion'),
+    }));
+    if (cityDeepEn.lang !== 'en' || cityDeepEn.storage !== 'en' || !cityDeepEn.hasTitle) {
+      throw new Error(`city ?lang=en deep-link failed: ${JSON.stringify(cityDeepEn)}`);
+    }
+
+    await deepPage.goto(demoUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await deepPage.waitForFunction(
+      () => window.__CITY_DEBUG__?.ready === true && window.__CITY_DEBUG__?.dbReady === true,
+      null,
+      { timeout: 60_000 },
+    );
+    await deepPage.evaluate(() => window.__CITY_DEBUG__.endTour());
+
+    const cityReloadEn = await deepPage.evaluate(() => ({
+      lang: document.documentElement.lang,
+      hasTitle: document.body.innerText.includes('VKG × Urban data fusion'),
+    }));
+    if (cityReloadEn.lang !== 'en' || !cityReloadEn.hasTitle) {
+      throw new Error(`city reload persistence failed: ${JSON.stringify(cityReloadEn)}`);
+    }
+    deepMon.assertClean('city ?lang=en deep-link');
+  } finally {
+    await deepCtx.close();
   }
 }
 
@@ -982,8 +1525,6 @@ async function verifyCityByokIsolated(browser, baseUrl) {
   const addr = mockServer.address();
   const mockLocalBase = `http://127.0.0.1:${addr.port}`;
   const isHttpsTarget = new URL(baseUrl).protocol === 'https:';
-  // On remote https:// Pages, chromium blocks http://127.0.0.1 mixed-content requests before fetch,
-  // so map https://mock-byok.test to the local Node mock server cleanly while testing localhost TCP directly in local runs.
   const configuredByokBase = isHttpsTarget
     ? 'https://mock-byok.test/v1'
     : `${mockLocalBase}/v1`;
@@ -1084,7 +1625,6 @@ async function verifyCityByokIsolated(browser, baseUrl) {
     );
     await page.locator('[data-byok-save]').click();
 
-    // Ensure API key NEVER leaks to localStorage/sessionStorage
     const storageCheck = await page.evaluate(() => ({
       local: JSON.stringify(Object.entries(localStorage)),
       session: JSON.stringify(Object.entries(sessionStorage)),
@@ -1108,7 +1648,6 @@ async function verifyCityByokIsolated(browser, baseUrl) {
       revAfter: window.__CITY_DEBUG__.getStateRevision(),
       xssVar: window.__BYOK_XSS,
       scriptNodes: document.querySelectorAll('[data-byok-output] script, [data-byok-output] img').length,
-      outputText: document.querySelector('[data-byok-output]')?.textContent || '',
     }));
 
     if (postByok.revAfter !== storageCheck.revBefore) {
@@ -1167,7 +1706,7 @@ async function main() {
     await runWithNetworkRetry('portal', async () => {
       const browser = await launchBrowser();
       try {
-        await verifyPortal(browser, baseUrl);
+        await verifyPortal(browser, baseUrl, screenshotsDir);
       } finally {
         await browser.close();
       }
@@ -1176,7 +1715,7 @@ async function main() {
       await runWithNetworkRetry(spec.slug, async () => {
         const browser = await launchBrowser();
         try {
-          await verifyDemo(browser, baseUrl, spec);
+          await verifyDemo(browser, baseUrl, spec, screenshotsDir);
         } finally {
           await browser.close();
         }

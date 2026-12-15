@@ -105,6 +105,8 @@ pre {
   font-weight: 700;
   letter-spacing: -0.01em;
   white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -578,12 +580,15 @@ pre {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 7px 3px;
+  min-width: 0;
+  padding: 6px 4px;
   border-radius: 8px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: all 0.18s var(--ease);
 }
 

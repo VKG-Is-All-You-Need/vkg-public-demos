@@ -910,8 +910,14 @@ pre {
   color: var(--accent-ink);
   flex-shrink: 0;
 }
+:root[lang='en'] .tech-evidence > summary::after {
+  content: 'Expand ▾';
+}
 .tech-evidence[open] > summary::after {
   content: '收起 ▴';
+}
+:root[lang='en'] .tech-evidence[open] > summary::after {
+  content: 'Collapse ▴';
 }
 .tech-evidence > summary:hover {
   color: var(--ink);
