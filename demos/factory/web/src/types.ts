@@ -201,6 +201,7 @@ export interface VkgQueryResult {
   involved_schemas: string[];
   hit_assets: string[];
   query_mode_label: string;
+  query_id?: string | null;
 }
 
 export interface ShaclViolation {
@@ -210,6 +211,7 @@ export interface ShaclViolation {
   constraint: string;
   value: string;
   message: string;
+  rule_code?: string;
 }
 
 export interface KineticActionResult {
@@ -226,6 +228,8 @@ export interface KineticActionResult {
   evaluated_facts: Record<string, unknown>;
   prev_hash?: string;
   op_hash?: string;
+  receipt_code?: string;
+  receipt_params?: Record<string, string | number | boolean>;
 }
 
 export interface ProvOperation {

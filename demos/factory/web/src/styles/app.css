@@ -201,6 +201,17 @@ pre {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+.portal-back-link {
+  text-decoration: none;
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.lang-toggle-btn {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
 
 /* ─── Full-Viewport 3D Stage (>= 72% desktop area even with right drawer open) ─── */
 .stage-host {

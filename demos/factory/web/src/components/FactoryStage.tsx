@@ -4,11 +4,20 @@ import {
   type FactorySceneController,
   type ThemeMode,
 } from '../three/factoryScene';
-import type { CarbonMeter, FactoryAsset, ProductionOrder, SparePart } from '../types';
+import { useLocale } from '../i18n/useLocale';
+import type {
+  CarbonMeter,
+  FactoryAsset,
+  ProductionOrder,
+  SparePart,
+  VkgQueryResult,
+} from '../types';
 import {
-  VKG_STEP_LABELS,
   WAREHOUSE_ASSET_ID,
+  buildQueryOverlay,
+  buildQueryOverlayLabelMaps,
   describeVkgInfoTarget,
+  getFactoryTourCameraMarker,
 } from '../vkgAdapter';
 import type {
   VkgFlywheelStage,
@@ -21,6 +30,8 @@ import type {
 import { VkgFlywheelCard } from './VkgFlywheelCard';
 import { VkgTourCard } from './VkgTourCard';
 
+const PHASE_STEP_KEYS = ['stage.step1', 'stage.step2', 'stage.step3', 'stage.step4'] as const;
+
 interface Props {
   sceneRef: MutableRefObject<FactorySceneController | null>;
   theme: ThemeMode;
@@ -30,6 +41,7 @@ interface Props {
   orders: ProductionOrder[];
   parts: SparePart[];
   carbonMeters: CarbonMeter[];
+  vkgResult: VkgQueryResult | null;
   queryOverlay: VkgQueryOverlay | null;
   queryReplayKey: number;
   hitAssets: string[];
@@ -59,6 +71,7 @@ export function FactoryStage({
   orders,
   parts,
   carbonMeters,
+  vkgResult,
   queryOverlay,
   queryReplayKey,
   hitAssets,
@@ -78,6 +91,11 @@ export function FactoryStage({
   detailOverlay,
   drawerOverlay,
 }: Props) {
+  const { locale, t } = useLocale();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const prevLocaleRef = useRef(locale);
+
   const viewportRef = useRef<HTMLDivElement>(null);
   const pinLayerRef = useRef<HTMLDivElement>(null);
   const lastReplayKeyRef = useRef<number>(-1);
@@ -90,12 +108,26 @@ export function FactoryStage({
   const onInfoRef = useRef(onInfoTargetChange);
   onInfoRef.current = onInfoTargetChange;
 
+  const vkgResultRef = useRef(vkgResult);
+  vkgResultRef.current = vkgResult;
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  const semanticVersionRef = useRef(semanticVersion);
+  semanticVersionRef.current = semanticVersion;
+  const tourStateRef = useRef(tourState);
+  tourStateRef.current = tourState;
+
   useEffect(() => {
     const viewport = viewportRef.current;
     const pinLayer = pinLayerRef.current;
     if (!viewport || !pinLayer) return;
 
     const ctrl = createFactoryScene(viewport, pinLayer, {
+      initialLocale: localeRef.current,
       onSelectAsset: (id) => {
         setWarehouseSelected(false);
         onInfoRef.current(null);
@@ -119,6 +151,32 @@ export function FactoryStage({
   useEffect(() => {
     sceneRef.current?.setTheme(theme);
   }, [theme, sceneRef]);
+
+  // In-place live locale refresh without touching camera, query replay, or animations
+  useEffect(() => {
+    if (prevLocaleRef.current === locale) return;
+    prevLocaleRef.current = locale;
+
+    const overlay = buildQueryOverlay(
+      vkgResultRef.current,
+      assetsRef.current,
+      ordersRef.current,
+      partsRef.current,
+      semanticVersionRef.current,
+      locale,
+    );
+    const overlayLabelMaps = buildQueryOverlayLabelMaps(overlay);
+    const ts = tourStateRef.current;
+    const tourMarker =
+      ts.active && ts.step?.id
+        ? (getFactoryTourCameraMarker(ts.activeScenarioId, ts.step.id, locale) ?? undefined)
+        : undefined;
+
+    sceneRef.current?.setLocale(locale, {
+      overlayLabelMaps,
+      tourMarker,
+    });
+  }, [locale, sceneRef]);
 
   // Only fly camera on user-driven view changes; Tour calls setView(..., { flyCamera: false }) directly
   useEffect(() => {
@@ -180,7 +238,9 @@ export function FactoryStage({
     .filter(Boolean)
     .join(' ');
 
-  const infoContent = infoTarget ? describeVkgInfoTarget(infoTarget, semanticVersion) : null;
+  const infoContent = infoTarget
+    ? describeVkgInfoTarget(infoTarget, semanticVersion, locale)
+    : null;
 
   return (
     <div className={stageClassName}>
@@ -189,14 +249,14 @@ export function FactoryStage({
       </div>
 
       {/* Native 4-phase VKG query execution capsule bar (auto-hidden in physical view) */}
-      <ol className="steps" aria-label="四阶段查询执行流">
-        {VKG_STEP_LABELS.map((label, i) => (
+      <ol className="steps" aria-label={t('stage.stepsAria')}>
+        {PHASE_STEP_KEYS.map((key, i) => (
           <li
-            key={label}
+            key={key}
             className={i === phase ? 'is-current' : i < phase ? 'is-done' : undefined}
           >
             <span>{i + 1}</span>
-            {label}
+            {t(key)}
           </li>
         ))}
       </ol>
@@ -210,7 +270,7 @@ export function FactoryStage({
               type="button"
               className="detail-close-btn"
               onClick={() => onInfoTargetChange(null)}
-              aria-label="关闭说明"
+              aria-label={t('stage.closeInfoAria')}
             >
               ×
             </button>
@@ -272,10 +332,10 @@ export function FactoryStage({
             type="button"
             className={`asset-pill ${warehouseSelected ? 'is-selected' : ''}`}
             onClick={handlePickWarehouse}
-            title="点选 ERP 备件立库，查看对应语义关联链"
+            title={t('stage.warehouseTitle')}
           >
             <span className="pill-dot warehouse" />
-            <span>备件仓</span>
+            <span>{t('stage.warehousePill')}</span>
           </button>
           <span className="hud-sep" aria-hidden="true" />
           {view === 'layers' && queryOverlay && (
@@ -283,9 +343,9 @@ export function FactoryStage({
               type="button"
               className="asset-pill hud-mini-act"
               onClick={() => sceneRef.current?.replayQuery()}
-              title="重播 4 阶段跨系统联查动画"
+              title={t('stage.replayQueryTitle')}
             >
-              重播查数流
+              {t('stage.replayQuery')}
             </button>
           )}
           <button
@@ -293,7 +353,7 @@ export function FactoryStage({
             className="asset-pill hud-mini-act"
             onClick={() => sceneRef.current?.resetView()}
           >
-            全局视角
+            {t('stage.overviewBtn')}
           </button>
         </div>
       </div>

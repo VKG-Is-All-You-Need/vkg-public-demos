@@ -1,5 +1,14 @@
 import { useState } from 'react';
 import { IS_STATIC_BROWSER_MODE } from '../api';
+import {
+  formatCustomerName,
+  formatKineticSummary,
+  formatOrderStatus,
+  formatPartName,
+  formatShaclViolationMessage,
+  formatTechnicianName,
+} from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type {
   FactoryAsset,
   KineticActionResult,
@@ -41,6 +50,8 @@ export function KineticActionPanel({
   onRunAction,
   onOpenAudit,
 }: Props) {
+  const { locale, t } = useLocale();
+
   const [maintAsset, setMaintAsset] = useState('CNC-02');
   const [maintTech, setMaintTech] = useState('TECH-01');
   const [maintPart, setMaintPart] = useState('BRG-7014C-P4');
@@ -53,11 +64,13 @@ export function KineticActionPanel({
   const [resPart, setResPart] = useState('BRG-7014C-P4');
   const [resQty, setResQty] = useState(1);
 
+  const kineticSummary = lastResult ? formatKineticSummary(lastResult, locale) : null;
+
   return (
     <div className="kinetic-panel">
       {/* Executive 4-Step Guided Action Strip */}
       <div className="scenario-strip">
-        <div className="scenario-strip-label">一键实测：安全红线拦截与合规处置闭环</div>
+        <div className="scenario-strip-label">{t('kinetic.stripTitle')}</div>
         <div className="scenario-strip-btns">
           <button
             type="button"
@@ -66,7 +79,7 @@ export function KineticActionPanel({
             disabled={busy}
             onClick={onInjectShock}
           >
-            ① 模拟 CNC-02 主轴轴承突发退化
+            {t('kinetic.btnShock')}
           </button>
           <button
             type="button"
@@ -75,7 +88,7 @@ export function KineticActionPanel({
             disabled={busy}
             onClick={onRecklessStop}
           >
-            ② 试探违规直接停机（撞交期 + 无资质 + 零备件）
+            {t('kinetic.btnReckless')}
           </button>
           <button
             type="button"
@@ -84,7 +97,7 @@ export function KineticActionPanel({
             disabled={busy}
             onClick={onCompliantClosedLoop}
           >
-            ③ 一键合规处置：急单转产产线 2 + 锁轴承排维保 CNC-02
+            {t('kinetic.btnCompliant')}
           </button>
           <div className="scenario-sub-row">
             <button
@@ -99,7 +112,7 @@ export function KineticActionPanel({
                 })
               }
             >
-              分步：仅转产急单 → WELD-01
+              {t('kinetic.btnStepReroute')}
             </button>
             <button
               type="button"
@@ -118,7 +131,7 @@ export function KineticActionPanel({
                 })
               }
             >
-              分步：仅锁轴承排维保 CNC-02
+              {t('kinetic.btnStepMaint')}
             </button>
           </div>
           <button
@@ -127,7 +140,7 @@ export function KineticActionPanel({
             data-tour-target="action-open-audit"
             onClick={onOpenAudit}
           >
-            前往「操作追溯」查看留痕与一键撤回 →
+            {t('kinetic.btnOpenAudit')}
           </button>
         </div>
       </div>
@@ -138,19 +151,19 @@ export function KineticActionPanel({
           <div className="shacl-report-head">
             <strong>
               {lastResult.ok
-                ? '✓ 安全红线全部通过，已原子写入生产系统'
-                : `✕ 安全红线强制拦截（发现 ${lastResult.violations.length} 项违规，原业务库零变动）`}
+                ? t('kinetic.verdictPass')
+                : t('kinetic.verdictBlocked', { count: lastResult.violations.length })}
             </strong>
           </div>
 
-          {lastResult.summary && <p className="shacl-summary">{lastResult.summary}</p>}
+          {kineticSummary && <p className="shacl-summary">{kineticSummary}</p>}
 
           {!lastResult.ok && lastResult.violations.length > 0 && (
             <ul className="violation-list">
               {lastResult.violations.map((v, idx) => (
                 <li key={idx}>
-                  <span className="viol-badge">红线</span>
-                  <span className="viol-msg">{v.message}</span>
+                  <span className="viol-badge">{t('kinetic.violBadge')}</span>
+                  <span className="viol-msg">{formatShaclViolationMessage(v, locale)}</span>
                 </li>
               ))}
             </ul>
@@ -159,25 +172,33 @@ export function KineticActionPanel({
           <details className="tech-evidence tech-evidence-nested">
             <summary>
               {IS_STATIC_BROWSER_MODE
-                ? '查看底层技术证据（W3C SHACL shacl-engine 约束报告与 PGlite 事务快照）'
-                : '查看底层技术证据（PySHACL 约束报告与事务快照）'}
+                ? t('kinetic.techEvidenceBrowser')
+                : t('kinetic.techEvidenceHttp')}
             </summary>
             <div className="tech-evidence-body">
               <div className="tech-kv-row">
-                <span>规则版本: <code>{lastResult.semantic_version}</code></span>
-                {lastResult.op_id && <span>操作号: <code>{lastResult.op_id}</code></span>}
+                <span>
+                  {t('kinetic.techRuleVer')} <code>{lastResult.semantic_version}</code>
+                </span>
+                {lastResult.op_id && (
+                  <span>
+                    {t('kinetic.techOpId')} <code>{lastResult.op_id}</code>
+                  </span>
+                )}
                 {lastResult.op_hash && (
-                  <span>SHA-256: <code>{lastResult.op_hash.slice(0, 14)}…</code></span>
+                  <span>
+                    SHA-256: <code>{lastResult.op_hash.slice(0, 14)}…</code>
+                  </span>
                 )}
               </div>
               {lastResult.violations.length > 0 && (
                 <div className="evaluated-facts">
-                  约束路径：
+                  {t('kinetic.techConstraintPaths')}
                   <code>{lastResult.violations.map((v) => v.path).join(' | ')}</code>
                 </div>
               )}
               <div className="evaluated-facts">
-                <span>事务内 `FOR UPDATE` 实测不变量：</span>
+                <span>{t('kinetic.techForUpdateFacts')}</span>
                 <code>{JSON.stringify(lastResult.evaluated_facts)}</code>
               </div>
             </div>
@@ -188,32 +209,38 @@ export function KineticActionPanel({
       {/* Live Business Status Tables */}
       <div className="state-tables-grid">
         <div className="mini-table-card">
-          <h4>在制客户交付订单</h4>
+          <h4>{t('kinetic.ordersTitle')}</h4>
           <div className="table-scroll">
             <table className="data-table compact">
               <thead>
                 <tr>
-                  <th>订单</th>
-                  <th>客户</th>
-                  <th>承接机台</th>
-                  <th>优先级</th>
-                  <th>死线</th>
-                  <th>状态</th>
+                  <th>{t('kinetic.colOrder')}</th>
+                  <th>{t('kinetic.colCustomer')}</th>
+                  <th>{t('kinetic.colAsset')}</th>
+                  <th>{t('kinetic.colPriority')}</th>
+                  <th>{t('kinetic.colDue')}</th>
+                  <th>{t('kinetic.colStatus')}</th>
                 </tr>
               </thead>
               <tbody>
                 {orders.map((o) => (
                   <tr key={o.order_id}>
-                    <td><code>{o.order_id}</code></td>
-                    <td>{o.customer_name}</td>
-                    <td><code>{o.assigned_asset_id}</code></td>
+                    <td>
+                      <code>{o.order_id}</code>
+                    </td>
+                    <td>{formatCustomerName(o, locale)}</td>
+                    <td>
+                      <code>{o.assigned_asset_id}</code>
+                    </td>
                     <td>
                       <span className={`prio-tag prio-${o.priority.toLowerCase()}`}>
                         {o.priority}
                       </span>
                     </td>
                     <td>{o.due_in_hours}h</td>
-                    <td><code>{o.status}</code></td>
+                    <td>
+                      <code>{formatOrderStatus(o.status, locale)}</code>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -222,26 +249,30 @@ export function KineticActionPanel({
         </div>
 
         <div className="mini-table-card">
-          <h4>关键备件实时库存（已排维保 {workOrders.length} 单）</h4>
+          <h4>{t('kinetic.partsTitle', { count: workOrders.length })}</h4>
           <div className="table-scroll">
             <table className="data-table compact">
               <thead>
                 <tr>
-                  <th>备件号</th>
-                  <th>名称</th>
-                  <th>在库/锁定/可用</th>
-                  <th>库位</th>
+                  <th>{t('kinetic.colSku')}</th>
+                  <th>{t('kinetic.colPartName')}</th>
+                  <th>{t('kinetic.colStock')}</th>
+                  <th>{t('kinetic.colBin')}</th>
                 </tr>
               </thead>
               <tbody>
                 {parts.map((p) => (
                   <tr key={p.part_sku}>
-                    <td><code>{p.part_sku}</code></td>
-                    <td>{p.part_name}</td>
+                    <td>
+                      <code>{p.part_sku}</code>
+                    </td>
+                    <td>{formatPartName(p, locale)}</td>
                     <td className={p.available_qty <= 0 ? 'txt-danger' : ''}>
                       {p.stock_qty} / {p.reserved_qty} / <strong>{p.available_qty}</strong>
                     </td>
-                    <td><code>{p.warehouse_bin}</code></td>
+                    <td>
+                      <code>{p.warehouse_bin}</code>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -252,7 +283,7 @@ export function KineticActionPanel({
 
       {/* Collapsible Custom Dispatch Forms (keep drawer clean for executives, open on demand) */}
       <details className="tech-evidence">
-        <summary>展开手动自定义排产 / 维保 / 锁件表单</summary>
+        <summary>{t('kinetic.formsSummary')}</summary>
         <div className="tech-evidence-body action-forms-grid">
           <form
             className="action-card"
@@ -268,10 +299,10 @@ export function KineticActionPanel({
               });
             }}
           >
-            <h4>自定义维保排单与备件锁定</h4>
+            <h4>{t('kinetic.formMaintTitle')}</h4>
             <div className="form-grid">
               <label>
-                <span>目标设备</span>
+                <span>{t('kinetic.fieldTargetAsset')}</span>
                 <select value={maintAsset} onChange={(e) => setMaintAsset(e.target.value)}>
                   {assets.map((a) => (
                     <option key={a.asset_id} value={a.asset_id}>
@@ -281,29 +312,35 @@ export function KineticActionPanel({
                 </select>
               </label>
               <label>
-                <span>维修技师</span>
+                <span>{t('kinetic.fieldTech')}</span>
                 <select value={maintTech} onChange={(e) => setMaintTech(e.target.value)}>
-                  {technicians.map((t) => (
-                    <option key={t.technician_id} value={t.technician_id}>
-                      {t.technician_id} {t.full_name} [{t.certified_asset_types}]
-                      {t.available ? '' : ' (离班)'}
+                  {technicians.map((tech) => (
+                    <option key={tech.technician_id} value={tech.technician_id}>
+                      {tech.technician_id} {formatTechnicianName(tech, locale)} [
+                      {tech.certified_asset_types}]
+                      {tech.available ? '' : t('kinetic.techOffShift')}
                     </option>
                   ))}
                 </select>
               </label>
               <label>
-                <span>更换备件</span>
+                <span>{t('kinetic.fieldPart')}</span>
                 <select value={maintPart} onChange={(e) => setMaintPart(e.target.value)}>
                   {parts.map((p) => (
                     <option key={p.part_sku} value={p.part_sku}>
-                      {p.part_sku} (可用 {p.available_qty}/{p.stock_qty})
+                      {p.part_sku} (
+                      {t('kinetic.partAvail', {
+                        avail: p.available_qty,
+                        stock: p.stock_qty,
+                      })}
+                      )
                     </option>
                   ))}
                 </select>
               </label>
               <div className="form-row-2">
                 <label>
-                  <span>数量</span>
+                  <span>{t('kinetic.fieldQty')}</span>
                   <input
                     type="number"
                     min={1}
@@ -313,7 +350,7 @@ export function KineticActionPanel({
                   />
                 </label>
                 <label>
-                  <span>窗口时长 (h)</span>
+                  <span>{t('kinetic.fieldDuration')}</span>
                   <input
                     type="number"
                     min={1}
@@ -325,7 +362,7 @@ export function KineticActionPanel({
               </div>
             </div>
             <button type="submit" className="btn-primary btn-sm" disabled={busy}>
-              提交安全红线校验并排单
+              {t('kinetic.btnSubmitMaint')}
             </button>
           </form>
 
@@ -339,50 +376,51 @@ export function KineticActionPanel({
               });
             }}
           >
-            <h4>高优订单柔性改派</h4>
+            <h4>{t('kinetic.formRerouteTitle')}</h4>
             <div className="form-grid">
               <label>
-                <span>交付订单</span>
+                <span>{t('kinetic.fieldOrder')}</span>
                 <select value={rerouteOrder} onChange={(e) => setRerouteOrder(e.target.value)}>
                   {orders.map((o) => (
                     <option key={o.order_id} value={o.order_id}>
-                      {o.order_id} · {o.customer_name} (当前 {o.assigned_asset_id})
+                      {o.order_id} · {formatCustomerName(o, locale)} (
+                      {t('kinetic.currentAsset', { asset: o.assigned_asset_id })})
                     </option>
                   ))}
                 </select>
               </label>
               <label>
-                <span>承接机台</span>
+                <span>{t('kinetic.fieldTargetHost')}</span>
                 <select value={rerouteTarget} onChange={(e) => setRerouteTarget(e.target.value)}>
                   {assets.map((a) => (
                     <option key={a.asset_id} value={a.asset_id}>
                       {a.asset_id} ({a.line_id} · RUL {a.rul_hours}h
-                      {a.backup_capable ? ' · 认证备用' : ''})
+                      {a.backup_capable ? t('kinetic.backupCapable') : ''})
                     </option>
                   ))}
                 </select>
               </label>
             </div>
             <button type="submit" className="btn-primary btn-sm" disabled={busy}>
-              执行转产校验
+              {t('kinetic.btnSubmitReroute')}
             </button>
 
             <hr className="card-divider" />
 
-            <h4>备件独立预占</h4>
+            <h4>{t('kinetic.formReserveTitle')}</h4>
             <div className="form-row-2">
               <label>
-                <span>备件号</span>
+                <span>{t('kinetic.fieldPartSku')}</span>
                 <select value={resPart} onChange={(e) => setResPart(e.target.value)}>
                   {parts.map((p) => (
                     <option key={p.part_sku} value={p.part_sku}>
-                      {p.part_sku} (余 {p.available_qty})
+                      {p.part_sku} ({t('kinetic.partLeft', { avail: p.available_qty })})
                     </option>
                   ))}
                 </select>
               </label>
               <label>
-                <span>锁定数量</span>
+                <span>{t('kinetic.fieldReserveQty')}</span>
                 <input
                   type="number"
                   min={1}
@@ -398,7 +436,7 @@ export function KineticActionPanel({
               disabled={busy}
               onClick={() => onRunAction('reserve-part', { part_sku: resPart, qty: resQty })}
             >
-              仅预占库存备件
+              {t('kinetic.btnSubmitReserve')}
             </button>
           </form>
         </div>

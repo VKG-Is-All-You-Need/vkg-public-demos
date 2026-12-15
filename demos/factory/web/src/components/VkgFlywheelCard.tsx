@@ -1,5 +1,6 @@
-import { VKG_FLYWHEEL_NODES, VKG_FLYWHEEL_STAGE_ORDER } from 'vkg-3d-layers/vkgTour';
+import { VKG_FLYWHEEL_STAGE_ORDER, getVkgFlywheelNodes } from 'vkg-3d-layers/vkgTour';
 import type { VkgFlywheelStage } from 'vkg-3d-layers/vkgTypes';
+import { useLocale } from '../i18n/useLocale';
 
 export function VkgFlywheelCard({
   stage,
@@ -12,22 +13,28 @@ export function VkgFlywheelCard({
   blocked?: boolean;
   onSelectStage?: (stage: VkgFlywheelStage) => void;
 }) {
+  const { locale, t } = useLocale();
+  const flywheelNodes = getVkgFlywheelNodes(locale);
   const activeIdx = stage ? VKG_FLYWHEEL_STAGE_ORDER.indexOf(stage) : -1;
-  const activeNode = VKG_FLYWHEEL_NODES.find((n) => n.id === stage);
+  const activeNode = flywheelNodes.find((n) => n.id === stage);
 
   return (
-    <aside className="vkg-flywheel" aria-label="数据飞轮与业务闭环">
+    <aside className="vkg-flywheel" aria-label={t('flywheel.aria')}>
       <div className="vkg-flywheel-head">
-        <span className="vkg-flywheel-title">数据飞轮 · 业务闭环</span>
-        <span className="vkg-flywheel-loops">已完成 {completedLoops} 轮</span>
+        <span className="vkg-flywheel-title">{t('flywheel.title')}</span>
+        <span className="vkg-flywheel-loops">
+          {t('flywheel.loops', { count: completedLoops })}
+        </span>
       </div>
       <svg className="vkg-flywheel-svg" viewBox="-22 -8 244 202">
         <circle className="vkg-flywheel-track" cx={100} cy={92} r={62} />
         <circle className="vkg-flywheel-track-flow" cx={100} cy={92} r={62} />
         <text className="vkg-flywheel-center" x={100} y={95}>
-          {stage ? `STEP ${activeIdx + 1}/5` : 'VKG LOOP'}
+          {stage
+            ? t('flywheel.stepCenter', { step: activeIdx + 1, total: 5 })
+            : t('flywheel.readyCenter')}
         </text>
-        {VKG_FLYWHEEL_NODES.map((node) => {
+        {flywheelNodes.map((node) => {
           const rad = (node.angleDeg * Math.PI) / 180;
           const x = 100 + 62 * Math.cos(rad);
           const y = 92 + 62 * Math.sin(rad);
@@ -57,8 +64,8 @@ export function VkgFlywheelCard({
         })}
       </svg>
       <p className="vkg-flywheel-caption">
-        <b>{activeNode ? `${activeNode.index}. ${activeNode.label}` : '就绪'}</b>
-        {activeNode ? activeNode.shortNote : '点击导览或飞轮节点查看 5 环闭环。'}
+        <b>{activeNode ? `${activeNode.index}. ${activeNode.label}` : t('flywheel.readyLabel')}</b>
+        {activeNode ? activeNode.shortNote : t('flywheel.readyNote')}
       </p>
     </aside>
   );

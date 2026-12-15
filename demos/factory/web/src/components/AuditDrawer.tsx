@@ -1,5 +1,8 @@
-import { IS_STATIC_BROWSER_MODE, STATIC_AUDIT_MODE_LABEL } from '../api';
+import { IS_STATIC_BROWSER_MODE, RUNTIME_MODE } from '../api';
 import { ROLLBACKABLE_OP_TYPES } from '../engine/browserEngine';
+import type { FactoryMessageKey } from '../i18n/dict';
+import { formatAuditModeLabel, formatProvSummary } from '../i18n/domain';
+import { useLocale } from '../i18n/useLocale';
 import type { AuditChainStatus, ProvOperation } from '../types';
 
 interface Props {
@@ -10,17 +13,6 @@ interface Props {
   onRollback: (opId: string) => void;
 }
 
-const OP_LABELS: Record<string, string> = {
-  REROUTE_ORDER: '合规转产',
-  REROUTE_PRODUCTION_ORDER: '合规转产',
-  SCHEDULE_MAINTENANCE: '维保排单',
-  SCHEDULE_PREVENTIVE_MAINTENANCE: '维保排单',
-  RESERVE_SPARE_PART: '备件锁定',
-  ROLLBACK: '无损撤回',
-  EVOLVE_SEMANTIC_VERSION: '本体演化',
-  DEMO_RESET: '演练复位',
-};
-
 export function AuditDrawer({
   operations,
   chain,
@@ -28,6 +20,8 @@ export function AuditDrawer({
   onRefresh,
   onRollback,
 }: Props) {
+  const { locale, t } = useLocale();
+  const auditModeLabel = formatAuditModeLabel(RUNTIME_MODE, locale);
   const latestRollbackableId =
     operations.find((op) => !op.rolled_back && ROLLBACKABLE_OP_TYPES.has(op.op_type))?.op_id ??
     null;
@@ -36,11 +30,11 @@ export function AuditDrawer({
     <div className="audit-panel">
       <div className="audit-panel-head">
         <div>
-          <h4>全流程操作留痕与一键撤回</h4>
+          <h4>{t('audit.headTitle')}</h4>
           <p className="panel-sub">
             {IS_STATIC_BROWSER_MODE
-              ? `${STATIC_AUDIT_MODE_LABEL} · 每笔 AI 处置皆有防篡改存证，复位演练亦保留完整哈希链`
-              : '每笔 AI 处置皆有防篡改存证，支持无损还原（演练复位亦保留完整审计链）'}
+              ? t('audit.hintBrowser', { label: auditModeLabel })
+              : t('audit.hintHttp')}
           </p>
         </div>
         <button
@@ -50,7 +44,7 @@ export function AuditDrawer({
           disabled={busy}
           onClick={onRefresh}
         >
-          重新核验
+          {t('audit.refreshBtn')}
         </button>
       </div>
 
@@ -60,34 +54,39 @@ export function AuditDrawer({
             <strong>
               {chain.valid
                 ? IS_STATIC_BROWSER_MODE
-                  ? `✓ ${STATIC_AUDIT_MODE_LABEL} 完整有效`
-                  : '✓ 审计防篡改链完整有效'
-                : '✕ 审计链核验异常'}
+                  ? t('audit.chainValidBrowser', { label: auditModeLabel })
+                  : t('audit.chainValidHttp')
+                : t('audit.chainBroken')}
             </strong>
-            <span> · 共核验 {chain.checked_count} 笔记录</span>
+            <span>{t('audit.chainCheckedCount', { count: chain.checked_count })}</span>
           </div>
         </div>
       )}
 
       <div className="audit-list">
         {operations.length === 0 ? (
-          <div className="empty-hint">
-            尚无已提交的 AI 处置记录。请先在「AI 处置与红线」执行合规转产或维保排单。
-          </div>
+          <div className="empty-hint">{t('audit.emptyHint')}</div>
         ) : (
           operations.map((op) => {
             const canRollback = !op.rolled_back && ROLLBACKABLE_OP_TYPES.has(op.op_type);
+            const opKey = `audit.op.${op.op_type}` as FactoryMessageKey;
+            const translatedOp = t(opKey);
+            const opLabel = translatedOp !== opKey ? translatedOp : op.op_type;
             return (
               <div
                 key={op.op_id}
                 className={`prov-card ${op.op_type === 'ROLLBACK' ? 'is-rbk' : ''} ${op.rolled_back ? 'is-reverted' : ''}`}
               >
                 <div className="prov-card-top">
-                  <span className="prov-type">{OP_LABELS[op.op_type] ?? op.op_type}</span>
+                  <span className="prov-type">{opLabel}</span>
                   <span className="prov-id">{op.target_entity}</span>
-                  {op.rolled_back && <span className="prov-tag-reverted">已撤回</span>}
+                  {op.rolled_back && (
+                    <span className="prov-tag-reverted">{t('audit.tagReverted')}</span>
+                  )}
                   {op.rollback_of_op_id && (
-                    <span className="prov-tag-rbk">撤回 ← {op.rollback_of_op_id}</span>
+                    <span className="prov-tag-rbk">
+                      {t('audit.tagRollbackOf', { opId: op.rollback_of_op_id })}
+                    </span>
                   )}
                   {canRollback && (
                     <button
@@ -99,14 +98,21 @@ export function AuditDrawer({
                       disabled={busy}
                       onClick={() => onRollback(op.op_id)}
                     >
-                      一键无损撤回
+                      {t('audit.rollbackBtn')}
                     </button>
                   )}
                 </div>
-                <p className="prov-summary">{op.summary}</p>
+                <p className="prov-summary">{formatProvSummary(op, locale)}</p>
                 <div className="prov-meta">
-                  <span>执行方: <code>{op.actor}</code></span>
-                  <span>{new Date(op.created_at).toLocaleTimeString()}</span>
+                  <span>
+                    {t('audit.actorLabel')}
+                    <code>{op.actor}</code>
+                  </span>
+                  <span>
+                    {new Date(op.created_at).toLocaleTimeString(
+                      locale === 'en' ? 'en-US' : 'zh-CN',
+                    )}
+                  </span>
                 </div>
               </div>
             );
@@ -118,8 +124,8 @@ export function AuditDrawer({
       <details className="tech-evidence">
         <summary>
           {IS_STATIC_BROWSER_MODE
-            ? `查看底层技术证据（${STATIC_AUDIT_MODE_LABEL} 哈希链指纹）`
-            : '查看底层技术证据（PROV-O SHA-256 哈希链指纹）'}
+            ? t('audit.techEvidenceBrowser', { label: auditModeLabel })
+            : t('audit.techEvidenceHttp')}
         </summary>
         <div className="tech-evidence-body">
           {chain && (

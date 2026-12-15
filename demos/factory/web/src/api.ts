@@ -6,6 +6,7 @@ import {
   type FactoryBrowserEngine,
   type InitProgressListener,
 } from './engine/browserEngine';
+import { resolvePresetQueryId } from './engine/compiledQueries';
 import type {
   AssetTelemetryResponse,
   AuditChainStatus,
@@ -15,6 +16,7 @@ import type {
   KineticActionResult,
   OverviewResponse,
   ProvOperation,
+  ShaclViolation,
   ValidationResult,
   VkgPreset,
   VkgQueryResult,
@@ -245,8 +247,10 @@ export class BrowserDemoClient implements DemoApiClient {
     return withAbortCheck(() => this.engine.vkgPresets(), signal);
   }
 
-  runVkgQuery(sparql: string, signal?: AbortSignal): Promise<VkgQueryResult> {
-    return withAbortCheck(() => this.engine.runVkgQuery(sparql), signal);
+  async runVkgQuery(sparql: string, signal?: AbortSignal): Promise<VkgQueryResult> {
+    return normalizeVkgQueryResult(
+      await withAbortCheck(() => this.engine.runVkgQuery(sparql), signal),
+    );
   }
 
   injectShock(asset_id = 'CNC-02', signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -261,12 +265,15 @@ export class BrowserDemoClient implements DemoApiClient {
     return withAbortCheck(() => this.engine.demoReset(targetVersion), signal);
   }
 
-  runKineticAction(
+  async runKineticAction(
     endpoint: 'schedule-maintenance' | 'reroute-order' | 'reserve-part',
     body: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<KineticActionResult> {
-    return withAbortCheck(() => this.engine.runKineticAction(endpoint, body), signal);
+    return normalizeKineticActionResult(
+      await withAbortCheck(() => this.engine.runKineticAction(endpoint, body), signal),
+      body,
+    );
   }
 
   auditOperations(
@@ -304,14 +311,148 @@ export class BrowserDemoClient implements DemoApiClient {
   }
 }
 
+const PATH_TO_RULE_CODE: Readonly<Record<string, string>> = {
+  blockingUrgentOrderCount: 'ORDER-DEADLINE',
+  technicianCertified: 'TECH-CERT',
+  technicianAvailable: 'TECH-SHIFT',
+  partCompatible: 'PART-COMPAT',
+  windowDurationHours: 'WINDOW-BOUNDS',
+  targetAssetHealthy: 'TARGET-RUL',
+  targetAssetBackupCapable: 'TARGET-BACKUP',
+  sameAssetReroute: 'SAME-ASSET',
+  reserveQty: 'RESERVE-QTY',
+  shiftPeakPowerKw: 'ESG-PEAK-POWER',
+  unitCarbonKgCo2e: 'ESG-CARBON-CAP',
+};
+
+function stripQualifier(raw: string): string {
+  const s = String(raw ?? '').trim();
+  const hashIdx = s.lastIndexOf('#');
+  if (hashIdx >= 0) return s.slice(hashIdx + 1);
+  const slashIdx = s.lastIndexOf('/');
+  if (slashIdx >= 0) return s.slice(slashIdx + 1);
+  const colonIdx = s.lastIndexOf(':');
+  if (colonIdx >= 0) return s.slice(colonIdx + 1);
+  return s;
+}
+
+export function normalizeShaclViolation(
+  v: ShaclViolation,
+  action?: string,
+): ShaclViolation {
+  if (v.rule_code) return v;
+  const tagMatch = v.message?.match(/\[([A-Z0-9-]+)\]/);
+  let ruleCode = tagMatch?.[1];
+  const cleanPath = stripQualifier(v.path);
+  if (!ruleCode) {
+    if (cleanPath === 'postReservePartStock') {
+      ruleCode =
+        action === 'reserve_spare_part' ? 'SPARE-STOCK-RESERVE' : 'SPARE-STOCK-MAINT';
+    } else {
+      ruleCode = PATH_TO_RULE_CODE[cleanPath] ?? cleanPath;
+    }
+  } else if (ruleCode === 'SPARE-STOCK') {
+    ruleCode =
+      action === 'reserve_spare_part' ? 'SPARE-STOCK-RESERVE' : 'SPARE-STOCK-MAINT';
+  }
+  return {
+    ...v,
+    rule_code: ruleCode,
+  };
+}
+
+export function normalizeKineticActionResult(
+  result: KineticActionResult,
+  requestBody?: Record<string, unknown>,
+): KineticActionResult {
+  const facts = result.evaluated_facts ?? {};
+  const receiptParams: Record<string, string | number | boolean> = {
+    ...(result.receipt_params ?? {}),
+  };
+
+  if (result.action === 'schedule_preventive_maintenance') {
+    const assetId = facts.asset_id ?? requestBody?.asset_id;
+    const workOrderId = result.work_order_id ?? result.summary?.match(/\b(MWO-[A-Z0-9]+)\b/)?.[1];
+    const techId = facts.technician_id ?? requestBody?.technician_id;
+    const partSku = facts.part_sku ?? requestBody?.part_sku;
+    const qtyMatch = result.summary?.match(/×(\d+)/);
+    const partQty = requestBody?.part_qty ?? (qtyMatch ? Number(qtyMatch[1]) : 1);
+    if (assetId !== undefined) receiptParams.asset_id = String(assetId);
+    if (workOrderId !== undefined) receiptParams.work_order_id = String(workOrderId);
+    if (techId !== undefined) receiptParams.technician_id = String(techId);
+    if (partSku !== undefined) receiptParams.part_sku = String(partSku);
+    if (partQty !== undefined) receiptParams.part_qty = Number(partQty);
+  } else if (result.action === 'reroute_production_order') {
+    const orderId = facts.order_id ?? requestBody?.order_id;
+    const sourceAssetId = facts.source_asset_id;
+    const targetAssetId = facts.target_asset_id ?? requestBody?.target_asset_id;
+    const targetLineId = facts.target_line_id;
+    if (orderId !== undefined) receiptParams.order_id = String(orderId);
+    if (sourceAssetId !== undefined) receiptParams.source_asset_id = String(sourceAssetId);
+    if (targetAssetId !== undefined) receiptParams.target_asset_id = String(targetAssetId);
+    if (targetLineId !== undefined) receiptParams.target_line_id = String(targetLineId);
+  } else if (result.action === 'reserve_spare_part') {
+    const partSku = facts.part_sku ?? requestBody?.part_sku;
+    const qtyMatch = result.summary?.match(/\+(\d+)/);
+    const qty = facts.requested_qty ?? requestBody?.qty ?? (qtyMatch ? Number(qtyMatch[1]) : 1);
+    if (partSku !== undefined) receiptParams.part_sku = String(partSku);
+    if (qty !== undefined) receiptParams.qty = Number(qty);
+  }
+
+  return {
+    ...result,
+    violations: (result.violations ?? []).map((v) =>
+      normalizeShaclViolation(v, result.action),
+    ),
+    receipt_code:
+      result.receipt_code ??
+      `${result.action}.${result.committed ? 'COMMITTED' : 'REJECTED_SHACL'}`,
+    receipt_params: receiptParams,
+  };
+}
+
+export function normalizeVkgQueryResult(result: VkgQueryResult): VkgQueryResult {
+  return {
+    ...result,
+    query_id: result.query_id ?? resolvePresetQueryId(result.sparql),
+  };
+}
+
+function wrapWithNormalization(inner: DemoApiClient): DemoApiClient {
+  return {
+    health: (signal) => inner.health(signal),
+    overview: (signal) => inner.overview(signal),
+    assetTelemetry: (assetId, signal) => inner.assetTelemetry(assetId, signal),
+    vkgPresets: (signal) => inner.vkgPresets(signal),
+    runVkgQuery: async (sparql, signal) =>
+      normalizeVkgQueryResult(await inner.runVkgQuery(sparql, signal)),
+    injectShock: (asset_id, signal) => inner.injectShock(asset_id, signal),
+    resetScenario: (signal) => inner.resetScenario(signal),
+    demoReset: (targetVersion, signal) => inner.demoReset(targetVersion, signal),
+    runKineticAction: async (endpoint, body, signal) =>
+      normalizeKineticActionResult(
+        await inner.runKineticAction(endpoint, body, signal),
+        body,
+      ),
+    auditOperations: (signal) => inner.auditOperations(signal),
+    verifyAuditChain: (signal) => inner.verifyAuditChain(signal),
+    rollbackOperation: (opId, signal) => inner.rollbackOperation(opId, signal),
+    injectCarbonSource: (signal) => inner.injectCarbonSource(signal),
+    discoverV11: (signal) => inner.discoverV11(signal),
+    validateV11: (signal) => inner.validateV11(signal),
+    applyEvolution: (version, signal) => inner.applyEvolution(version, signal),
+    rollbackEvolution: (version, signal) => inner.rollbackEvolution(version, signal),
+  };
+}
+
 let defaultBrowserClient: BrowserDemoClient | null = null;
 
 function createActiveClient(): DemoApiClient {
   if (RUNTIME_MODE === 'http') {
-    return new HttpDemoClient();
+    return wrapWithNormalization(new HttpDemoClient());
   }
   defaultBrowserClient = new BrowserDemoClient();
-  return defaultBrowserClient;
+  return wrapWithNormalization(defaultBrowserClient);
 }
 
 export const api: DemoApiClient = createActiveClient();
