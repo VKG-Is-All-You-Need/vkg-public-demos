@@ -100,6 +100,26 @@ function formatMiB(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes} B)`;
 }
 
+const TRANSIENT_NETWORK_PATTERNS = [
+  'ERR_NETWORK_CHANGED',
+  'ERR_CONNECTION_CLOSED',
+  'ERR_CONNECTION_RESET',
+  'ERR_CONNECTION_TIMED_OUT',
+  'ERR_HTTP2_PROTOCOL_ERROR',
+  'ERR_QUIC_PROTOCOL_ERROR',
+  'ERR_SSL_PROTOCOL_ERROR',
+  'ERR_INTERNET_DISCONNECTED',
+  'ERR_TIMED_OUT',
+  'ERR_FAILED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'Failed to fetch',
+];
+
+function isTransientNetworkError(msg) {
+  return TRANSIENT_NETWORK_PATTERNS.some((pattern) => msg.includes(pattern));
+}
+
 function attachPageMonitors(page, expectedOrigin, options = {}) {
   const { failOnAssetError = false, trackPostgis = false } = options;
   const badRequests = [];
@@ -111,6 +131,12 @@ function attachPageMonitors(page, expectedOrigin, options = {}) {
   let trackNavigations = false;
   let navigationCount = 0;
   let postgisArchiveCheck = null;
+  let rejectTransient = null;
+  let transientErr = null;
+  const transientFailure = new Promise((_, reject) => {
+    rejectTransient = reject;
+  });
+  transientFailure.catch(() => {});
 
   page.on('request', (req) => {
     const url = req.url();
@@ -161,7 +187,12 @@ function attachPageMonitors(page, expectedOrigin, options = {}) {
   page.on('requestfailed', (req) => {
     const errText = req.failure()?.errorText || 'unknown';
     if (errText === 'net::ERR_ABORTED' && !trackNavigations) return;
-    badRequests.push(`requestfailed: ${req.url()} (${errText})`);
+    const entry = `requestfailed: ${req.url()} (${errText})`;
+    badRequests.push(entry);
+    if (!transientErr && isTransientNetworkError(errText)) {
+      transientErr = new Error(entry);
+      rejectTransient?.(transientErr);
+    }
   });
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
@@ -174,6 +205,7 @@ function attachPageMonitors(page, expectedOrigin, options = {}) {
     consoleErrors,
     glbUrls,
     seenResBytes,
+    raceBoot: (promise) => (transientErr ? Promise.reject(transientErr) : Promise.race([promise, transientFailure])),
     getPostgisCheck: () => postgisArchiveCheck,
     resetNavigationCounter: () => {
       trackNavigations = true;
@@ -241,15 +273,7 @@ async function runWithNetworkRetry(label, fn) {
       return await fn();
     } catch (err) {
       const msg = String(err?.message || err);
-      const isTransient =
-        msg.includes('ERR_NETWORK_CHANGED') ||
-        msg.includes('ERR_CONNECTION_CLOSED') ||
-        msg.includes('ERR_CONNECTION_RESET') ||
-        msg.includes('ERR_CONNECTION_TIMED_OUT') ||
-        msg.includes('ERR_HTTP2_PROTOCOL_ERROR') ||
-        msg.includes('ECONNRESET') ||
-        msg.includes('ETIMEDOUT') ||
-        msg.includes('Failed to fetch');
+      const isTransient = isTransientNetworkError(msg);
       if (attempt < maxAttempts && isTransient) {
         console.log(`[verify-browser] ${label} hit transient host network error (attempt ${attempt}/${maxAttempts}), retrying in 1.5s...`);
         await new Promise((r) => setTimeout(r, 1500));
@@ -533,7 +557,7 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
     }
 
     try {
-      await page.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+      await mon.raceBoot(page.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 }));
     } catch (err) {
       const bannerText = await page.locator('[data-testid="runtime-boot-banner"]').innerText().catch(() => '(none)');
       throw new Error(
@@ -906,7 +930,7 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
   const deepMon = attachPageMonitors(deepPage, expectedOrigin, { failOnAssetError: true });
   try {
     await deepPage.goto(`${demoUrl}?lang=en`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await deepPage.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+    await deepMon.raceBoot(deepPage.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 }));
     await deepPage.waitForTimeout(300);
     await deepPage.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
 
@@ -920,7 +944,7 @@ async function verifyDemo(browser, baseUrl, spec, screenshotsDir) {
     }
 
     await deepPage.goto(demoUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await deepPage.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 });
+    await deepMon.raceBoot(deepPage.locator('.tour').waitFor({ state: 'visible', timeout: 90_000 }));
     await deepPage.waitForTimeout(300);
     await deepPage.locator('.tour-status[data-state="loading"]').waitFor({ state: 'detached', timeout: 45_000 });
 
@@ -964,24 +988,26 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     if (!res || res.status() !== 200) {
       throw new Error(`city returned HTTP ${res?.status() ?? 'none'}`);
     }
-    const firstFrameHandle = await page.waitForFunction(
-      () => {
-        if (window.__CITY_DEBUG__?.ready !== true) return false;
-        let bytes = 0;
-        for (const entry of performance.getEntriesByType('resource')) {
-          if (!/pglite\.wasm|pglite\.data|initdb/i.test(entry.name)) {
-            bytes += entry.transferSize || entry.encodedBodySize || 0;
+    const firstFrameHandle = await mon.raceBoot(
+      page.waitForFunction(
+        () => {
+          if (window.__CITY_DEBUG__?.ready !== true) return false;
+          let bytes = 0;
+          for (const entry of performance.getEntriesByType('resource')) {
+            if (!/pglite\.wasm|pglite\.data|initdb/i.test(entry.name)) {
+              bytes += entry.transferSize || entry.encodedBodySize || 0;
+            }
           }
-        }
-        return { bytes };
-      },
-      null,
-      { timeout: 45_000 },
+          return { bytes };
+        },
+        null,
+        { timeout: 45_000 },
+      ),
     );
     const firstFrameMs = Date.now() - navStartMs;
     const firstFrameBytes = (await firstFrameHandle.jsonValue()).bytes;
 
-    await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady === true, null, { timeout: 60_000 });
+    await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady === true, null, { timeout: 60_000 }));
     await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
     const queryReadyMs = Date.now() - navStartMs;
     const queryReadyBytes = await collectTransferBytes();
@@ -1597,16 +1623,37 @@ async function verifyCityByokIsolated(browser, baseUrl) {
       }
     }
   });
+  let rejectByokTransient = null;
+  let byokTransientErr = null;
+  const byokTransientFailure = new Promise((_, reject) => {
+    rejectByokTransient = reject;
+  });
+  byokTransientFailure.catch(() => {});
+
+  page.on('requestfailed', (req) => {
+    const errText = req.failure()?.errorText || 'unknown';
+    if (errText === 'net::ERR_ABORTED') return;
+    const entry = `requestfailed: ${req.url()} (${errText})`;
+    badRequests.push(entry);
+    if (!byokTransientErr && isTransientNetworkError(errText)) {
+      byokTransientErr = new Error(entry);
+      rejectByokTransient?.(byokTransientErr);
+    }
+  });
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   try {
     const targetUrl = isHttpsTarget ? `${baseUrl}city/` : `${baseUrl}city/?byokLocalTest=1`;
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await page.waitForFunction(
-      () => window.__CITY_DEBUG__?.ready === true && window.__CITY_DEBUG__?.dbReady === true,
-      null,
-      { timeout: 60_000 },
-    );
+    if (byokTransientErr) throw byokTransientErr;
+    await Promise.race([
+      page.waitForFunction(
+        () => window.__CITY_DEBUG__?.ready === true && window.__CITY_DEBUG__?.dbReady === true,
+        null,
+        { timeout: isHttpsTarget ? 90_000 : 60_000 },
+      ),
+      byokTransientFailure,
+    ]);
     await page.evaluate(() => window.__CITY_DEBUG__.endTour());
 
     await page.locator('[data-workbench-tab="agent"]').click();
