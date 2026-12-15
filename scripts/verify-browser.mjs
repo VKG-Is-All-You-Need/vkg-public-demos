@@ -1641,7 +1641,7 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
     await cards();
     if (await panel.locator('details[open]').count() || /PGlite|PROV-O|API Key/.test(await panel.innerText()) ||
       await panel.locator('.agent-guide').innerText() !== '预置场景' ||
-      !(await panel.innerText()).includes('SHACL 规则 · 禁止封闭唯一通道')) {
+      !(await panel.innerText()).includes('施工申请封闭医院唯一急救通道，触发 SHACL 拦截')) {
       throw new Error('City first visit should show only plain-language scenarios');
     }
     await shot('01-agent-clean-initial-zh.png');

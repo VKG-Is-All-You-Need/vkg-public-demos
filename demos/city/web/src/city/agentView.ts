@@ -1,7 +1,7 @@
 import { escapeHtml } from 'vkg-3d-layers';
 import type { Locale } from 'vkg-i18n';
 import type { ActionExecutionResult, ActionProposal } from '../engine/cityActions';
-import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookStepLog } from '../engine/playbooks';
+import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookSpec, type PlaybookStepLog } from '../engine/playbooks';
 import { tCity, type CityMessageKey } from '../i18n/dict';
 import { formatShaclViolation } from '../i18n/domain';
 import { edgeById } from '../lib/city/roads';
@@ -82,6 +82,17 @@ function describe(p: ActionProposal, lang: Locale) {
   return { findings: [inspect, simulate, safety, decision], metrics };
 }
 
+export function renderScenarioHeader(lang: Locale, book: PlaybookSpec, version: ActionProposal['semanticVersion']) {
+  const context = {
+    hospital_signal_opt: 'agent.signalContext',
+    emergency_bypass: 'agent.waveContext',
+    stormwater_pump: version === 'v1.1' ? 'agent.floodSensorContext' : 'agent.floodContext',
+    guardrail_block_hospital: 'agent.blockContext',
+  } satisfies Record<PlaybookId, CityMessageKey>;
+  return `<h4 class="proposal-title">${escapeHtml(lang === 'en' ? book.titleEn : book.titleZh)}</h4>
+    <p class="agent-context" data-scenario="${book.id}">${escapeHtml(tCity(lang, context[book.id]))}</p>`;
+}
+
 export function renderStages(lang: Locale, stage: number, proposal?: ActionProposal, result?: ActionExecutionResult | null) {
   const t = (k: CityMessageKey) => tCity(lang, k);
   const findings = proposal ? describe(proposal, lang).findings : [];
@@ -116,7 +127,8 @@ export function renderAgentResult(
       ? 'FloodSensorTelemetryShape · DrainagePumpLoadShape' : 'DrainagePumpLoadShape', guardrail_blocked: 'HospitalLifelineAccessShape',
   }[proposal.visualEffect.kind];
   const book = CITY_PLAYBOOKS.find(item => item.id === bookId);
-  const title = book ? tr(book.titleZh, book.titleEn) : tr(proposal.titleZh, proposal.titleEn);
+  const header = book ? renderScenarioHeader(lang, book, proposal.semanticVersion)
+    : `<h4 class="proposal-title">${escapeHtml(tr(proposal.titleZh, proposal.titleEn))}</h4>`;
   const actions = execution
     ? `${execution.committed ? `<button type="button" data-result-undo>${t('agent.undo')}</button>` : ''}
       ${blocked ? '' : `<button type="button" data-result-wiki>${t('agent.openWiki')}</button>`}
@@ -124,7 +136,7 @@ export function renderAgentResult(
     : `<button type="button" data-proposal-approve="${escapeHtml(proposal.proposalId)}">${t(blocked ? 'agent.verify' : 'agent.confirm')}</button>`;
   const tx = !audit ? 'BEGIN → ROLLBACK' : blocked ? 'ROLLBACK · AUDIT COMMIT' : 'BEGIN → COMMIT';
   return `
-    <h4 class="proposal-title">${escapeHtml(title)}</h4>
+    ${header}
     ${renderStages(lang, 4, proposal, execution)}
     ${undone ? '' : `<div class="agent-impact">${metrics.map(([label, before, after, delta]) =>
       `<div><span>${label}</span><strong>${before ? `${before} → ` : ''}<em>${after}</em></strong><b>${delta}</b></div>`

@@ -2787,10 +2787,10 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
   gap: 7px;
 }
 
-[data-playbook-btn="hospital_signal_opt"] { --scenario: var(--agent-teal); }
-[data-playbook-btn="emergency_bypass"] { --scenario: var(--agent-green); }
-[data-playbook-btn="stormwater_pump"] { --scenario: var(--agent-blue); }
-[data-playbook-btn="guardrail_block_hospital"] { --scenario: var(--agent-red); }
+[data-playbook-btn="hospital_signal_opt"], [data-scenario="hospital_signal_opt"] { --scenario: var(--agent-teal); }
+[data-playbook-btn="emergency_bypass"], [data-scenario="emergency_bypass"] { --scenario: var(--agent-green); }
+[data-playbook-btn="stormwater_pump"], [data-scenario="stormwater_pump"] { --scenario: var(--agent-blue); }
+[data-playbook-btn="guardrail_block_hospital"], [data-scenario="guardrail_block_hospital"] { --scenario: var(--agent-red); }
 
 .playbook-card {
   display: flex;
@@ -2849,7 +2849,7 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 
 @media (min-width: 1220px) {
   .xp .panel-queries:has([data-workbench-panel="agent"]:not([hidden])) {
-    width: clamp(338px, 25vw, 394px);
+    width: 412px;
   }
 }
 
@@ -2868,6 +2868,18 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 .playbooks-grid:has([aria-pressed="true"]) :is(.playbook-title, .playbook-desc) { display: none; }
 .playbooks-grid:has([aria-pressed="true"]) .playbook-run { padding: 3px 5px; }
 .playbooks-grid:has([aria-pressed="true"]) .playbook-badge { display: block; font-weight: 550; }
+.agent-context {
+  margin: 6px 0;
+  padding-inline-start: 7px;
+  border-inline-start: 3px solid color-mix(in srgb, var(--scenario) 55%, transparent);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-variant-numeric: normal;
+  letter-spacing: -.012em;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.agent-context:lang(en) { font-size: 11px; }
 .agent-stages {
   display: grid;
   list-style: none;
@@ -2955,6 +2967,13 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
   .city-stage:has([data-workbench-panel="agent"]:not([hidden])) .hud {
     max-width: 100%;
     align-items: center;
+  }
+}
+
+@media (min-width: 1220px) and (max-width: 1450px) {
+  .city-stage:has([data-workbench-panel="agent"]:not([hidden])) .top {
+    width: calc(100% - 760px);
+    left: calc(50% + 54px);
   }
 }
 

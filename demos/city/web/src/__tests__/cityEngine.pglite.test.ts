@@ -419,6 +419,22 @@ describe('demos/city real PGlite engine, Wiki, Guardrails & Evolution', () => {
     const { proposal, steps } = await engine.runPlaybook(book.id, {
       simTime: book.recommendedSimTime, sources: fullSources, detail: true,
     });
+    const sensor = engine.getActiveVersion() === 'v1.1';
+    const expected = {
+      hospital_signal_opt: { zh: '排队已达 5.4 辆', en: '5.4-car queue' },
+      emergency_bypass: { zh: '超出 5 分钟急救目标', en: 'exceeding the 5-min target' },
+      stormwater_pump: sensor
+        ? { zh: '水位计 FS-01 测得涵洞积水达 38 cm', en: 'flood sensor FS-01 at 38 cm' }
+        : { zh: '医院西侧下穿涵洞积水升至 38 cm', en: 'raised underpass water to 38 cm' },
+      guardrail_block_hospital: { zh: '唯一开放的救护车通道', en: 'only open ambulance route' },
+    }[book.id];
+    for (const lang of ['zh', 'en'] as const) {
+      const preview = renderAgentResult(proposal!, null, steps, lang, book.id);
+      const context = preview.match(/<\/h4>\s*<p class="agent-context"[^>]*>([^<]+)<\/p>\s*<ol class="agent-stages"/)?.[1];
+      expect(context).toContain(expected[lang]);
+      if (lang === 'en') expect(context).not.toMatch(/[一-鿿]/);
+      if (!sensor) expect(context).not.toContain('FS-01');
+    }
     const id = proposal!.proposalId;
     const execution = await engine.executeProposal(id);
     const receipt = renderAgentResult(proposal!, execution, steps, 'zh', book.id);

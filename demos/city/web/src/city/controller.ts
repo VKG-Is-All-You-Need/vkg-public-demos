@@ -16,8 +16,8 @@ import type { CityEvolutionResult } from '../engine/cityEvolution';
 import type { OperationalSnapshotOverlay, PgCityQueryResult } from '../engine/cityQueriesPg';
 import type { EntityWikiDossier, WikiSearchItem, WikiSelection } from '../engine/cityWiki';
 import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
-import { renderAgentResult, renderStages } from './agentView';
-import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookStepLog } from '../engine/playbooks';
+import { renderAgentResult, renderScenarioHeader, renderStages } from './agentView';
+import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookSpec, type PlaybookStepLog } from '../engine/playbooks';
 import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
 import { tCity, type CityMessageKey } from '../i18n/dict';
 import {
@@ -702,12 +702,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let toastTimer = 0;
   let activePlaybook: PlaybookId | null = null;
   let agentBusy = false;
-  let demo: { stage: number; proposal?: ActionProposal } | null = null;
+  let demo: { playbook: PlaybookSpec; stage: number; proposal?: ActionProposal } | null = null;
   const showProgress = () => {
     if (!demo) return;
     proposalCard.hidden = false;
     proposalCard.className = 'proposal-box is-working';
-    proposalCard.innerHTML = renderStages(currentLang(), demo.stage, demo.proposal);
+    proposalCard.innerHTML = renderScenarioHeader(currentLang(), demo.playbook, activeVersion)
+      + renderStages(currentLang(), demo.stage, demo.proposal);
   };
   let showAgentScene = false;
   let agentError = false;
@@ -1410,7 +1411,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const runDemo = async (id: PlaybookId) => {
     if (!engine?.isReady() || agentBusy) return;
     const playbook = CITY_PLAYBOOKS.find(p => p.id === id)!;
-    const current: NonNullable<typeof demo> = { stage: 1 };
+    const current: NonNullable<typeof demo> = { playbook, stage: 1 };
     demo = current;
     const cleared = resetAgent();
     activePlaybook = id;
