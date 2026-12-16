@@ -213,7 +213,7 @@ export function stageDelta(step: number) {
   };
 }
 
-function connect(
+export function connect(
   graph: BuilderGraph,
   src: string,
   dst: string,
@@ -413,6 +413,16 @@ export function renderGraph(data: BuilderData, step: number, filter: number, sel
   const parent = selected.startsWith('action:')
     ? data.links.find((l) => l.src === selected && l.predicate === 'executes')?.dst
     : undefined;
+  return renderDiagram(graph, step, selected, parent, 'ob') + executions;
+}
+
+export function renderDiagram(
+  graph: BuilderGraph,
+  step: number,
+  selected: string,
+  parent?: string,
+  prefix = 'solo',
+) {
   const { nodes, links, width, height, cardWidth: w, cardHeight: h } = graph;
   const focus = nodes.some((n) => n.key === selected || n.key === parent);
   const neighbors = new Set([selected, parent]);
@@ -426,13 +436,13 @@ export function renderGraph(data: BuilderData, step: number, filter: number, sel
       const { x, y } = l.caption;
       const horizontal = l.points[0].y === l.points[1].y;
       const size = horizontal
-        ? Math.min(16, 56 / textWidth(l.label, 1))
+        ? Math.min(16, (Math.abs(l.points[1].x - l.points[0].x) - 4) / textWidth(l.label, 1))
         : l.src.startsWith('class:')
           ? 16
           : 14;
       const lineWidth = Math.ceil(textWidth(l.label, size)) + 8;
       return `<g class="wire ${linked ? 'linked' : focus ? 'dim' : ''} ${l.hypothesis ? 'hypothesis' : ''}">
-      <path d="${path(l.points)}" marker-end="url(#${linked ? 'ob-focus-tip' : 'ob-tip'})"/>
+      <path d="${path(l.points)}" marker-end="url(#${prefix + (linked ? '-focus-tip' : '-tip')})"/>
       <g transform="translate(${x} ${y})"><rect x="${-lineWidth / 2}" y="-10" width="${lineWidth}" height="20" rx="8"/>
       <text text-anchor="middle" y="5" font-size="${size}">${esc(l.label)}</text></g></g>`;
     })
@@ -456,5 +466,5 @@ export function renderGraph(data: BuilderData, step: number, filter: number, sel
   const marker = (id: string, color: string) =>
     `<marker id="${id}" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><polygon points="0 0,8 4,0 8" fill="${color}"/></marker>`;
   return `<svg viewBox="0 0 ${width} ${height}" role="group" aria-label="${tr('语义关系图', 'Semantic graph')}">
-    <defs>${marker('ob-tip', 'var(--wire)')}${marker('ob-focus-tip', 'var(--accent-ink)')}</defs>${paths}${cards}</svg>${executions}`;
+    <defs>${marker(prefix + '-tip', 'var(--wire)')}${marker(prefix + '-focus-tip', 'var(--accent-ink)')}</defs>${paths}${cards}</svg>`;
 }

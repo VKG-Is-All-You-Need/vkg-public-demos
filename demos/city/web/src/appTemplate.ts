@@ -307,6 +307,7 @@ export function renderCityPage(lang: Locale): string {
           <div data-builder class="ob"></div>
           <div class="stage city-stage" data-city-stage>
             <dialog class="sample-dialog"><form method="dialog"><button>×</button></form><div class="source-payload"></div></dialog>
+            <section class="solo-inspector" data-inspector hidden></section>
             <div class="viewport" data-city-viewport>
               <div class="pins" data-city-pins aria-hidden="true"></div>
               <p class="status" data-city-status role="status"></p>

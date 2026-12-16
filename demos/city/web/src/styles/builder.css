@@ -63,21 +63,6 @@ body:has(.city[data-view='builder']) .wide ~ * {
 .city-modes .solo-bar button {
   font-size: 12px;
 }
-.city .viewport:is([data-solo='1'], [data-solo='2'], [data-solo='4']) :is(.pin-query-class, .pin-v11-layer) {
-  display: none !important;
-}
-.city
-  .viewport[data-solo]:not([data-solo=''])
-  .geo-pin:not(.pin-source, .pin-class, .pin-layer, .pin-mapping, .pin-entity, .pin-relation) {
-  display: none !important;
-}
-.city .pins .pin-mapping {
-  font: 12px var(--font-mono);
-  padding: 7px;
-  background: var(--surface);
-  border-radius: 7px;
-  color: var(--accent-ink);
-}
 .city .pins .pin-source span {
   display: block;
 }
@@ -706,13 +691,6 @@ body:has(.city[data-view='builder']) .city-topbar-inner {
   .ob-map {
     min-height: 150px;
   }
-}
-.city [data-solo='3'] .pins .pin-layer {
-  translate: -50% -50%;
-  align-items: center;
-}
-.city [data-solo='3'] .pins .pin-layer span {
-  display: none;
 }
 .city .source-sample:disabled {
   opacity: 0.55;

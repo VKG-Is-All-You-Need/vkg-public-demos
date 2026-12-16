@@ -1,4 +1,3 @@
-import {layerMask,type SoloLayer} from './layerFocus';
 import {sourceCatalog} from '../lib/city/sourceCatalog';
 /**
  * Ported baseline from VKG-Is-All-You-Need (35eae67b) src/scripts/city/scene.ts
@@ -119,8 +118,6 @@ export interface CityScene {
   select(info: SelectionInfo | null): void;
   focus(target: FocusTarget): void;
   setView(view: View): void;
-  setSoloLayer(id:SoloLayer):void;
-  getSoloLayer():SoloLayer;
   setPaused(value:boolean):void;
   resetView(): void;
   tour(step: CityTourStep | null): void;
@@ -314,8 +311,6 @@ export async function createCityScene(
   const darkness = (t: number) => (nightView ? 0.92 : nightAt(t));
   let mode: Mode = darkness(options.t) > 0.5 ? 'night' : 'day';
   let view: View = options.view;
-  let solo: SoloLayer = null;
-  let visibleLayers = layerMask(null);
   let frameCount = 0;
   stage.mix = view === 'layers' ? 1 : 0;
   let simT = options.t;
@@ -1298,7 +1293,6 @@ export async function createCityScene(
   // Layered view
   const layerRoot = new THREE.Group();
   scene.add(layerRoot);
-  const sheets: THREE.Object3D[][]=[];
   const planeMaterials: THREE.MeshBasicMaterial[] = [];
   const outlineLines: Line2[] = [];
   const makePlane = (y: number, halfW: number, halfD: number, tint: THREE.Color) => {
@@ -1321,7 +1315,6 @@ export async function createCityScene(
       0.55,
     );
     outlineLines.push(outline);
-    sheets.push([plane,outline]);
     layerRoot.add(plane, outline);
   };
   makePlane(LAYER.mapping, HALF_W, HALF_D, ACCENT);
@@ -1442,21 +1435,21 @@ export async function createCityScene(
     }
   };
 
-  // Capability nodes and mapping labels stay on their own horizontal planes.
+  // Action capabilities on the overview plane.
   const actionsGroup=new THREE.Group();
   layerRoot.add(actionsGroup);
-  const actionPins=['adjust_signal_timing','activate_emergency_corridor','dispatch_drainage_pump','close_road_corridor'].map((key,i)=>{
-    const pos=new THREE.Vector3((i%2-.5)*490,LAYER.ontology,(Math.floor(i/2)-.5)*190);
+  const capabilities = [
+    ['信号配时','Signals'],['急救通道','ER corridor'],['涵洞排涝','Drainage'],['封路校验','Closure check']
+  ] as const;
+  const actionPins = capabilities.map(([zh, en], i) => {
+    const pos=new THREE.Vector3((i - 1.5) * 236, LAYER.ontology, -34);
     const mesh=new THREE.Mesh(new THREE.OctahedronGeometry(15),new THREE.MeshBasicMaterial({color:AMBER}));
     mesh.position.copy(pos);
     actionsGroup.add(mesh);
-    const pin=stage.addPin(key,pos.clone().setY(pos.y+22),'pin-class pin-capability','layers');
-    pin.element.dataset.cls=':ActionType';
+    const pin = stage.addPin(tr(zh, en), pos.clone().setY(pos.y+22), 'pin-class pin-capability', 'layers');
+    pin.element.dataset.cls = ':ActionType';
     return pin;
   });
-  const mappingPins=SOURCES.map((src,i)=>stage.addPin(
-    sourceCatalog[src.id].relations[0]+' → '+sourceCatalog[src.id].classes[0],
-    new THREE.Vector3((i%3-1)*410,LAYER.mapping,(Math.floor(i/3)-1)*235),'pin-mapping','layers',false));
   interface ClassNode {
     mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
     position: THREE.Vector3;
@@ -1474,10 +1467,10 @@ export async function createCityScene(
     classNodes.clear();
     classes=[...new Set([...classes,':TimeWindow',':IncidentEvent',':RootCauseEvent',':Document',':ActionType',':ActionExecution'])];
     const parents = new Set(subclass.map(([, parent]) => parent));
-    const rows = [{ list: classes.filter((c) => parents.has(c)), z: -265 }];
+    const rows = [{ list: classes.filter((c) => parents.has(c)), z: -342 }];
     const leaves = classes.filter((c) => !parents.has(c));
     for (let i = 0; i < leaves.length; i += 4)
-      rows.push({ list: leaves.slice(i, i + 4), z: -160 + Math.floor(i / 4) * 155 });
+      rows.push({ list: leaves.slice(i, i + 4), z: -112 + Math.floor(i / 4) * 224 });
     for (const { list, z } of rows) {
       const spacing = Math.min(285, 1140 / Math.max(1, list.length));
       list.forEach((name, i) => {
@@ -1855,13 +1848,7 @@ export async function createCityScene(
     for (const node of nodes) {
       if (Number.isNaN(node.position.x)) node.position.copy(node.target);
       else node.position.lerp(node.target, k);
-      node.group.visible = node.visible && (visibleLayers.graph || visibleLayers.mapping);
-      node.mesh.visible = visibleLayers.graph;
-      if (node.halo) node.halo.visible = visibleLayers.graph;
-      node.gate.visible = visibleLayers.mapping;
-      node.drop.visible = visibleLayers.connectors;
-      if (node.typeLine) node.typeLine.visible = visibleLayers.graph;
-      for (const link of node.links) link.line.visible = visibleLayers.connectors;
+      node.group.visible = node.visible;
       const appear = reduced ? 1 : easeOut(clamp01((now - node.born) / 600));
       const p = node.position;
       node.mesh.position.copy(p);
@@ -1890,15 +1877,15 @@ export async function createCityScene(
           stage.setSegment(node.typeLine, cls.position, scratch.copy(cls.position).lerp(p, appear));
       }
       if (node.pin) {
-        node.pin.anchor.set(p.x, LAYER.graph + (solo === 3 ? 96 : 16), p.z);
-        node.pin.shown = visibleLayers.graph && node.visible && appear > 0.6;
+        node.pin.anchor.set(p.x, LAYER.graph + 16, p.z);
+        node.pin.shown = node.visible && appear > 0.6;
       }
     }
 
     for (const entry of relationLines.values()) {
       const a = graphNodes.get(entry.relation.from);
       const b = graphNodes.get(entry.relation.to);
-      const shown = visibleLayers.graph && Boolean(a?.visible && b?.visible);
+      const shown = Boolean(a?.visible && b?.visible);
       entry.line.visible = shown;
       if (entry.pin) entry.pin.shown = shown;
       if (!a || !b || !shown) continue;
@@ -2025,25 +2012,15 @@ export async function createCityScene(
     },
     layers: () => {
       const s = frame(1.4, 2.8);
-      const target = new THREE.Vector3(20, 250, 80);
+      const target = new THREE.Vector3(-30, 250, 80);
       return {
-        position: target.clone().add(new THREE.Vector3(480, 640, 1780).multiplyScalar(s)),
+        position: target.clone().add(new THREE.Vector3(92, 646, 1810).multiplyScalar(s)),
         target,
       };
     },
   };
   const goHome = () => {
     follow = null;
-    if (solo) {
-      const y = [0, 0, LAYER.mapping, LAYER.graph, LAYER.ontology][solo];
-      const target = new THREE.Vector3(0, y, solo === 1 ? HALF_D + 65 : 0);
-      const distance = solo === 4 ? 860 : solo === 1 ? 1620 : 1490;
-      stage.flyToPose(
-        target.clone().add(new THREE.Vector3(0, 0.84, 0.57).multiplyScalar(distance * frame(1.35, 2.6))),
-        target,
-      );
-      return;
-    }
     const pose = homes[view]();
     stage.flyToPose(pose.position, pose.target);
   };
@@ -2875,7 +2852,7 @@ export async function createCityScene(
   };
   const pickInfo = (event: PointerEvent): InfoTarget | null => {
     if (stage.mix < 0.5) return null;
-    const hit = stage.pick(event, [...(visibleLayers.data?infoMeshes:[]), ...(visibleLayers.graph?classGroup.children:[])]);
+    const hit = stage.pick(event, [...infoMeshes, ...classGroup.children]);
     if (hit?.object.userData.source) return { type: 'source', id: hit.object.userData.source };
     if (hit?.object.userData.cls) return { type: 'class', name: hit.object.userData.cls };
     return null;
@@ -3343,30 +3320,6 @@ export async function createCityScene(
   const wikiCard = container.querySelector<HTMLElement>('[data-city-card]')!;
   const wideScreen = window.matchMedia('(min-width: 1450px)');
   let selectedPersonPin: Pin | undefined;
-  const physicalRoot = new THREE.Group();
-  for (const child of [...scene.children]) {
-    if (child !== layerRoot && !(child instanceof THREE.Light) && child !== camera) physicalRoot.add(child);
-  }
-  scene.add(physicalRoot);
-  const isolate = (id: SoloLayer) => {
-    solo = id;
-    visibleLayers = layerMask(id);
-    container.dataset.solo = String(id ?? '');
-    physicalRoot.visible = !id;
-    sheets.forEach((sheet, i) => sheet.forEach((mesh) => (mesh.visible = !id || id === i + 2)));
-    infoMeshes.forEach((mesh) => (mesh.visible = visibleLayers.data));
-    pillars.forEach((p) => (p.pin.shown = visibleLayers.data));
-    classGroup.visible = relationRoot.visible = visibleLayers.graph;
-    actionsGroup.visible = visibleLayers.ontology;
-    particleMesh.visible = visibleLayers.connectors;
-    actionPins.forEach((pin) => (pin.shown = visibleLayers.ontology));
-    mappingPins.forEach((pin) => (pin.shown = id === 2));
-    layerPins.forEach(({ pin }, i) => {
-      pin.shown = visibleLayers[pin.element.dataset.layer as LayerKey];
-      pin.anchor.copy(layerPinDefs[i].pos);
-      if (id === 3) pin.anchor.set(-330, LAYER.graph, -HALF_D + 35);
-    });
-  };
   stage.onFrame((now, dt) => {
     frameCount++;
     // Match the space reserved by the docked dossier. The projection is
@@ -3386,7 +3339,7 @@ export async function createCityScene(
     const t0 = performance.now();
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -560, 560);
     controls.target.z = THREE.MathUtils.clamp(controls.target.z, -440, 520);
-    controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, solo?650:320);
+    controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, 320);
 
     const targetMix = view === 'layers' ? 1 : 0;
     if (stage.mix !== targetMix) {
@@ -3418,7 +3371,9 @@ export async function createCityScene(
       wet = wetness;
       world.setWetness(wet);
     }
-    const nextBlend = clamp01(darkness(simT) + 0.3 * rainVisual + 0.15 * storm);
+    const darkStudio = document.documentElement.dataset.theme === 'dark';
+    const nextBlend = view === 'layers' ? Number(darkStudio)
+      : clamp01(darkness(simT) + 0.3 * rainVisual + 0.15 * storm);
     if (Math.abs(nextBlend - blend) > 0.003) {
       blend = nextBlend;
       world.applyBlend(blend);
@@ -3452,7 +3407,8 @@ export async function createCityScene(
     background
       .copy(lighting.background)
       .lerp(color.set(0xa9b2b9).lerp(OVERCAST_NIGHT, blend), (0.45 * cloud + 0.6 * fog) * dim)
-      .lerp(FLASH, 0.45 * flash);
+      .lerp(FLASH, 0.45 * flash)
+      .lerp(color.set(darkStudio ? 0x101a2a : 0xeef2f5), mix);
     stage.fog.color.copy(background);
     const distance = camera.position.distanceTo(controls.target);
     const haze = rainVisual * dim;
@@ -3786,8 +3742,6 @@ export async function createCityScene(
         }
       }
     },
-    getSoloLayer:()=>solo,
-    setSoloLayer(id) { isolate(view==='layers'?id:null); goHome(); },
     setPaused(value) {
       if (value) stage.cancelFlight();
       stage.setPaused(value);
@@ -3795,7 +3749,6 @@ export async function createCityScene(
     },
     setView(next) {
       if (next === view) return;
-      isolate(null);
       view = next;
       container.dataset.view = view;
       goHome();
@@ -3891,6 +3844,7 @@ export async function createCityScene(
         mark.pin.element.innerHTML = eventPinHtml(mark.event);
       }
       stationPin.element.innerHTML = stationPinHtml();
+      actionPins.forEach((pin, i) => { pin.element.textContent = tr(capabilities[i][0], capabilities[i][1]); });
       for (const entry of layerPins) {
         entry.pin.element.innerHTML = entry.render();
       }

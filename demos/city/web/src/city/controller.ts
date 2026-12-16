@@ -1,3 +1,4 @@
+import { createInspector } from './soloLayerView';
 import {createBuilder,showSample} from './ontologyBuilder';
 import {sourceCatalog} from '../lib/city/sourceCatalog';
 import type {SoloLayer} from './layerFocus';
@@ -330,6 +331,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
   let lastCardHtml = '';
   let lastSelectionKey = '';
   let infoTarget: InfoTarget | null = null;
+  let inspectorQuery: PgCityQueryResult | null = null;
   let lastResult: CityResult | null = null;
   let lastWikiDossier: EntityWikiDossier | null = null;
   let lastPgProvenance: PgCityQueryResult['provenance'] | null = null;
@@ -653,6 +655,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
   let rcaKey = '';
   const presentRca = (result: RcaResult | null) => {
     rcaResult = result;
+    if (solo === 1) inspector.update(solo);
     syncNeedBadges();
     if (result) scene?.setInsets(insets());
     if (view === 'city' || !result) scene?.showRca(result);
@@ -952,6 +955,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
       if (mySeq !== snapshotSeq || signal.aborted) return;
 
       lastResult = pgRes;
+      inspectorQuery = pgRes;
+      if (solo) inspector.update(solo);
       lastOverlay = overlay;
       stateRevision = overlay.stateRevision;
       activeVersion = overlay.activeVersion;
@@ -1247,7 +1252,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     const bar = active.parentElement!;
     if (bar.scrollWidth > bar.clientWidth) bar.scrollLeft = active.offsetLeft - bar.clientWidth / 2;
     if (tabId === 'rca') {
-      setView('city');
+      if (solo !== 1) setView('city');
       select(null);
       scene?.showAction(null);
       scene?.showCopilot(null);
@@ -1792,6 +1797,38 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     },
     signal,
   );
+  const inspector = createInspector(root.querySelector<HTMLElement>('[data-inspector]')!, {
+    context() {
+      if (!engine || !inspectorQuery || inspectorQuery.queryId !== activeQueryId) return null;
+      const name = rcaResult && cases[rcaResult.caseId].short;
+      return {
+        engine, query: inspectorQuery, detail, time: t, sources: new Set(activeSourcesSet),
+        model: copilot.modelName(),
+        participating: rcaResult
+          ? rcaResult.sourceCoverage.filter(s => s.participates).map(s => s.sourceId)
+          : getQueryMeta(activeQueryId).sources,
+        caseName: name ? tr(name.zh, name.en) : undefined,
+        floodCase: rcaResult?.caseId === 'culvert_flooding',
+      };
+    },
+    rehearse(book) {
+      if (copilot.visible()) copilot.open(false);
+      switchWorkbenchTab('agent');
+      void runDemo(book);
+    },
+    assist: () => copilot.open(true),
+  }, signal);
+  const modelObserver = new MutationObserver(() => {
+    if (solo === 4) inspector.update(solo);
+  });
+  modelObserver.observe(root.querySelector('[data-chat-model]')!, { childList: true });
+  signal.addEventListener('abort', () => modelObserver.disconnect(), { once: true });
+
+  const syncInspector = () => {
+    stage.dataset.solo = String(solo ?? '');
+    scene?.setPaused(view === 'builder' || !!solo);
+    inspector.update(solo);
+  };
   const setView = (next: PageView) => {
     if (next === view) return;
     const previous = view;
@@ -1803,13 +1840,13 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     if (view !== 'layers') solo = null;
     else if (previous === 'builder') solo = suspendedLayer;
     syncViewButton();
+    syncInspector();
     if (view === 'builder') {
       hasBuilt = true;
       if (nativeFullscreen() || pseudoFullscreen) void toggleFullscreen();
       resumePlaying = playing;
       endTour();
       setPlaying(false);
-      scene?.setPaused(true); // Stop WebGL even while the tab is visible.
       startDbBoot();
       builder.show();
       root.scrollIntoView({ block: 'start' });
@@ -1817,7 +1854,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     }
     if (previous === 'builder') {
       builder.hide();
-      scene?.setPaused(false);
       scene?.setInsets(insets());
       if (!scene) void loadScene();
       root.scrollIntoView({ block: 'start' });
@@ -1827,15 +1863,17 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     scene?.setView(view);
     if (view === 'layers') {
       dismissHint();
+      if (!nativeFullscreen() && !pseudoFullscreen) root.scrollIntoView({block: 'start', behavior: 'instant'});
       scene?.showRca(null);
-      if (scene?.getSoloLayer() !== solo) scene?.setSoloLayer(solo);
     } else if (rcaResult) scene?.showRca(rcaResult, previous !== 'builder');
   };
   const setSoloLayer = (id: SoloLayer) => {
     if (id !== null && ![1, 2, 3, 4].includes(id)) throw Error('Invalid layer');
     setView('layers');
     solo = id;
-    scene?.setSoloLayer(id);
+    syncInspector();
+    if (!id) scene?.resetView();
+    else startDbBoot();
     syncViewButton();
   };
   root.querySelector('.solo-bar')!.addEventListener(
@@ -2458,7 +2496,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
       if (current === 'builder') scene.setPaused(true);
       else scene.setView(current);
       scene.resetView();
-      if(solo)scene.setSoloLayer(solo);
+      if (solo) scene.setPaused(true);
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       if (rcaResult && view === 'city') scene.showRca(rcaResult);

@@ -3486,21 +3486,35 @@ async function verifyCityBuilder(browser, baseUrl, screenshotsDir) {
     await click('.city-topbar [data-lang-toggle]');
     await click('[data-city-view=layers]');
     await page.waitForFunction(() => window.__CITY_DEBUG__?.ready, null, { timeout: 90000 });
+    await page.evaluate(() => window.__CITY_DEBUG__.setQuery('trails'));
+    const content = ['', '[data-adapter="hydro_ext"]', '.sl-sql pre', '.sl-instances', '.sl-audit'];
     for (const layer of [1, 2, 4, 3]) {
-      await page.evaluate((id) => window.__CITY_DEBUG__.setSoloLayer(id), layer);
-      await page.waitForFunction((id) => {
-        const wanted = ['', '.pin-layer-data,.pin-source', '.pin-layer-map,.pin-mapping',
-          '.pin-layer-graph,.pin-query-class,.pin-entity,.pin-relation', '.pin-layer-onto,.pin-capability'][id];
-        const pins = [...document.querySelectorAll('.geo-pin')].filter(
-          (pin) => pin.offsetWidth && getComputedStyle(pin).visibility !== 'hidden');
-        return window.__CITY_DEBUG__.getSoloLayer() === id && pins.length && pins.every((pin) => pin.matches(wanted));
+      const frame = await page.evaluate((id) => {
+        window.__CITY_DEBUG__.setSoloLayer(id);
+        document.dispatchEvent(new Event('visibilitychange'));
+        return window.__CITY_DEBUG__.getFrameCount();
       }, layer);
+      await page.locator('[data-inspector] ' + content[layer]).first().waitFor();
+      await page.waitForTimeout(250);
+      const ready = await page.evaluate(({ layer, frame }) => {
+        const api = window.__CITY_DEBUG__;
+        const bounds = (sel) => document.querySelector(sel).getBoundingClientRect();
+        const panel = bounds('[data-inspector]');
+        return api.getSoloLayer() === layer && api.getFrameCount() === frame &&
+          !document.querySelector('[data-city-viewport] canvas').offsetWidth &&
+          panel.top >= bounds('.viewport .top').bottom && panel.bottom <= bounds('.timeline').top &&
+          panel.left >= bounds('.panel-queries').right && panel.right <= bounds('.panel-sources').left &&
+          document.documentElement.scrollWidth <= innerWidth;
+      }, { layer, frame });
+      if (!ready) throw Error('Inspector layout or pause failed at L' + layer);
     }
-    await page.waitForTimeout(2000);
+    await page.locator('.sl-instances [data-entity-wiki^="vehicle:"]').first().waitFor();
+    const paused = await page.evaluate(() => window.__CITY_DEBUG__.getFrameCount());
     await shot('05-layers-solo-l3-ontology-zh');
     await click('[data-solo-layer="3"]');
     if (await page.evaluate(() => window.__CITY_DEBUG__.getSoloLayer() !== null))
       throw Error('Solo toggle did not restore all layers');
+    await page.waitForFunction((f) => window.__CITY_DEBUG__.getFrameCount() > f, paused);
     await click('[data-city-view=city]');
     await page.waitForTimeout(3500);
     await shot('06-city-3d-restored-hetero-sources-zh');

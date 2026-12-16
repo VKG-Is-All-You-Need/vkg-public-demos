@@ -648,7 +648,8 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     { once: true },
   );
   refresh();
-  return { refresh, clear, open, visible: () => !panel.hidden };
+  return { refresh, clear, open, visible: () => !panel.hidden,
+    modelName: () => session.mode === 'external' ? session.config.model : tr('内置示例', 'Built-in assistant') };
 }
 
 const presets: Record<string, [string, string]> = {
