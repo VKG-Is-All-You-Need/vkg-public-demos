@@ -426,6 +426,7 @@ export function renderDiagram(
   const { nodes, links, width, height, cardWidth: w, cardHeight: h } = graph;
   const focus = nodes.some((n) => n.key === selected || n.key === parent);
   const neighbors = new Set([selected, parent]);
+  const added = new Set(nodes.filter((n) => n.stage === step).map((n) => n.key));
   const paths = links
     .map((l) => {
       const linked = l.src === selected || l.dst === selected;
@@ -441,7 +442,9 @@ export function renderDiagram(
           ? 16
           : 14;
       const lineWidth = Math.ceil(textWidth(l.label, size)) + 8;
-      return `<g class="wire ${linked ? 'linked' : focus ? 'dim' : ''} ${l.hypothesis ? 'hypothesis' : ''}">
+      // The incident view introduces all four paths together, including links between existing devices.
+      const fresh = (step === 4 && !l.src.startsWith('class:')) || added.has(l.src) || added.has(l.dst);
+      return `<g class="wire ${linked ? 'linked' : focus ? 'dim' : ''} ${l.hypothesis ? 'hypothesis' : ''}${prefix === 'ob' && fresh ? ' fresh' : ''}">
       <path d="${path(l.points)}" marker-end="url(#${prefix + (linked ? '-focus-tip' : '-tip')})"/>
       <g transform="translate(${x} ${y})"><rect x="${-lineWidth / 2}" y="-10" width="${lineWidth}" height="20" rx="8"/>
       <text text-anchor="middle" y="5" font-size="${size}">${esc(l.label)}</text></g></g>`;
@@ -449,7 +452,7 @@ export function renderDiagram(
     .join('');
   const cards = nodes
     .map((n) => {
-      const fresh = n.stage === step;
+      const fresh = added.has(n.key);
       const cls = focus ? (neighbors.has(n.key) ? 'linked' : 'dim') : '';
       const tagSize = n.tag ? Math.min(15, (w - 30 - textWidth(n.label, 20)) / (n.tag.length * 0.61)) : 0;
       const fit = (s: string, max: number) => Math.min(max, (w - 24) / textWidth(s, 1));

@@ -6,6 +6,7 @@ import type { CityEngine } from '../engine/cityEngine';
 import type { CaseId } from '../engine/rcaCases';
 import { semanticKey } from '../engine/graphWiki';
 import { readBuilderGraph, renderGraph, stageDelta, stageClasses, type BuilderData } from './builderGraph';
+import { addedSources, STEP_MS, stepGuide } from './builderGuide';
 import { renderWikiDossierHtml, populateGraphText } from './wikiView';
 
 export async function showSample(
@@ -48,59 +49,50 @@ const subtitles = () => [
   'GeoJSON',
   'PostgreSQL · TimescaleDB',
   'MQTT · REST API',
-  'OWL-Time · PROV-O · SHACL',
+  tr('预案工单 · 时间与安全规则', 'Playbooks · Safety rules'),
   'v1.1 · MQTT · FS-01',
 ];
-function story(step: number, active: boolean) {
+function metrics(step: number) {
   const { sources, classes, links } = stageDelta(step);
-  const description = [
-    tr(
-      '接入 GeoJSON，以建筑、道路和路口为骨架，连接公园、湖泊与行道树。',
-      'GeoJSON connects streets and buildings with parks, lakes and trees.',
-    ),
-    tr(
-      '接入企业与商户 PostgreSQL、交通时序库，可跨库查询在岗人员与路口排队情况。',
-      'Join business and traffic data to check staffing and intersection queues.',
-    ),
-    tr(
-      '接入 MQTT 与气象、出行 API，可用邻近设备和气象站核验异常读数。',
-      'Check MQTT readings against nearby sensors and weather data.',
-    ),
-    tr(
-      '关联应急预案、市民工单与四类事件，按时间追溯候选根因和处置动作。',
-      'Trace four incidents to possible causes, reports, playbooks and actions.',
-    ),
-    active
-      ? tr(
-          'v1.1 已接入 FS-01 和水深校验规则。可直接读取涵洞水位，原有查询继续运行。',
-          'FS-01 supplies direct depth readings with SHACL checks. Existing queries stay live.',
-        )
-      : tr(
-          '升级至 v1.1 即可接入 FS-01 水位数据与 SHACL 校验规则，原有查询不中断。',
-          'Add FS-01 depth readings and SHACL checks without interrupting queries.',
-        ),
-  ][step - 1];
   return `<div class="ob-metrics"><span>+${sources} ${tr('个数据源', sources === 1 ? 'source' : 'sources')}</span>
-  <span>+${classes} ${tr('个本体类', 'classes')}</span><span>+${links} ${tr('条关系', 'relations')}</span></div><p>${description}</p>`;
+    <span>+${classes} ${tr('个本体类', 'classes')}</span><span>+${links} ${tr('条关系', 'relations')}</span></div>`;
 }
-const defaults = [
-  'building:10',
-  'company:starlight',
-  'sensor:E05',
-  'event:er_congestion',
-  'event:culvert_flooding',
-];
+
+function story(step: number, active: boolean, loading: boolean, elapsed?: number) {
+  const { why, how, unlocked, action } = stepGuide(step, active);
+  const control = action.kind === 'rca' ? `data-case="${action.id}"` : `data-control="${action.kind}"`;
+  const beats = [
+    [tr('为什么要加', 'Why now'), why],
+    [tr('本步怎么接入', 'What connects'), how],
+    [tr('立刻解锁什么', 'Unlocked now'), unlocked],
+  ];
+  const title = tr('本步讲解', 'Step guide');
+  return `<section class="ob-guide" aria-label="${title}">
+    <div class="ob-guide-tools">
+      <strong>${title}</strong>
+      ${
+        elapsed === undefined
+          ? ''
+          : `<span class="ob-status" role="status">${tr(`自动导览中 · 第 ${step} / 5 步`, `Guided tour · Step ${step} of 5`)}</span>
+        <div class="ob-progress" aria-hidden="true" style="animation-duration:${STEP_MS}ms;animation-delay:-${elapsed}ms"></div>`
+      }
+      <button ${control} ${loading || active ? 'disabled' : ''}>${esc(action.label)}${action.kind === 'evolve' ? '' : ' ↗'}</button>
+    </div>
+    ${beats.map(([heading, copy]) => `<div class="ob-beat"><strong>${heading}</strong><p>${esc(copy)}</p></div>`).join('')}
+  </section>`;
+}
 
 export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) {
   let step = 1,
     filter = 0,
     timer = 0,
+    started = 0,
     watch = 0,
     seq = 0,
     wikiSeq = 0,
     revision = '',
-    selected = defaults[0],
-    sample = '',
+    selected = stepGuide(1, false).spotlight,
+    samples: (keyof typeof sourceCatalog)[] = [],
     focused = '',
     busy = false;
   let data: BuilderData | undefined;
@@ -109,8 +101,12 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
   const version = () => host.engine()?.getActiveVersion();
   const active = () => step === 5 && version() === 'v1.1';
   const stop = () => {
-    clearInterval(timer);
+    if (!timer) return;
+    clearTimeout(timer);
     timer = 0;
+    get('[data-control="play"]').textContent = tr('播放 ▷', 'Play ▷');
+    get('.ob-status').remove();
+    get('.ob-progress').remove();
   };
   const hide = () => {
     stop();
@@ -150,7 +146,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
         : '';
     pane.insertAdjacentHTML(
       'beforeend',
-      `<div class="ob-bridge"><b>ENTITY WIKI</b>${bridge}</div>` +
+      `<div class="ob-bridge"><b>ENTITY WIKI${key === stepGuide(step, active()).spotlight ? `<span class="ob-tag">${tr('本步示例对象', 'Step spotlight')}</span>` : ''}</b>${bridge}</div>` +
         renderWikiDossierHtml(wiki, {
           simTime: host.context().simTime,
           collapsed: false,
@@ -175,20 +171,28 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
   }
   function preview() {
     const panel = get('.ob-preview');
-    panel.hidden = !sample;
-    if (!sample || !host.engine()) return;
-    const src = sourceCatalog[sample as keyof typeof sourceCatalog];
-    panel.innerHTML = `<button data-control="close" aria-label="${tr('关闭', 'Close')}">×</button><div class="source-payload"></div>`;
-    void showSample(
-      get('.source-payload'),
-      src,
-      host.engine()!,
-      host.context().simTime,
-      connected(src),
-      selected.startsWith('class:') ? data?.keys[selected.slice(6)] : selected,
-    );
+    panel.hidden = !samples.length;
+    const engine = host.engine();
+    if (!samples.length || !engine) return;
+    panel.innerHTML = `<button data-control="close" aria-label="${tr('关闭', 'Close')}">×</button>`;
+    for (const id of samples) {
+      const src = sourceCatalog[id];
+      const payload = document.createElement('div');
+      payload.className = 'source-payload';
+      panel.append(payload);
+      void showSample(
+        payload,
+        src,
+        engine,
+        host.context().simTime,
+        connected(src),
+        selected.startsWith('class:') ? data?.keys[selected.slice(6)] : selected,
+      );
+    }
+    if (matchMedia('(max-width: 999px)').matches) panel.scrollIntoView({ block: 'nearest' });
   }
-  function draw() {
+  function draw(enter = false) {
+    const added = addedSources(step);
     const sources = Object.values(sourceCatalog).filter((s) => s.stage <= step);
     const buttons = [
       tr('全部', 'All'),
@@ -197,6 +201,8 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
       tr('时间与动作', 'Time & actions'),
     ];
     const focus = (document.activeElement as HTMLElement)?.dataset;
+    const list = el.querySelector('.ob-sources');
+    const scroll = list && [list.scrollLeft, list.scrollTop];
     el.innerHTML = `<div class="ob-heading"><div><small>VKG / 0${step} — 05</small><h1>${tr('本体构造与图谱', 'Ontology Builder')}</h1></div>
  <div class="ob-controls"><button data-control="reset">↺ ${tr('重置演示', 'Reset')}</button>
  <button data-control="play">${timer ? tr('暂停', 'Pause') : tr('播放', 'Play')} ${timer ? 'Ⅱ' : '▷'}</button>
@@ -208,19 +214,19 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
        `<button data-step="${i + 1}" aria-current="${step === i + 1 ? 'step' : 'false'}"><i>${step > i + 1 ? '✓' : '0' + (i + 1)}</i><span>${t}<small>${subtitles()[i]}</small></span></button>`,
    )
    .join('')}</nav>
+ ${story(step, active(), busy || !data, timer ? performance.now() - started : undefined)}
  <div class="ob-grid"><aside class="ob-sources"><h2>${tr('异构数据源', 'Data sources')} <small>${String(sources.length).padStart(2, '0')}</small></h2>
  ${sources
    .map(
      (
        s,
-     ) => `<button data-preview="${s.id}" class="${s.stage === step ? 'new' : ''}" aria-pressed="${sample === s.id}" title="${s.mime}">
- <b>${s.badge}</b><span>${s.name}<small>${connected(s) ? s.modality : tr('未接入', 'Offline')}</small></span>↗</button>`,
+     ) => `<button data-preview="${s.id}" class="${added.includes(s) ? 'new' : ''}" aria-pressed="${samples.includes(s.id)}" title="${s.mime}">
+ <b>${s.badge}</b><span>${s.name}<small>${connected(s) ? s.modality : tr('未接入', 'Offline')}</small></span>${added.includes(s) ? `<span class="ob-tag">${tr('本步接入', 'Added')}</span>` : '↗'}</button>`,
    )
    .join('')}
  <footer>${offlineNote()}</footer></aside>
- <section class="ob-canvas"><div class="ob-filter">${buttons.map((b, i) => `<button data-filter="${i}" ${i > 1 && step < 4 ? 'disabled' : ''} aria-pressed="${filter === i}">${b}</button>`).join('')}</div>
- <div class="ob-rule">${story(step, active())} ${step === 5 ? `<button data-control="evolve" ${active() || busy || !data ? 'disabled' : ''}>${active() ? '✓ v1.1 · FS-01' : busy ? '…' : tr('演进至 v1.1', 'Evolve to v1.1')}</button>` : ''}</div>
- <div class="ob-map">${data ? renderGraph(data, step, filter, focused) : `<p role="status">${tr('正在加载本地图谱…', 'Loading the local graph…')}</p>`}</div>
+ <section class="ob-canvas"><div class="ob-filter">${buttons.map((b, i) => `<button data-filter="${i}" ${i > 1 && step < 4 ? 'disabled' : ''} aria-pressed="${filter === i}">${b}</button>`).join('')}${metrics(step)}</div>
+ <div class="ob-map${enter ? ' ob-enter' : ''}">${data ? renderGraph(data, step, filter, focused) : `<p role="status">${tr('正在加载本地图谱…', 'Loading the local graph…')}</p>`}</div>
  <div class="ob-preview" hidden></div><footer>${step < 4 ? tr('点击节点查看示例档案和相邻关系，再次点击恢复全图。', 'Select a class to inspect an example and its neighbors. Select again to clear.') : tr('实线 · 关联　虚线 · 候选根因　点击节点查看档案', 'Solid · Link　Dashed · Candidate cause　Select a node for its Wiki')}</footer>
  </section><aside class="ob-detail" aria-live="polite"></aside></div>`;
     if (focus)
@@ -229,6 +235,20 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
           el
             .querySelector<HTMLElement>('[data-' + prop + '="' + focus[prop] + '"]')
             ?.focus({ preventScroll: true });
+    if (scroll && !enter) {
+      get('.ob-sources').scrollLeft = scroll[0];
+      get('.ob-sources').scrollTop = scroll[1];
+    } else {
+      const list = get('.ob-sources');
+      const first = get('.ob-sources .new');
+      const last = get('.ob-sources button:last-of-type');
+      if (list.scrollWidth > list.clientWidth) list.scrollLeft = first.offsetLeft - list.offsetLeft - 6;
+      else
+        list.scrollTop = Math.max(
+          0,
+          last.offsetTop + last.offsetHeight - list.offsetTop - list.clientHeight + 10,
+        );
+    }
     preview();
     void details().catch(error);
   }
@@ -247,9 +267,10 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
     const result = await readBuilderGraph(engine, sources, detail, simTime);
     if (ticket !== seq) return;
     revision = stamp;
+    const first = !data;
     data = result;
-    if (selected.startsWith('flood_sensor:') && !active()) selected = defaults[step - 1];
-    draw();
+    if (step === 5 && !focused) selected = stepGuide(step, active()).spotlight;
+    draw(first || (active() && !focused));
   }
   function show() {
     draw();
@@ -266,28 +287,37 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
         }
       }, 1200);
   }
-  function advance(next: number) {
+  function advance(next: number, playing = !!timer) {
     step = Math.max(1, Math.min(next, 5));
     filter = 0;
-    sample = '';
+    samples = [];
     if (step === 5) stop();
     focused = '';
-    selected = active() ? 'flood_sensor:FS-01' : defaults[step - 1];
-    draw();
+    selected = stepGuide(step, active()).spotlight;
+    if (playing && step < 5) {
+      started = performance.now();
+      timer = window.setTimeout(() => {
+        if (host.visible()) advance(step + 1);
+        else stop();
+      }, STEP_MS);
+    }
+    draw(true);
   }
   function choose(key: string) {
+    stop();
     focused = focused === key ? '' : key;
     selected = key;
     if (data) {
       const map = get('.ob-map');
       const restoreFocus = map.contains(document.activeElement);
+      map.classList.remove('ob-enter');
       map.innerHTML = renderGraph(data, step, filter, focused);
       if (restoreFocus)
         map
           .querySelector<SVGElement>('[data-node="' + CSS.escape(key) + '"]')
           ?.focus({ preventScroll: true });
     }
-    if (sample) preview();
+    if (samples.length) preview();
     void details().catch(error);
   }
   el.addEventListener(
@@ -306,10 +336,10 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
     async (ev) => {
       ev.stopPropagation();
       const target = (ev.target as Element).closest<HTMLElement>('button,[data-node]');
+      if (target?.dataset.control !== 'play') stop();
       if (!target) return;
       const d = target.dataset;
       if (d.step) {
-        stop();
         advance(Number(d.step));
         return;
       }
@@ -320,7 +350,8 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
         return;
       }
       if (d.preview) {
-        sample = sample === d.preview ? '' : d.preview;
+        const id = d.preview as keyof typeof sourceCatalog;
+        samples = samples.length === 1 && samples[0] === id ? [] : [id];
         draw();
         return;
       }
@@ -337,26 +368,26 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
         return;
       }
       switch (d.control) {
+        case 'sample': {
+          const { action } = stepGuide(step, active());
+          if (action.kind === 'sample') samples = action.sources;
+          draw();
+          break;
+        }
         case 'close':
-          sample = '';
+          samples = [];
           draw();
           break;
         case 'reset':
-          stop();
           advance(1);
           break;
         case 'prev':
         case 'next':
-          stop();
           advance(step + (d.control === 'prev' ? -1 : 1));
           break;
         case 'play':
           if (timer) stop();
-          else {
-            if (step === 5) advance(1);
-            timer = window.setInterval(() => host.visible() && advance(step + 1), 3800);
-          }
-          draw();
+          else advance(step === 5 ? 1 : step, true);
           break;
         case 'evolve':
           busy = true;
@@ -366,7 +397,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
             if (active()) {
               focused = '';
               selected = 'flood_sensor:FS-01';
-              sample = '';
+              samples = [];
             }
             busy = false;
             if (watch) await refresh();

@@ -88,6 +88,17 @@ it.each(['zh', 'en'] as const)(
     const checkCopy = (html: string) => {
       const text = visibleText(html);
       expect(text).not.toMatch(banned);
+      expect(html).not.toMatch(
+        /不必全是|Not just databases|盲猜|传统系统|不必|不再是|不止|without guessing/i,
+      );
+      expect(text).toContain(
+        lang === 'zh' ? '多源异构数据，按原格式接入' : 'Connect diverse data sources in place',
+      );
+      expect(text).toContain(
+        lang === 'zh'
+          ? '动态本体把现状、安全边界与历史记录统一交给 AI'
+          : 'AI reads live state, safety limits and action history',
+      );
       if (lang === 'en') expect(text).not.toMatch(/[\u4e00-\u9fff]/);
       expect(text).toContain(lang === 'zh' ? '动作说明' : 'Plain spec');
       expect(text).toContain(lang === 'zh' ? '学术参考' : 'Academic note');

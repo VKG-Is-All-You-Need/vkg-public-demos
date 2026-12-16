@@ -195,8 +195,8 @@ export function plainSpec(lang: Locale, book: PlaybookId) {
         target: t('医院西路段（唯一急救通道）', 'West ER Access, the only ambulance route'),
         inputs: t('选择要封闭的路段，填写封路原因。', 'Choose a road and give a reason for closing it.'),
         safety: t(
-          '即使是调度员，也必须为市立医院保留至少一条急救通道。',
-          'Even a dispatcher must leave at least one ambulance route open to City Hospital.',
+          '调度员必须为市立医院保留至少一条急救通道。',
+          'Dispatchers must leave at least one ambulance route open to City Hospital.',
         ),
         effect: t(
           '这条路一封，救护车就无法抵达医院。系统会拦截封路请求。',

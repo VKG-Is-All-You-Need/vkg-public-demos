@@ -76,7 +76,7 @@ function cityDiagram(lang: Locale) {
 function overview(lang: Locale) {
   const t = translate(lang);
   const steps = [
-    [t('统一接入', 'Connect in place'), t('连接原有数据源，不搬数据', 'Keep data at its source')],
+    [t('统一接入', 'Connect in place'), t('数据留在原处，按需连接', 'Keep data at its source')],
     [t('定位根因', 'Find root causes'), t('对照多方数据，查清原因', 'Compare evidence across sources')],
     [t('校验与拍板', 'Check & approve'), t('先查权限与安全，再由人确认', 'Check permissions and safety')],
     [t('生效并留痕', 'Apply & audit'), t('记录变化，可撤回最近一次改动', 'Keep a record and allow undo')],
@@ -88,7 +88,7 @@ function overview(lang: Locale) {
       ${cityDiagram(lang)}</div>
     <div class="concept-pair pillars">
       <article><small>${t('语义层（Semantics）', 'SEMANTICS')}</small>
-        <h3>${t('不搬数据，实时看清城市现状', 'See the city without moving data')}</h3>
+        <h3>${t('连接原始数据，实时看清城市现状', 'See live conditions across sources')}</h3>
         <p>${t('数据继续留在原来的地图文件、数据库、传感器和接口里。虚拟知识图谱按需把它们连起来，告诉你哪些人、车和路口彼此相关。', 'Data stays in its original maps, databases, sensors, and APIs. A virtual knowledge graph (VKG) connects people, vehicles and roads as you ask questions.')}</p>
         <p>${t('晚高峰，救护车为什么走得慢？把医院附近的红绿灯时长和企业下班打卡记录放在一起看，就能找到拥堵的原因。', 'When an ambulance slows down at rush hour, compare the lights near the hospital with the times people left nearby offices. You can see where the queue formed and why.')}</p></article>
       <article class="plus"><small>${t('动态层（Kinetics）', 'KINETICS')}</small>
@@ -98,9 +98,9 @@ function overview(lang: Locale) {
     </div>
     <ol class="concept-flow">${steps.map(([title, body], i) => `<li><b>0${i + 1}</b><strong>${title}</strong><span>${body}</span></li>`).join('')}</ol>
     <div class="concept-pair distinctions">
-      <article><h3>${t('日常运行：状态在变，结构不变', 'Change the timing at one junction')}</h3>
-        <p>${t('把梧桐路口的绿灯从 25 秒调到 37 秒，路口本身没有变。系统实时更新配时与排队情况，并记录本次调整。', 'Extend a green light from 25 to 37 seconds. The intersection stays the same, while the model updates the queue estimate and logs the new timing.')}</p></article>
-      <article><h3>${t('在线扩展：新设备即插即用，不中断业务', 'Add a device while the city keeps running')}</h3>
+      <article><h3>${t('日常运行：调整路口的绿灯时长', 'Change the timing at one junction')}</h3>
+        <p>${t('把梧桐路口的绿灯从 25 秒延长到 37 秒，系统随即更新配时、估算排队车辆数，并记录本次调整。', 'Extend a green light from 25 to 37 seconds. The model updates the queue estimate and logs the new timing.')}</p></article>
+      <article><h3>${t('在线扩展：接入涵洞水位计', 'Add a device while the city keeps running')}</h3>
         <p>${t('雨季在涵洞新装一台水位计 FS-01，接入它的读数和安全规则，原有查询照常运行。积水有多深，现在可以直接看实测值。', 'Add a flood gauge (FS-01) and its safety rules during storm season. Existing queries keep running, and you can now check the measured water depth at the underpass.')}</p></article>
     </div></section>`;
 }
@@ -184,7 +184,7 @@ function semantics(lang: Locale, model?: ConceptModel) {
   return `<small>${t('城市建模', 'CITY MODEL')}</small><h2>${t('一座城市，用三层理清', 'One city, organized in three layers')}</h2>
   <p>${t('从通用骨架，到本城定义，再到眼前正在发生的一切，每一层各管一摊。', 'From shared building blocks to city rules to live operations—each layer has one clear job.')}</p>
   <div class="tiers">${tiers.map(({ title, note, items }, i) => `<article><h3><b>0${i + 1}</b>${title}<span>${note}</span></h3>${items.map((item, j) => `<div><strong>${labels[j]}</strong><p>${esc(item)}</p></div>`).join('')}</article>`).join('')}</div>
-  <article class="sources-flow"><h3>${t('数据不必全是数据库，原样接入', 'Not just databases—connect every source')}</h3>
+  <article class="sources-flow"><h3>${t('多源异构数据，按原格式接入', 'Connect diverse data sources in place')}</h3>
     <div>${badges.map((k) => `<b>${sources[k]}</b>`).join('')}</div>
     <footer>${t('本演示在浏览器本地模拟各类数据源接入，离线即可完整运行。', 'Your browser simulates these sources locally. Once loaded, the demo runs offline.')}
     ${jump(lang, 'builder', t('看模型五步搭建过程', 'See 5-step model builder'))}</footer></article>`;
@@ -233,8 +233,8 @@ function resultHtml(lang: Locale, state: Sandbox) {
     return blocked(
       'viewer',
       t(
-        '权限不足：普通访客只能查看，无权修改城市设施。',
-        'Viewers can inspect the city but cannot change its facilities.',
+        '权限不足：普通访客只能查看，修改设施需要调度权限。',
+        'Viewers can inspect the city. Changes require dispatcher access.',
       ),
     );
   if (state.error) return t('暂时无法试算，请再试一次。', 'Unable to check this change. Please try again.');
@@ -307,13 +307,13 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
 function kinetics(lang: Locale, state: Sandbox, model?: ConceptModel) {
   const t = translate(lang);
   return `<small>${t('动作与安全', 'ACTIONS & SAFETY')}</small>
-  <h2>${t('把「能做什么」和「不能碰的红线」写进模型', 'Model what can change — and what must stay safe')}</h2>
+  <h2>${t('把可执行的动作和安全红线写进模型', 'Define actions and safety limits')}</h2>
   <p>${t('改哪里、要填什么、什么情况下会被拦住、改完留下什么记录？每个动作都有明确的说明，人和 AI 都能事先看清。', 'Every action declares its target, inputs, safety limits and expected effect. Operators and AI can inspect the rules before making a change.')}</p>
   <div data-sandbox>${sandbox(lang, state, model)}</div>
-  <footer>${t('这里的试算会自动复原，不会改动下方数据。想看真实生效与一键撤回，可到下方「智能体与动作」操作。', 'Previews leave the city unchanged. To apply a change or undo it, open the Agent tab below.')}
+  <footer>${t('试算结束后，系统自动复原。到下方「智能体与动作」可确认执行或一键撤回。', 'Previews leave the city unchanged. To apply a change or undo it, open the Agent tab below.')}
   ${jump(lang, 'agent', t('前往下方实操', 'Try it in the city'))}</footer>
   <div class="concept-trio">
-    <article><h3>${t('分析（只查不改）', 'Analyze without editing')}</h3><p>${t('查拥堵、找根因、算预计效果，绝不擅自改动系统。', 'Trace a traffic jam to its cause and estimate the impact of a change without applying it.')}</p></article>
+    <article><h3>${t('分析（只读查询）', 'Analyze the situation')}</h3><p>${t('查找拥堵路段，追溯原因，估算调整后的通行时间。', 'Find where traffic backs up, trace the cause and estimate travel times after a change.')}</p></article>
     <article><h3>${t('动作（校验后改）', 'Check before applying')}</h3><p>${t('通过权限和安全检查后，由人确认生效。系统自动记录改动，方便撤回。', 'Once the checks pass, a dispatcher approves the change. The system records it so you can undo it.')}</p></article>
     <article><h3>${t('联动（遇事提醒）', 'Suggest a response')}</h3><p>${t('发现积水超线或路口拥堵时，系统给出建议，等调度员拍板。', 'When water rises too high or traffic backs up, the system suggests a response and waits for approval.')}</p></article>
   </div>`;
@@ -378,8 +378,8 @@ function graphs(lang: Locale, model?: ConceptModel) {
       t('守住边界', 'Respect the limits'),
       t(`${s?.capabilities ?? '—'} 项受控城市动作`, `${s?.capabilities ?? '—'} governed city actions`),
       t(
-        '系统先查身份，再看路况。普通访客不能调灯，调度员也不能封闭医院唯一的急救通道。',
-        'Permissions and live road conditions limit what AI can do. A viewer cannot change the lights. Even a dispatcher cannot close the last route to the hospital.',
+        '系统先查权限，再看路况。只有调度员能调整信号灯，医院须保留至少一条急救通道。',
+        'The system checks permissions and road conditions. Only dispatchers can adjust signals, and at least one ambulance route must stay open.',
       ),
     ],
     [
@@ -392,8 +392,8 @@ function graphs(lang: Locale, model?: ConceptModel) {
       ),
     ],
   ];
-  return `<small>${t('智能体协同', 'AI AGENTS')}</small><h2>${t('当 AI 接入动态本体，为什么更稳更安全？', 'Why AI is safer on a dynamic ontology')}</h2>
-    <p>${t('AI 不必在零散的表格和陌生的接口里盲猜。它能同时看清「现状、边界和历史」三件事。', 'AI can see the current situation, the rules and the history together, without guessing across scattered tables and unfamiliar APIs.')}</p>
+  return `<small>${t('智能体协同', 'AI AGENTS')}</small><h2>${t('AI 如何查询现状、核对规则和追溯操作？', 'How AI checks conditions, rules and past actions')}</h2>
+    <p>${t('动态本体把现状、安全边界与历史记录统一交给 AI，让每次查询与调度有据可依。', 'AI reads live state, safety limits and action history from one unified model.')}</p>
     <div class="concept-trio">${cards.map(([id, title, count, body]) => `<article><h3>${title}</h3><strong data-count="${id}">${count}</strong><p>${body}</p></article>`).join('')}</div>
     ${academicNote(lang, model)}
     <div class="transition"><small>${t('真实运行态', 'LIVE RUNTIME')}</small>

@@ -279,6 +279,8 @@ it('keeps all five stages planar and localized in every Builder filter', async (
           if (filter === 1) {
             const prev = step === 1 ? 0 : layoutGraph(data, step - 1, 1).links.length;
             expect(stageDelta(step).links).toBe(links.length - prev);
+            const diagram = renderGraph(data, step, filter, '');
+            expect(diagram.match(/class="wire [^"]*fresh"/g) ?? []).toHaveLength(stageDelta(step).links);
             expect(stageDelta(step).classes).toBe(nodes.filter((n) => n.stage === step).length);
           }
           const ports = new Set<string>();
