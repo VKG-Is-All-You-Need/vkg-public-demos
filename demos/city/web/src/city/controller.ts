@@ -1132,7 +1132,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const setDetail = (value: boolean) => {
-    if (detail !== value) void copilot.clear();
+    if (detail !== value) void copilot.clear(true);
     detail = value;
     syncAgentControls();
     lastWikiSearchItems = [];

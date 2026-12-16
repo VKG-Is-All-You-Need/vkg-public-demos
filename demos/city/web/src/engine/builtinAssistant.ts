@@ -8,15 +8,17 @@ import { invokeCityTool, type ToolContext } from './toolRegistry';
 import { listPgQueries } from './cityQueriesPg';
 import { resolveTime } from './exploration';
 
+const pumpQuery = 'SELECT id, name_en AS name, status FROM ops.drainage_pumps';
 export const prompts = [
-  ['晚高峰交通拥堵', 'Evening traffic congestion'],
-  ['林晓今日行程', 'Lin Xiao’s day'],
+  ['晚高峰交通拥堵情况', 'Evening traffic congestion'],
+  ['林晓周一都去了哪里？', 'Where did Lin Xiao go on Monday?'],
   ['拾光咖啡今日客流', 'Shiguang Cafe footfall today'],
   ['湖滨公园绿化降温', 'Tree cooling in Lakeside Park'],
   ['医院晚高峰配时方案', 'Evening signal plan for City Hospital'],
   ['为什么医院门口这么堵？', 'Why is the hospital gate congested?'],
   ['暴雨涵洞为什么积水？', 'Why is the underpass flooding?'],
-  ['拾光咖啡为什么人这么多？', 'Why is Shiguang Cafe so busy?'],
+  ['为什么拾光咖啡早高峰人这么多？', 'Why is Shiguang Cafe busy in the morning?'],
+  [pumpQuery, pumpQuery],
 ] as const;
 
 // Deterministic routing only. Every answer is produced by a registry call.
@@ -89,8 +91,10 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
     !/定位|打开|百科|focus|open/i.test(q)
   )
     return call('query_city_environment', when);
-  if (/追踪|行程|的一天|轨迹|trace|a day in|itinerary|[’']s day|schedule/i.test(q)) {
-    const who = q
+  if (/追踪|行程|的一天|轨迹|去了哪里|where did|trace|a day in|itinerary|[’']s day|schedule/i.test(q)) {
+    const withoutDay = day >= 0 ? q.replace(new RegExp(days[day], 'i'), '') : q;
+    const who = withoutDay
+      .replace(/都?去了哪里|where did | go on /gi, '')
       .replace(
         /追踪|请|今日|今天|一整天|全天|行程|轨迹|的一天|的一日|^查一下|的|trace|today|a day in|[’']s life|[’']s day|schedule|itinerary|[?？。]/gi,
         '',

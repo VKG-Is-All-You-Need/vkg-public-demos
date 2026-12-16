@@ -1,32 +1,16 @@
 import { handoff, proofEntry } from './rcaView';
 import { citationReferences, element, entityButton, renderChatMarkdown } from './chatMarkdown';
-import { resolveWikiCitations, type WikiCitation } from '../engine/cityWiki';
+import { resolveWikiCitations } from '../engine/cityWiki';
 import { currentLang, tr } from '../i18n/runtime';
+import { tCity } from '../i18n/dict';
 import { formatByokError } from '../i18n/domain';
 import { formatTime } from '../lib/city/time';
-import { prompts, runBuiltin } from '../engine/builtinAssistant';
-import {
-  runByokAgentTurn,
-  loadByokConfig,
-  saveByokConfig,
-  testByokConnection,
-  validateByokBaseUrl,
-} from '../engine/byokClient';
+import { prompts } from '../engine/builtinAssistant';
+import { testByokConnection } from '../engine/byokClient';
+import { CopilotSession, type Turn } from './copilotSession';
 import { getToolDescriptor, type ToolContext, type ToolInvocationResult } from '../engine/toolRegistry';
 import type { ActionProposal } from '../engine/cityActions';
 import type { PlaybookStepLog } from '../engine/playbooks';
-
-interface Turn {
-  question: string;
-  starter?: number;
-  endpoint?: string;
-  model?: string;
-  reply?: string;
-  citations: Map<string, WikiCitation>;
-  error?: string;
-  results: ToolInvocationResult[];
-  steps: PlaybookStepLog[];
-}
 
 interface ConsoleHost {
   context(): ToolContext;
@@ -46,6 +30,10 @@ const paths = [
   'M4 7h13v6a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6V7Zm13 1h2a3 3 0 0 1 0 6h-2M8 4V2m5 2V2',
   'M5 18C1 8 10 5 21 3c-1 11-4 19-16 15Zm-2 3 12-12',
   'M4 7h16M4 17h16M9 4v6m6 4v6',
+  'M9 4h6v5h5v6h-5v5H9v-5H4V9h5Z',
+  'M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0c0-4-5-9-7-13ZM9 15a3 3 0 0 0 3 3',
+  'M3 17l6-6 4 4 8-9m-7 0h7v7',
+  'M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
 ];
 const sparkPath = 'M10 3c0 6-2 8-8 9 6 1 8 3 8 9 1-6 3-8 9-9-6-1-8-3-9-9ZM19 2v6m-3-3h6';
 const svgAttrs = {
@@ -73,6 +61,7 @@ function suggestions() {
     const button = element('button');
     button.type = 'button';
     button.dataset.promptChip = String(i);
+    if (zh.startsWith('SELECT')) button.className = 'cp-sql-example';
     button.append(icon(paths[i] ?? paths[0]), element('span', tr(zh, en)));
     return button;
   });
@@ -132,9 +121,7 @@ function dataTable(rows: Record<string, unknown>[]) {
 function evidence(turn: Turn) {
   const proof = element('details', undefined, 'cp-proof');
   proof.dataset.chatEvidence = '';
-  proof.append(
-    element('summary', tr('工具与 SQL', 'Tools and SQL') + ' · ' + turn.steps.length),
-  );
+  proof.append(element('summary', tr('工具与 SQL', 'Tools and SQL') + ' · ' + turn.steps.length));
   turn.steps.forEach((s, i) => {
     const r = turn.results.find((r) => r.toolId === s.toolId && r.summaryEn === s.summaryEn);
     const section = element('section');
@@ -163,16 +150,20 @@ function report(turn: Turn) {
   author.append(icon(sparkPath), turn.model ?? tr('内置 VKG 助手', 'Built-in VKG assistant'));
   article.append(author);
   const result = turn.results.at(-1);
-  if (turn.error) article.append(element('p', formatByokError(turn.error, currentLang()), 'cp-copy is-error'));
+  if (turn.error)
+    article.append(element('p', formatByokError(turn.error, currentLang()), 'cp-copy is-error'));
   else if (turn.reply) article.append(renderChatMarkdown(turn.reply, turn.citations, currentLang()));
   else if (result?.rca)
-    article.append(renderChatMarkdown(tr(result.summaryZh,result.summaryEn),turn.citations,currentLang()));
+    article.append(renderChatMarkdown(tr(result.summaryZh, result.summaryEn), turn.citations, currentLang()));
   else if (result)
     article.append(
       element(
         'p',
         result.proposal
-          ? tr(result.proposal.conforms ? 'SHACL 校验通过' : 'SHACL 拦截', result.proposal.conforms ? 'SHACL passed' : 'SHACL blocked')
+          ? tr(
+              result.proposal.conforms ? 'SHACL 校验通过' : 'SHACL 拦截',
+              result.proposal.conforms ? 'SHACL passed' : 'SHACL blocked',
+            )
           : tr(result.summaryZh, result.summaryEn),
         'cp-copy',
       ),
@@ -197,7 +188,7 @@ function report(turn: Turn) {
   const rows = (sql?.data.rows as Record<string, unknown>[] | undefined)?.slice(0, 6);
   if (rows?.length) article.append(dataTable(rows));
   if (turn.steps.length) article.append(evidence(turn));
-  const diagnosis = [...turn.results].reverse().find(r => r.rca)?.rca;
+  const diagnosis = [...turn.results].reverse().find((r) => r.rca)?.rca;
   if (diagnosis && !turn.error && !result?.proposal) {
     const story = diagnosis.story[currentLang()];
     if (turn.reply && !turn.reply.includes(story)) {
@@ -229,53 +220,107 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
   const stop = get('[data-chat-stop]');
   const starters = get('[data-chat-starters]');
   const progress = get('[data-chat-progress]');
-  const turns: Turn[] = [];
-  const cfg = loadByokConfig();
-  base.value = cfg.baseUrl;
-  model.value = cfg.model;
+  const session = new CopilotSession();
+  const { turns } = session;
+  const examples = get<HTMLButtonElement>('[data-chat-examples]');
+  const tray = get('[data-chat-tray]');
+  const modes = panel.querySelectorAll<HTMLButtonElement>('[data-chat-mode]');
+  const confirmation = get('[data-byok-confirmation]');
+  const modelStatus = get('[data-chat-model]');
   let connection: 'testing' | 'saved' | 'connected' | null = null;
   let failure = '';
   let running: AbortController | undefined;
   let testing: AbortController | undefined;
   let task = '';
   let generation = 0;
-  let historyStart = 0;
-  const config = () => ({ baseUrl: base.value.trim(), model: model.value.trim() });
+  let dirty = false;
+
+  const fillConfig = () => {
+    base.value = session.config.baseUrl;
+    model.value = session.config.model;
+    key.value = session.keyFor(base.value);
+    dirty = false;
+  };
+  fillConfig();
   const badge = () => {
-    const own = !!key.value.trim();
-    get('[data-chat-model]').textContent = own
-      ? (connection === 'connected' ? tr('已连接 · ', 'Connected · ') : '') + model.value
-      : tr('内置 VKG', 'Built-in VKG');
-    get('[data-chat-model]').classList.toggle('is-error', !!failure);
+    const external = session.mode === 'external';
+    const lang = currentLang();
+    const name = session.config.model;
+    modelStatus.textContent = external
+      ? (connection === 'connected' ? tr('已连接 · ', 'Connected · ') : '') + name
+      : session.configured
+        ? tCity(lang, 'chat.saved', { model: name })
+        : tCity(lang, 'chat.builtin');
+    modelStatus.title = modelStatus.textContent;
+    modelStatus.classList.toggle('is-error', external && !!failure);
+    for (const button of modes)
+      button.setAttribute('aria-pressed', String(button.dataset.chatMode === session.mode));
     status.classList.toggle('is-error', !!failure);
     status.textContent = failure
-      ? formatByokError(failure, currentLang())
+      ? formatByokError(failure, lang)
       : connection === 'testing'
         ? tr('正在连接…', 'Connecting…')
         : connection === 'connected'
-          ? tr('连接成功 · ', 'Connected · ') + model.value
+          ? tr('连接成功 · ', 'Connected · ') + name
           : connection === 'saved'
             ? tr('已记住地址和模型，密钥仅留在本页。', 'URL and model saved. Key stays in memory.')
             : '';
     get<HTMLButtonElement>('[data-byok-test]').disabled = !!testing;
   };
-  const inputChanged = () => {
+  const stopTest = () => {
     testing?.abort();
     testing = undefined;
+    if (connection === 'testing') connection = null;
+  };
+  const inputChanged = () => {
+    dirty = true;
+    stopTest();
+    confirmation.hidden = true;
     failure = '';
     connection = null;
-    historyStart = turns.length;
     badge();
   };
   for (const el of [base, model, key])
     el.addEventListener(
       'input',
       () => {
-        if (el === base) key.value = '';
+        // An unfinished gateway draft must never inherit another endpoint's key.
+        if (el === base) key.value = session.keyFor(base.value);
         inputChanged();
       },
       { signal },
     );
+
+  const applyConfig = (persist = false) => {
+    try {
+      session.configure({ baseUrl: base.value, model: model.value }, key.value, persist);
+      if (persist && connection !== 'connected') connection = 'saved';
+      failure = '';
+      fillConfig();
+      badge();
+      return true;
+    } catch (error) {
+      failure = String(error);
+      badge();
+      return false;
+    }
+  };
+  const closeSettings = () => {
+    stopTest();
+    // A complete form works without saving. Keep the previous usable pair
+    // when the user closes an unfinished edit.
+    if (dirty && key.value.trim()) applyConfig();
+    if (dirty && session.configured) fillConfig();
+    confirmation.hidden = true;
+    settings.open = false;
+    badge();
+  };
+  const showExamples = (show: boolean) => {
+    session.examplesOpen = show;
+    tray.hidden = !show;
+    examples.setAttribute('aria-expanded', String(show));
+    if (show) tray.scrollTop = 0;
+  };
   const busy = () => {
     send.hidden = !!running;
     stop.hidden = !running;
@@ -283,7 +328,7 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     const desc = getToolDescriptor(task);
     progress.textContent = desc
       ? tr('正在' + desc.labelZh, desc.labelEn) + '…'
-      : key.value.trim()
+      : turns.at(-1)?.endpoint
         ? tr('正在等待模型回应…', 'Waiting for the model…')
         : tr('正在读取城市实况…', 'Reading city data…');
     panel.querySelectorAll<HTMLButtonElement>('[data-prompt-chip]').forEach((b) => (b.disabled = !!running));
@@ -293,17 +338,19 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     const index = selected
       ? Array.from(output.querySelectorAll('[data-decision]')).indexOf(selected.parentElement!)
       : -1;
-    const opened = [...output.querySelectorAll<HTMLDetailsElement>('[data-chat-evidence]')].map((d) => d.open);
+    const opened = [...output.querySelectorAll<HTMLDetailsElement>('[data-chat-evidence]')].map(
+      (d) => d.open,
+    );
     const y = thread.scrollTop;
     output.replaceChildren(...turns.flatMap(report));
     output
       .querySelectorAll<HTMLDetailsElement>('[data-chat-evidence]')
       .forEach((d, i) => (d.open = !!opened[i]));
     if (selected && index >= 0) output.querySelectorAll('[data-decision]')[index]?.append(selected);
-    get('[data-chat-intro]').hidden = !!turns.length || !!running;
+    thread.hidden = !turns.length;
+    get('[data-chat-intro]').hidden = !!turns.length;
     starters.replaceChildren(...suggestions());
-    starters.hidden = !!turns.length || !!running;
-    get('[data-chat-examples]').hidden = !turns.length;
+    showExamples(session.examplesOpen);
     thread.scrollTop = y;
     badge();
     busy();
@@ -319,49 +366,31 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
       (window.innerWidth > 1080 ? stage : panel).scrollIntoView({ block: 'center', behavior: 'instant' });
       editor.focus({ preventScroll: true });
     } else {
-      settings.open = false;
+      closeSettings();
       running?.abort();
-      if (testing) inputChanged();
       host.close();
     }
   };
-  const clear = async () => {
+  const clear = async (discardDraft = false) => {
+    if (discardDraft) editor.value = '';
     generation++;
     running?.abort();
-    turns.length = historyStart = 0;
-    editor.value = '';
+    session.clearChat();
     await host.clear();
     refresh();
   };
   const submit = async (starter?: number) => {
-    const question = starter === undefined ? editor.value.trim() : tr(prompts[starter][0], prompts[starter][1]);
-    if (!question || running || send.disabled) return;
+    if ((starter === undefined && !editor.value.trim()) || running || send.disabled) return;
+    if (settings.open && dirty && !applyConfig()) return;
     await host.lock(async () => {
       const token = generation;
       const control = new AbortController();
       running = control;
       task = '';
       const ctx = host.context();
-      const external = !!key.value.trim();
-      const turn: Turn = {
-        question,
-        starter,
-        citations: new Map(),
-        results: [],
-        steps: [],
-        ...(external ? { model: model.value, endpoint: base.value } : {}),
-      };
-      const previous = turns.at(-1)?.results.at(-1)?.chips?.[0]?.key;
-      const history = turns
-        .slice(historyStart)
-        .filter((t) => t.reply && t.endpoint === base.value && t.model === model.value)
-        .flatMap((t) => [
-          { role: 'user' as const, content: t.question },
-          { role: 'assistant' as const, content: t.reply! },
-        ]);
-      turns.push(turn);
-      settings.open = false;
-      editor.value = '';
+      const { turn, run } = session.start(editor.value, starter, currentLang());
+      closeSettings();
+      if (starter === undefined) editor.value = '';
       refresh();
       thread.scrollTop = thread.scrollHeight;
       host.startTurn();
@@ -384,15 +413,10 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
       };
       let proposal: ActionProposal | undefined;
       try {
-        if (external) {
-          const res = await runByokAgentTurn({
-            prompt: question,
-            apiKey: key.value.trim(),
-            config: config(),
-            history,
-            ctx,
-            lang: currentLang(),
-          });
+        if (!turn.endpoint) await new Promise((resolve) => requestAnimationFrame(resolve));
+        control.signal.throwIfAborted();
+        const res = await run(ctx);
+        if ('ok' in res) {
           turn.steps = res.steps;
           proposal = res.proposal ?? undefined;
           if (res.ok && res.replyText) {
@@ -407,12 +431,14 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
           if (!res.ok) turn.error = res.errorMessage;
           else if (turn.endpoint === base.value && turn.model === model.value) connection = 'connected';
         } else {
-          // Yield a paint for local SQL work, even when data is already cached.
-          await new Promise((resolve) => requestAnimationFrame(resolve));
-          const result = await runBuiltin(question, ctx, previous);
-          if ('rca' in result && result.rca)
-            turn.citations = await resolveWikiCitations(ctx.pg,ctx.activeVersion,ctx.detail,result.impactedEntities);
-          proposal = result.proposal ?? undefined;
+          if ('rca' in res && res.rca)
+            turn.citations = await resolveWikiCitations(
+              ctx.pg,
+              ctx.activeVersion,
+              ctx.detail,
+              res.impactedEntities,
+            );
+          proposal = res.proposal ?? undefined;
         }
         if (control.signal.aborted) throw Error('Cancelled');
       } catch (e) {
@@ -439,7 +465,13 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
         const inset = parseFloat(getComputedStyle(thread).paddingTop);
         thread.scrollTop += latest.getBoundingClientRect().top - thread.getBoundingClientRect().top - inset;
       }
-      if (turn.error && external && turn.error !== 'Cancelled') {
+      if (
+        turn.error &&
+        turn.endpoint &&
+        turn.error !== 'Cancelled' &&
+        turn.endpoint === session.config.baseUrl &&
+        turn.model === session.config.model
+      ) {
         failure = turn.error;
         connection = null;
         badge();
@@ -453,30 +485,48 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     connection = 'testing';
     failure = '';
     badge();
-    const result = await testByokConnection({ ...config(), apiKey: key.value, signal: control.signal });
+    const result = await testByokConnection({
+      baseUrl: base.value,
+      model: model.value,
+      apiKey: key.value,
+      signal: control.signal,
+    });
     if (control.signal.aborted) return;
     testing = undefined;
+    if (result.ok) {
+      applyConfig();
+      session.select('external');
+    }
     connection = result.ok ? 'connected' : null;
     failure = result.ok ? '' : result.message;
     badge();
   };
   const shortcut = get('[data-copilot-launch]');
-  settings.addEventListener('toggle', () => {
-    shortcut.setAttribute('aria-expanded', String(settings.open));
-  }, { signal });
+  settings.addEventListener(
+    'toggle',
+    () => {
+      shortcut.setAttribute('aria-expanded', String(settings.open));
+      if (!settings.open) closeSettings();
+    },
+    { signal },
+  );
   for (const b of document.querySelectorAll('[data-copilot-launch]'))
-    b.addEventListener('click', () => {
-      const configure = b === shortcut;
-      if (configure && settings.open) {
-        settings.open = false;
-        return;
-      }
-      open(panel.hidden || configure);
-      if (configure) {
-        settings.open = true;
-        base.focus({ preventScroll: true });
-      }
-    }, { signal });
+    b.addEventListener(
+      'click',
+      () => {
+        const configure = b === shortcut;
+        if (configure && settings.open) {
+          closeSettings();
+          return;
+        }
+        open(panel.hidden || configure);
+        if (configure) {
+          settings.open = true;
+          base.focus({ preventScroll: true });
+        }
+      },
+      { signal },
+    );
   panel.addEventListener(
     'click',
     (e) => {
@@ -487,33 +537,42 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
       else if ('chatClear' in d) void clear();
       else if ('chatStop' in d) running?.abort();
       else if ('chatExamples' in d) {
-        starters.hidden = !starters.hidden;
-        thread.scrollTop = thread.scrollHeight;
+        closeSettings();
+        showExamples(!session.examplesOpen);
       } else if ('promptChip' in d) void submit(Number(d.promptChip));
       else if ('byokSend' in d) void submit();
       else if ('byokTest' in d) void test();
-      else if ('byokClose' in d) settings.open = false;
-      else if ('chatBuiltin' in d) {
-        key.value = '';
-        inputChanged();
-        settings.open = false;
-      } else if ('byokSave' in d) {
-        try {
-          validateByokBaseUrl(base.value);
-          if (!model.value.trim()) throw Error('Missing credentials');
-          saveByokConfig(config());
-          connection = connection === 'connected' ? connection : 'saved';
-          failure = '';
-        } catch (error) {
-          failure = String(error);
+      else if ('byokClose' in d) closeSettings();
+      else if ('chatBuiltin' in d || d.chatMode) {
+        closeSettings();
+        if (!session.select(d.chatMode === 'external' ? 'external' : 'builtin')) {
+          settings.open = true;
+          key.focus({ preventScroll: true });
         }
+        badge();
+      } else if ('byokSave' in d) {
+        stopTest();
+        applyConfig(true);
+      } else if ('byokForget' in d) {
+        confirmation.hidden = false;
+        confirmation.scrollIntoView({ block: 'nearest' });
+        get('[data-byok-cancel]').focus({ preventScroll: true });
+      } else if ('byokCancel' in d) confirmation.hidden = true;
+      else if ('byokConfirm' in d && !confirmation.hidden) {
+        stopTest();
+        if (turns.at(-1)?.endpoint) running?.abort();
+        session.forget();
+        connection = null;
+        failure = '';
+        confirmation.hidden = true;
+        fillConfig();
         badge();
       } else if (d.preset) {
         const preset = presets[d.preset];
         base.value = preset[0];
         base.placeholder = d.preset === 'gateway' ? 'http://<LAN IP>:<port>/v1' : preset[0];
         model.value = preset[1];
-        key.value = '';
+        key.value = session.keyFor(base.value);
         inputChanged();
         (base.value ? key : base).focus();
       } else if (d.chatEntity) host.focus(d.chatEntity);
@@ -536,6 +595,7 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     () => {
       running?.abort();
       testing?.abort();
+      session.dispose();
       key.value = '';
     },
     { once: true },

@@ -2901,6 +2901,233 @@ async function verifyCityByokIsolated(browser, baseUrl, screenshotsDir) {
   }
 }
 
+async function verifyCityCopilotModes(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({ viewport: { width: 1600, height: 930 } });
+  const endpoint = 'https://mock-byok.test/v1';
+  const model = 'city-demo-mini';
+  const secret = 'ephemeral-city-test';
+  const calls = [],
+    errors = [];
+  const check = (ok, message) => {
+    if (!ok) throw Error('Copilot: ' + message);
+  };
+  const panel = page.locator('[data-copilot]');
+  const click = (s) => page.locator(s).first().click({ timeout: 18000 });
+  const toggle = '[data-chat-examples]';
+  const config = '[data-byok-config-btn]';
+  const local = '[data-chat-mode=builtin]';
+  const external = '[data-chat-mode=external]';
+  const inspectConfig = async () => {
+    check((await panel.locator('[data-byok-baseurl]').inputValue()) === endpoint, 'provider URL changed');
+    check((await panel.locator('[data-byok-model]').inputValue()) === model, 'model changed');
+    check((await panel.locator('[data-byok-apikey]').inputValue()) === secret, 'key changed');
+    check(
+      await page.evaluate(
+        (key) =>
+          ![localStorage, sessionStorage].some((storage) =>
+            JSON.stringify(Object.entries(storage)).includes(key),
+          ),
+        secret,
+      ),
+      'secret in browser storage',
+    );
+  };
+  const ask = async (input) => {
+    const before = await panel.locator('.cp-answer').count();
+    if (typeof input === 'number') await click('[data-prompt-chip="' + input + '"]');
+    else {
+      await panel.locator('[data-byok-prompt]').fill(input);
+      await click('[data-byok-send]');
+    }
+    await page.waitForFunction(
+      (n) =>
+        document.querySelectorAll('.cp-answer').length === n + 1 &&
+        document.querySelector('[data-chat-progress]').hidden,
+      before,
+    );
+    check(!(await panel.locator('.cp-answer .is-error').count()), 'turn failed');
+    check(!(await panel.locator('[data-chat-tray]').isVisible()), 'examples stayed open on submission');
+  };
+  const layout = async () => {
+    const overflow = await panel.evaluate((el) => {
+      const nodes = el.querySelectorAll(
+        '.cp-controls, .cp-title, [data-chat-tray], [data-prompt-chip], details[open] .byok-dialog-form, .cp-editor',
+      );
+      return [el, ...nodes]
+        .filter((box) => box.scrollWidth > box.clientWidth + 1)
+        .map((box) => [box.className || box.dataset.promptChip, box.scrollWidth, box.clientWidth]);
+    });
+    check(
+      !overflow.length,
+      'panel overflow at ' + page.viewportSize().width + ' ' + JSON.stringify(overflow),
+    );
+  };
+  const shot = async (id) => {
+    await layout();
+    const tray = panel.locator('[data-chat-tray]');
+    if (await tray.isVisible())
+      check(
+        await tray.evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+        'examples clipped on desktop',
+      );
+    if (!screenshotsDir) return;
+    await page.mouse.move(4, 4);
+    await page
+      .locator('[data-city-stage]')
+      .evaluate((el) =>
+        window.scrollTo({ top: scrollY + el.getBoundingClientRect().top - 82, behavior: 'instant' }),
+      );
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    });
+    fs.mkdirSync(screenshotsDir, { recursive: true });
+    await page.screenshot({ path: path.join(screenshotsDir, id + '.png') });
+  };
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route(endpoint + '/**', async (route) => {
+    const req = route.request();
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': 'Content-Type, Authorization',
+      'access-control-allow-methods': 'POST, OPTIONS',
+    };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const body = req.postDataJSON();
+    if (body.model !== model || req.headers().authorization !== 'Bearer ' + secret)
+      errors.push('provider authentication mismatch');
+    const question = body.messages.at(-1).content;
+    calls.push(body.messages);
+    const content =
+      question === 'ping'
+        ? 'OK'
+        : CJK_REGEX.test(question)
+          ? '**市立医院西侧通道开放。**\n\n[[emergency:AMB-01]] 目前待命，[[pump:PUMP-01]] 的运行功率为 25%。'
+          : '**Hospital access is open.**\n\n[[emergency:AMB-01]] is on standby. The west underpass pump [[pump:PUMP-01]] is at 25% power.';
+    await route.fulfill({ headers, json: { choices: [{ message: { content } }] } });
+  });
+  try {
+    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page
+      .locator('[data-city-stage]')
+      .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__.ready, null, {
+      timeout: 90000,
+    });
+    await page.evaluate(() => {
+      window.__CITY_DEBUG__.endTour();
+      window.__CITY_DEBUG__.setPlaying(false);
+    });
+    await click('header [data-copilot-launch]');
+    check(
+      (await page.locator(toggle).isVisible()) && (await panel.locator('[data-chat-tray]').isVisible()),
+      'examples missing from empty chat',
+    );
+    await click(toggle);
+    await click(config);
+    await panel.locator('[data-byok-baseurl]').fill(endpoint);
+    await panel.locator('[data-byok-model]').fill(model);
+    await panel.locator('[data-byok-apikey]').fill(secret);
+    await click('[data-byok-test]');
+    await panel.locator('[data-byok-status]').filter({ hasText: '连接成功' }).waitFor();
+    await click('[data-byok-save]');
+    await click('[data-byok-close]');
+    await ask('医院西侧急救通道现在可以通行吗？');
+    check(calls.length === 2, 'first external question was not sent');
+    const history = await panel.locator('[data-chat-output]').innerText();
+    await click(toggle);
+    check(
+      (await panel.locator('[data-chat-tray]').isVisible()) &&
+        (await panel.locator('[data-chat-output]').innerText()) === history,
+      'opening examples changed the thread',
+    );
+    await shot('01-copilot-examples-with-history-zh');
+    const input = panel.locator('[data-byok-prompt]');
+    await input.fill('稍后再问');
+    await click(local);
+    check(
+      (await panel.locator('[data-chat-model]').innerText()).includes(model),
+      'saved model is not indicated',
+    );
+    await ask(5);
+    await panel.locator('.cp-answer').last().locator('[data-rca-playbook]').first().waitFor();
+    check(calls.length === 2, 'built-in question made a model request');
+    check((await panel.locator('.cp-answer').count()) === 2, 'built-in mode removed earlier answer');
+    check((await input.inputValue()) === '稍后再问', 'example overwrote a draft');
+    await input.fill('');
+    await shot('02-copilot-builtin-mode-saved-byok-zh');
+    await click(config);
+    await inspectConfig();
+    await click('[data-byok-close]');
+    await click('[data-chat-clear]');
+    check((await panel.locator('.cp-answer').count()) === 0, 'chat not cleared');
+    check((await page.locator(local).getAttribute('aria-pressed')) === 'true', 'clear changed mode');
+    await click(config);
+    await inspectConfig();
+    await click('[data-preset=deepseek]');
+    check(!(await panel.locator('[data-byok-apikey]').inputValue()), 'preset inherited another provider key');
+    await click('[data-byok-close]');
+    await click('[data-chat-close]');
+    await click('label.source:has([data-source=hr])');
+    await click('label.source:has([data-source=hr])');
+    await click('[data-workbench-tab=agent]');
+    await click('[data-workbench-panel=agent] [data-copilot-launch]');
+    await inspectConfig();
+    await click('[data-chat-builtin]');
+    await click('[data-workbench-tab=queries]');
+    await click('header [data-lang-toggle]');
+    await click('[data-theme-toggle]');
+    await click(external);
+    await ask('Is the hospital entrance open?');
+    check(calls.length === 3 && calls.at(-1).length === 2, 'one-click return or history isolation failed');
+    await click(toggle);
+    assertNoCjk('Copilot mode switch', await panel.innerText());
+    await shot('03-copilot-switcher-dark-en');
+    await ask(0);
+    check(
+      calls.length === 4 && calls.at(-1).at(-1).content.includes('Evening traffic'),
+      'external example was not sent',
+    );
+    await click('[data-chat-clear]');
+    await page.waitForFunction(() => document.querySelectorAll('.cp-answer').length === 0);
+    check(
+      (await page.locator(external).getAttribute('aria-pressed')) === 'true',
+      'clear disconnected external model',
+    );
+    await inspectConfig();
+    await click(local);
+    await ask(8);
+    check(
+      (await panel.locator('.cp-table tbody tr').count()) === 3 && calls.length === 4,
+      'read-only example',
+    );
+    await click(toggle);
+    await page.setViewportSize({ width: 360, height: 820 });
+    await layout();
+    await click(config);
+    await inspectConfig();
+    await layout();
+    await click('[data-byok-forget]');
+    await click('[data-byok-cancel]');
+    await inspectConfig();
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
+    await click('header [data-copilot-launch]');
+    await click(config);
+    check(!(await panel.locator('[data-byok-apikey]').inputValue()), 'key survived reload');
+    check((await panel.locator('[data-byok-model]').inputValue()) === model, 'model lost on reload');
+    await click('[data-byok-forget]');
+    await click('[data-byok-confirm]');
+    check(
+      await page.evaluate(() => !localStorage.getItem('vkg-city-byok-config')),
+      'explicit removal failed',
+    );
+    check(!errors.length, errors.join(', '));
+    console.log('[verify-browser] Copilot modes, examples, credential retention, reset and reload passed');
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyCityRca(browser, baseUrl, screenshotsDir) {
   const desktop = { width: 1600, height: 1080 };
   const page = await browser.newPage({ viewport: desktop });
@@ -3253,6 +3480,15 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-modes-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityCopilotModes(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-rca-only')) {
       const browser = await launchBrowser();
       try {
@@ -3276,6 +3512,7 @@ async function main() {
       try {
         await verifyCityByokIsolated(browser, baseUrl, screenshotsDir);
         await verifyCityMarkdown(browser, baseUrl, screenshotsDir);
+        await verifyCityCopilotModes(browser, baseUrl, screenshotsDir);
       } finally {
         await browser.close();
       }
@@ -3343,6 +3580,7 @@ async function main() {
       const browser = await launchBrowser();
       try {
         await verifyCityMarkdown(browser, baseUrl, screenshotsDir);
+        await verifyCityCopilotModes(browser, baseUrl, screenshotsDir);
         await verifyCityByokIsolated(browser, baseUrl);
       } finally {
         await browser.close();

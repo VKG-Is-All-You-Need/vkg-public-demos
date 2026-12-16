@@ -18,6 +18,8 @@ import { resolveWikiCitations } from '../engine/cityWiki';
 import { cityPrompt, toolMessage } from '../engine/modelContext';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
 import { renderWikiDossierHtml } from '../city/wikiView';
+import { CopilotSession } from '../city/copilotSession';
+import { renderCityPage } from '../appTemplate';
 import { runBuiltin, prompts } from '../engine/builtinAssistant';
 import { formatByokError } from '../i18n/domain';
 import type { SceneCommand } from '../engine/exploration';
@@ -168,7 +170,7 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     const outputs: ToolInvocationResult[] = [];
     ctx.onResult = r => outputs.push(r);
     const starterTools = ['get_traffic_overview', 'trace_person_day', 'query_venue_footfall_or_attendance',
-      'query_city_environment', 'adjust_signal_timing', 'run_root_cause_analysis', 'run_root_cause_analysis', 'run_root_cause_analysis'];
+      'query_city_environment', 'adjust_signal_timing', 'run_root_cause_analysis', 'run_root_cause_analysis', 'run_root_cause_analysis', 'query_city_sql'];
     for (const [index, pair] of prompts.entries()) for (const q of pair) {
       await runBuiltin(q, ctx);
       expect(outputs.at(-1)?.toolId).toBe(starterTools[index]);
@@ -180,6 +182,96 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     expect(outputs.at(-1)?.proposal?.conforms).toBe(false);
     expect(engine.getStateRevision()).toBe(rev);
   },30_000);
+
+  it('keeps the provider in memory while browsing examples, switching modes and clearing turns', async () => {
+    const storage = installMemoryStorage();
+    const session = new CopilotSession();
+    const ctx = engine.createToolContext({ simTime: at(0, 8, 30), sources: fullSources, detail: true });
+    const config = { baseUrl: 'https://example.org/v1', model: 'mock-city' };
+    const key = 'ephemeral-test-key';
+    const requests: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url, init) => {
+        expect(url).toBe(config.baseUrl + '/chat/completions');
+        expect(init.headers.Authorization).toBe('Bearer ' + key);
+        const { model, messages } = JSON.parse(init.body);
+        expect(model).toBe(config.model);
+        requests.push(messages.at(-1).content);
+        return Response.json({ choices: [{ message: { content: 'From external model' } }] });
+      }),
+    );
+    try {
+      expect(session.select('external')).toBe(false);
+      session.configure(config, key, true);
+      expect(session.mode).toBe('external');
+      const first = session.start('First question', undefined, 'en');
+      const response = await first.run(ctx);
+      expect(response).toMatchObject({ ok: true, replyText: 'From external model' });
+      if ('replyText' in response) first.turn.reply = response.replyText;
+      session.examplesOpen = true;
+      expect(session.turns).toEqual([first.turn]);
+      session.select('builtin');
+      const example = session.start('', 5, 'zh');
+      expect(session.examplesOpen).toBe(false);
+      expect(session.turns[0]).toBe(first.turn);
+      expect(await example.run(ctx)).toMatchObject({ toolId: 'run_root_cause_analysis' });
+      const sql = session.start('', prompts.length - 1, 'en');
+      const result = await sql.run(ctx);
+      expect(result).toMatchObject({ toolId: 'query_city_sql' });
+      if ('data' in result) {
+        expect(result.data.columns).toEqual(['id', 'name', 'status']);
+        expect(result.data.rows).toHaveLength(3);
+      }
+      expect(requests).toEqual(['First question']);
+      expect(session.keyFor('https://other.example.org/v1')).toBe('');
+      expect(session.keyFor(config.baseUrl)).toBe(key);
+      session.clearChat();
+      expect(session.turns).toHaveLength(0);
+      expect(session.mode).toBe('builtin');
+      expect(session.config).toEqual(config);
+      expect(session.keyFor(config.baseUrl)).toBe(key);
+      expect(session.select('external')).toBe(true);
+      const next = session.start('', 0, 'en');
+      expect(await next.run(ctx)).toMatchObject({ ok: true });
+      expect(requests).toEqual(['First question', prompts[0][1]]);
+      expect(JSON.stringify(session.turns)).not.toContain(key);
+      expect([...storage.local.entries()]).toEqual([[BYOK_CONFIG_STORAGE_KEY, JSON.stringify(config)]]);
+      expect(storage.session.size).toBe(0);
+      session.clearChat();
+      expect(session.mode).toBe('external');
+      expect(session.keyFor(config.baseUrl)).toBe(key);
+      session.dispose();
+      const fresh = new CopilotSession();
+      expect(fresh.config).toEqual(config);
+      expect(fresh.configured).toBe(false);
+      fresh.configure(config, key);
+      fresh.forget();
+      expect(storage.local.size).toBe(0);
+      expect(fresh.configured).toBe(false);
+      expect(fresh.mode).toBe('builtin');
+    } finally {
+      session.dispose();
+      vi.unstubAllGlobals();
+    }
+  }, 20000);
+
+  it('renders bilingual mode, example and removal controls and routes the Monday trace', async () => {
+    for (const lang of ['zh', 'en'] as const) {
+      setLang(lang);
+      const html = renderCityPage(lang).split('<aside class="copilot"')[1].split('</aside>')[0];
+      expect(html).toContain(lang === 'en' ? 'Clear chat' : '清空对话');
+      expect(html).toContain(lang === 'en' ? 'External API' : '外接模型');
+      expect(html).toContain(lang === 'en' ? 'Built-in' : '内置示例');
+      expect(html).toContain(lang === 'en' ? 'Examples' : '示例问题');
+      expect(html).toContain(lang === 'en' ? 'Clear saved config' : '清除密钥与配置');
+      if (lang === 'en') expect(html + prompts.map((p) => p[1]).join(' ')).not.toMatch(/[一-鿿]/);
+      const ctx = engine.createToolContext({ simTime: at(3, 12), sources: fullSources, detail: true });
+      const trace = await runBuiltin(prompts[1][lang === 'zh' ? 0 : 1], ctx);
+      expect(trace).toMatchObject({ toolId: 'trace_person_day' });
+      if ('rows' in trace) expect(trace.rows?.[0].time).toBeLessThan(86400);
+    }
+  });
 
   it('validates private gateways, gives actionable diagnostics, and sends multi-turn context', async () => {
     for (const host of ['localhost','127.0.0.1',[10,1,2,3].join('.'),[192,168,1,4].join('.'),[172,31,8,2].join('.')]) {

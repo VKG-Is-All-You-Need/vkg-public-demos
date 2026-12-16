@@ -84,6 +84,15 @@ export function saveByokConfig(config: ByokConfig): void {
   }
 }
 
+export function forgetByokConfig(): void {
+  clearByokApiKey();
+  try {
+    localStorage.removeItem(BYOK_CONFIG_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable. The in-memory secret is still removed.
+  }
+}
+
 export function validateByokBaseUrl(
   rawUrl: string,
   options: { allowLocalhostHttp?: boolean; pageProtocol?: string } = {},

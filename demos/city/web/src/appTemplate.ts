@@ -422,19 +422,39 @@ export function renderCityPage(lang: Locale): string {
                         <button type="button" class="is-primary" data-byok-save data-i18n="ui.byokSave">${escapeHtml(tCity(lang, 'ui.byokSave'))}</button>
                         <button type="button" data-byok-close data-i18n="ui.byokClose">${escapeHtml(tCity(lang, 'ui.byokClose'))}</button>
                       </div>
-                      <button type="button" class="cp-local" data-chat-builtin data-i18n="chat.builtin">${escapeHtml(tCity(lang,'chat.builtin'))}</button>
+                      <div class="cp-config-options">
+                        <button type="button" class="cp-local" data-chat-builtin data-i18n="chat.pause">${escapeHtml(tCity(lang,'chat.pause'))}</button>
+                        <button type="button" data-byok-forget data-i18n="chat.forget">${escapeHtml(tCity(lang,'chat.forget'))}</button>
+                      </div>
+                      <div class="cp-remove" data-byok-confirmation hidden>
+                        <p data-i18n="chat.forgetHint">${escapeHtml(tCity(lang,'chat.forgetHint'))}</p>
+                        <button type="button" data-byok-cancel data-i18n="chat.cancel">${escapeHtml(tCity(lang,'chat.cancel'))}</button>
+                        <button type="button" data-byok-confirm data-i18n="chat.confirmForget">${escapeHtml(tCity(lang,'chat.confirmForget'))}</button>
+                      </div>
                     </div>
                 </details>
                 <button type="button" data-chat-clear data-i18n="chat.clear">${escapeHtml(tCity(lang,'chat.clear'))}</button>
                 <button type="button" data-chat-close data-i18n-aria="chat.close" aria-label="${escapeHtml(tCity(lang,'chat.close'))}">×</button>
               </div>
-              <div class="cp-thread" data-chat-thread>
-                <div class="cp-intro" data-chat-intro>
-                  <h3 data-i18n="chat.ask">${escapeHtml(tCity(lang,'chat.ask'))}</h3>
+              <div class="cp-controls">
+                <div class="cp-modes" role="group" data-i18n-aria="chat.mode" aria-label="${escapeHtml(tCity(lang,'chat.mode'))}">
+                  <button type="button" data-chat-mode="builtin" aria-pressed="true" data-i18n="chat.builtin">${escapeHtml(tCity(lang,'chat.builtin'))}</button>
+                  <button type="button" data-chat-mode="external" aria-pressed="false" data-i18n="chat.external">${escapeHtml(tCity(lang,'chat.external'))}</button>
                 </div>
-                <div data-chat-output aria-live="polite"></div>
-                <div data-chat-progress role="status" hidden></div>
-                <div data-chat-starters></div>
+                <button type="button" data-chat-examples aria-controls="city-examples" aria-expanded="true">
+                  <span data-i18n="chat.examples">${escapeHtml(tCity(lang,'chat.examples'))}</span>
+                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </button>
+              </div>
+              <div class="cp-body">
+                <div class="cp-thread" data-chat-thread>
+                  <div data-chat-output aria-live="polite"></div>
+                  <div data-chat-progress role="status" hidden></div>
+                </div>
+                <div id="city-examples" class="cp-tray" data-chat-tray>
+                  <h3 data-chat-intro data-i18n="chat.ask">${escapeHtml(tCity(lang,'chat.ask'))}</h3>
+                  <div data-chat-starters></div>
+                </div>
               </div>
               <div class="cp-compose">
                 <div class="cp-editor">
@@ -447,7 +467,6 @@ export function renderCityPage(lang: Locale): string {
                   <span data-i18n="chat.init" data-chat-loading>${escapeHtml(tCity(lang,'chat.init'))}</span>
                   <span data-i18n="chat.safe" data-chat-safe hidden>${escapeHtml(tCity(lang,'chat.safe'))}</span>
                   <span data-i18n="chat.privacy" data-chat-privacy hidden>${escapeHtml(tCity(lang,'chat.privacy'))}</span>
-                  <button type="button" hidden data-chat-examples data-i18n="chat.examples">${escapeHtml(tCity(lang,'chat.examples'))}</button>
                 </div>
               </div>
             </aside>

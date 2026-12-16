@@ -66,11 +66,15 @@ Run `npm run verify:browser -- --city-rca-only` after `npm run build:site` to ex
 
 点击顶栏「城市助手」。不填密钥时，内置助手按常用意图调用城市工具。可问“交通拥堵情况”“林晓的一天”“星河科技在岗人数”“周二 17:00”，也可输入融合查询编号、对象编号或只读 SQL。点击时间回到相应时刻，点击对象打开百科。清空对话会取消待审批的聊天方案，不会删除已提交的审计记录。
 
-在「模型接口」中填写兼容 OpenAI 工具调用的地址、模型和密钥。填写后即可发送，保存只记住地址和模型。切换地址会清空密钥。外接服务会收到对话和工具返回的模拟数据，请选择可信服务。HTTPS 页面要求 HTTPS 接口。HTTP 预览页还支持本机与私有 IPv4 网关。服务需允许浏览器跨域访问。聚合模式不提供个人行程，切换隐私模式会清空对话。
+随时展开「示例问题」即可查看并运行示例，无需清空对话。选择「内置示例」会在浏览器中运行问题，不调用外接服务。「外接模型」可一键恢复本页的连接，内置示例的问答不会加入模型的对话历史。
+
+在「模型接口」中填写兼容 OpenAI 工具调用的地址、模型和密钥。保存只记住地址和模型。清空对话、切换模式和关闭面板均会保留本页密钥。刷新页面后需重新输入密钥。编辑其他服务地址时不会带入旧密钥；在「模型接口」中确认「清除密钥与配置」可删除密钥及已保存的地址和模型。外接服务会收到对话和工具返回的模拟数据，请选择可信服务。HTTPS 页面要求 HTTPS 接口。HTTP 预览页还支持本机与私有 IPv4 网关。服务需允许浏览器跨域访问。聚合模式不提供个人行程，切换隐私模式会清空对话。
 
 Open **City Copilot** in the header. The built-in assistant uses deterministic intent matching and the same live tools as a connected model. Try **Trace Lin Xiao’s day**, **Tuesday 17:00**, **queues**, **open building:10** or a SQL query. Select a timestamp to move the clock or an entity to open its Wiki. A proposal requires explicit approval. Clearing the chat discards pending chat proposals and keeps committed audit history.
 
-Use **Model API** for OpenAI-compatible tool calling. Sending uses the current fields. Only the URL and model can be saved, and switching endpoints clears the key. Choose a trusted provider because messages and simulated tool results are sent to it. Use HTTPS. An HTTP preview also allows loopback and private IPv4 gateways. The endpoint must support browser CORS. Switching privacy modes clears the conversation.
+Open **Examples** at any point to run a prompt in the selected mode. **Built-in** runs locally and keeps its messages out of external model history. **External API** resumes the configured provider in one click.
+
+Use **Model API** for OpenAI-compatible tool calling. Only the URL and model can be saved. Clearing the chat, closing the panel and switching modes keep the key in memory until reload. Editing another provider’s address leaves its key field empty. Confirm **Clear saved config** inside Model API to remove the key, URL and model. Choose a trusted provider because messages and simulated tool results are sent to it. Use HTTPS. An HTTP preview also allows loopback and private IPv4 gateways. The endpoint must support browser CORS. Switching privacy modes clears the conversation.
 
 SQL runs in a read-only transaction under a restricted role with a 50-row limit. Use schema-qualified table names, a single SELECT or WITH … SELECT and common analytical functions. Comments, recursive queries, unapproved functions, personal tables in aggregate mode and raw action or audit payloads are excluded. Day-specific visit records are hydrated as you explore the timeline.
 
