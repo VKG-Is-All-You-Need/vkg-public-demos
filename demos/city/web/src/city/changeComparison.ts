@@ -71,11 +71,11 @@ function metric(
 }
 
 function blocked(proposed: string, actual: string, logged: boolean) {
-  const box = card('blocked', tr('拟议改动 vs 实际状态 · 已安全拦截', 'Proposed vs Actual · Blocked'));
+  const box = card('blocked', tr('方案已拦截', 'Change blocked'));
   const grid = el('div', undefined, 'change-contrast');
   for (const [label, detail] of [
-    [tr('拟议改动 · 未生效', 'Proposed · Not applied'), proposed],
-    [tr('实际状态 · 零变更', 'Actual · Unchanged'), actual],
+    [tr('申请改为', 'Proposed'), proposed],
+    [tr('现场不变', 'Unchanged'), actual],
   ]) {
     const side = el('div');
     side.append(el('b', label), el('span', detail));
@@ -83,7 +83,7 @@ function blocked(proposed: string, actual: string, logged: boolean) {
   }
   if (logged)
     grid.lastElementChild!.append(
-      el('small', tr('0 条业务数据被修改 · 拦截已留痕', '0 records changed · Block logged')),
+      el('small', tr('已记录拦截原因，业务数据未改动', 'Block logged. No records changed.')),
     );
   box.append(grid);
   return box;
@@ -92,7 +92,7 @@ function blocked(proposed: string, actual: string, logged: boolean) {
 export function viewerComparison(proposed: string) {
   return blocked(
     proposed,
-    tr('普通访客只读，原有设置保留。', 'Viewer access is read-only. Current settings stay in place.'),
+    tr('普通访客只能查看。', 'Viewers have read-only access.'),
     false,
   );
 }
@@ -134,14 +134,14 @@ export function actionComparison(p: Candidate, execution?: ActionExecutionResult
         !!audit,
       );
     }
-    return blocked(tr(p.titleZh, p.titleEn), tr('原有设置保留', 'Settings preserved'), !!audit);
+    return blocked(tr(p.titleZh, p.titleEn), tr('保留原设置', 'Settings preserved'), !!audit);
   }
   const undo = execution?.status === 'rolled_back';
   const title = !execution
-    ? tr('预计效果 · 改前 → 改后', 'Expected effect · Before → After')
+    ? tr('预计变化', 'Expected changes')
     : undo
-      ? tr('改前 vs 改后 · 已无损复原', 'Before vs After · Restored')
-      : tr('改前 vs 改后 · 已生效', 'Before vs After · Applied');
+      ? tr('已撤回，恢复原设置', 'Previous settings restored')
+      : tr('调整前后', 'Applied changes');
   const revision =
     execution && tr('修订 ', 'Rev ') + `v${execution.stateRevision - 1} → v${execution.stateRevision}`;
   const box = card(execution ? (undo ? 'restored' : 'applied') : 'preview', title, revision);
@@ -160,7 +160,7 @@ export function actionComparison(p: Candidate, execution?: ActionExecutionResult
       const limit = after.etaTarget;
       metric(
         box,
-        tr('救护车预计到达', 'Ambulance ETA'),
+        tr('预计到院时间', 'Ambulance ETA'),
         before.eta,
         after.eta,
         minutes,
@@ -245,12 +245,12 @@ export function versionComparison({ before: a, after: b }: VersionChange) {
   const delta = b.sources - a.sources;
   const sign = delta > 0 ? '+' : '−';
   row(box, tr('接入数据源', 'Data sources'), String(a.sources), String(b.sources)).append(
-    el('small', sign + tr(' MQTT 防汛水位流 FS-01', ' FS-01 MQTT stream')),
+    el('small', sign + tr(' FS-01 水位读数（MQTT）', ' FS-01 MQTT stream')),
   );
   row(box, tr('动态本体类', 'Ontology classes'), String(a.classes), String(b.classes)).append(
     el('small', sign + tr(' 水位计、水位读数', ' Gauge and water reading')),
   );
-  row(box, tr('可用本体工具', 'Available tools'), String(a.tools), String(b.tools)).append(
+  row(box, tr('可用工具', 'Available tools'), String(a.tools), String(b.tools)).append(
     el('b', signed(b.tools - a.tools), 'change-delta'),
   );
   function diagnosis(s: Version) {
@@ -283,7 +283,7 @@ export function sourceComparison(base: RcaResult, current: RcaResult) {
     base.stateRevision !== current.stateRevision
   )
     return;
-  const box = card('sources', tr('关源前后对比', 'Source impact'));
+  const box = card('sources', tr('断开数据源前后', 'Effect of disconnecting sources'));
   const names = ids.map((id) => sourceCatalog[id].name).join(tr('、', ', '));
   const labels = new Set(
     current.evidence
@@ -292,11 +292,11 @@ export function sourceComparison(base: RcaResult, current: RcaResult) {
         e.branchId === 'exits' ? tr('星河科技离场记录', 'Starlight departures') : e.label[currentLang()],
       ),
   );
-  metric(box, tr('置信度', 'Confidence'), base.confidence.score, current.confidence.score, '%', 'points');
+  metric(box, tr('可靠度', 'Confidence'), base.confidence.score, current.confidence.score, '%', 'points');
   box.append(
     el(
       'div',
-      tr('完整接入（对照）', 'All sources') +
+      tr('全部接入时', 'All sources') +
         ' · ' +
         base.confidence.score +
         '%' +
@@ -305,7 +305,7 @@ export function sourceComparison(base: RcaResult, current: RcaResult) {
     el('div', tr('当前已断开', 'Offline') + ' · ' + names),
     el('div', tr('缺失', 'Missing') + ' · ' + [...labels].join(tr('、', ', '))),
   );
-  const restore = el('button', tr('恢复已断开数据源', 'Restore disconnected sources'));
+  const restore = el('button', tr('重新接入', 'Restore disconnected sources'));
   restore.type = 'button';
   restore.dataset.restoreSources = '';
   box.append(restore);

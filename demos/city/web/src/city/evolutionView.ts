@@ -33,7 +33,7 @@ function button(text: string, action: () => void, cls = '') {
   return b;
 }
 const category = (source: boolean) =>
-  source ? tr('接入新数据源', 'New data sources') : tr('响应新业务需求', 'New business needs');
+  source ? tr('新数据源', 'New data sources') : tr('新增查询与规则', 'Queries & rules');
 export function mountEvolution(root: HTMLElement, commands: Commands) {
   const modes = el('div', undefined, 'evolution-modes');
   const view = el('section', undefined, 'evolution-view');
@@ -133,7 +133,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
             'small',
             compact
               ? id === RED
-                ? tr('修订 2 条规则', '2 rule updates')
+                ? tr('调整 2 条规则', '2 rule updates')
                 : tr(
                     `+${p.addedClasses.length} 类 · +${p.addedEdges.length} 关系`,
                     `+${p.addedClasses.length} ${p.addedClasses.length === 1 ? 'class' : 'classes'} · +${p.addedEdges.length} links`,
@@ -153,12 +153,12 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
             b.setAttribute('role', 'switch');
             b.setAttribute('aria-checked', String(on));
             b.setAttribute('aria-label', copy.title);
-            b.title = on ? tr('卸载', 'Unload') : tr('应用', 'Apply');
+            b.title = on ? tr('停用', 'Disable') : tr('启用', 'Enable');
             b.dataset.togglePack = p.code;
             b.disabled = busy || !commands.engine();
             row.append(b);
           }
-        } else if (on) item.append(el('i', tr('已启用', 'Live')));
+        } else if (on) item.append(el('i', tr('已启用', 'Enabled')));
         part.append(row);
       }
       list.append(part);
@@ -178,8 +178,8 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     const lang = currentLang();
     const p = packs[selected],
       copy = p[lang];
-    const build = button(tr('五步搭建', '5-Step Build'), () => commands.navigate(false));
-    const evolve = button(tr('动态演进', 'Live Evolution'), () => commands.navigate(true));
+    const build = button(tr('五步搭建', 'Build in 5 steps'), () => commands.navigate(false));
+    const evolve = button(tr('动态演进', 'Live evolution'), () => commands.navigate(true));
     build.dataset.mode = 'build';
     evolve.dataset.mode = 'evolution';
     const enabled = root.dataset.mode === 'evolution';
@@ -188,7 +188,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     modes.replaceChildren(build, evolve);
     tools.replaceChildren(
       menu(true),
-      button(tr('看 2D 本体 Diff 图 ↗', 'View ontology diff ↗'), () => commands.navigate(true), 'ev-link'),
+      button(tr('查看变更图 ↗', 'View changes ↗'), () => commands.navigate(true), 'ev-link'),
     );
     if (receipt?.auditId)
       tools.append(
@@ -205,12 +205,12 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     const heading = el('header');
     heading.append(
       el('h2', tr('动态演进', 'Live evolution')),
-      el('small', tr(`已启用 ${active.length} / 4`, `${active.length} of 4 live`)),
+      el('small', tr(`已启用 ${active.length} / 4`, `${active.length} of 4 enabled`)),
     );
     sidebar.append(heading, menu(false));
     if (active.length) {
       const reset = button(
-        tr('重置回基线 v1.0', 'Reset to baseline v1.0'),
+        tr('恢复到 v1.0', 'Reset to v1.0'),
         () => void toggleApplyPack(),
         'ev-reset',
       );
@@ -221,14 +221,14 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     const intro = el('article');
     const actions = el('div', undefined, 'ev-actions');
     const apply = button(
-      busy ? tr('处理中…', 'Working…') : live ? tr('卸载此项', 'Unload') : tr('应用演进', 'Apply change'),
+      busy ? tr('处理中…', 'Working…') : live ? tr('停用', 'Disable') : tr('启用这项', 'Enable'),
       () => void toggleApplyPack(selected),
       live ? 'ev-unload' : 'ev-primary',
     );
     apply.dataset.applyPack = p.code;
     apply.disabled = busy || !db;
     const verify = button(
-      tr('立刻验证效果', 'Verify live effect'),
+      tr('查看现场效果', 'See it live'),
       () => void verifyLiveEffect(),
       live ? 'ev-primary' : '',
     );
@@ -256,9 +256,9 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       [tr('旧库改表', 'Existing tables changed'), 0],
       [tr('数据源', 'Sources'), p.addedSources.length],
       [tr('本体类', 'Classes'), p.addedClasses.length],
-      [tr('跨源边', 'Cross-source links'), p.addedEdges.length],
-      [tr('规则修订', 'Rule updates'), p.modifiedRules.length],
-      [tr('洞察与能力', 'Insights & tools'), p.addedQueries.length + p.addedCapabilities.length],
+      [tr('跨源关系', 'Cross-source links'), p.addedEdges.length],
+      [tr('规则调整', 'Rule updates'), p.modifiedRules.length],
+      [tr('查询与能力', 'Queries & tools'), p.addedQueries.length + p.addedCapabilities.length],
     ];
     metrics.forEach(([label, n], i) => {
       const item = el('div');
@@ -273,10 +273,10 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       el(
         'strong',
         unload
-          ? tr('卸载预览', 'Unload preview')
+          ? tr('停用预览', 'Disable preview')
           : live
-            ? tr('已应用的变化', 'Applied changes')
-            : tr('演进预览', 'Preview changes'),
+            ? tr('当前变更', 'Active changes')
+            : tr('变更预览', 'Preview changes'),
       ),
     );
     const legend = el('div', undefined, 'ev-legend');
@@ -290,7 +290,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     if (live)
       bar.append(
         button(
-          unload ? tr('看应用变化', 'Applied changes') : tr('预览卸载', 'Preview unload'),
+          unload ? tr('查看当前变更', 'Active changes') : tr('预览停用', 'Preview disable'),
           () => {
             unload = !unload;
             render();
@@ -333,14 +333,14 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
           el(
             'small',
             i
-              ? tr('演进后 · 下限 20 秒', 'After · 20 s minimum')
-              : tr('演进前 · 下限 15 秒', 'Before · 15 s minimum'),
+              ? tr('调整后 · 下限 20 秒', 'After · 20 s minimum')
+              : tr('调整前 · 下限 15 秒', 'Before · 15 s minimum'),
           ),
-          el('strong', ok ? tr('18 秒通过', '18 s accepted') : tr('18 秒被红线拦截', '18 s blocked')),
+          el('strong', ok ? tr('18 秒通过', '18 s accepted') : tr('18 秒被拦截', '18 s blocked')),
         );
         test.append(tile);
       });
-      test.append(button(tr('打开安全沙箱 ↗', 'Open sandbox ↗'), commands.sandbox, 'ev-link'));
+      test.append(button(tr('打开动作试算 ↗', 'Try a change ↗'), commands.sandbox, 'ev-link'));
       body.append(test);
     }
     body.append(bottom);

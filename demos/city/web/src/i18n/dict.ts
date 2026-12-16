@@ -174,7 +174,7 @@ export const CITY_DICT = {
     'agent.tools': '本体工具',
     'agent.evidence': '执行详情',
     'agent.safety': 'SHACL 校验',
-    'agent.undo': '一键撤回',
+    'agent.undo': '撤回调整',
     'agent.undone': '已撤回',
     'agent.restored': '已恢复操作前状态',
     'agent.logged': '已拦截',

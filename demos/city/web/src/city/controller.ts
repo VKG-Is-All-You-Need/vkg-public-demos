@@ -29,7 +29,7 @@ import type { EntityWikiDossier, WikiSearchItem, WikiSelection } from '../engine
 import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
 import { renderAgentResult, renderScenarioHeader, renderStages } from './agentView';
 import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookSpec, type PlaybookStepLog } from '../engine/playbooks';
-import { type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
+import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
 import { tCity, type CityMessageKey } from '../i18n/dict';
 import {
   formatProvActionLabel,
@@ -62,7 +62,7 @@ import { vehicleByOwner } from '../lib/city/vehicles';
 import { observationAt } from '../lib/city/weather';
 import { city } from '../lib/geo/city';
 import { term } from '../lib/geo/names';
-import { highlight } from '../lib/highlight';
+import { displayTurtle, renderHighlighted } from '../lib/highlight';
 import { mountWindows } from './floatingWindow';
 import { layerActions } from './briefing';
 import type { mountConcept } from './conceptShowcase';
@@ -722,9 +722,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     // Update Technical Evidence semantic artifacts
     const bundle = engine.getActiveBundle();
     evolution.render();
-    if (evMappingEl) evMappingEl.innerHTML = highlight(bundle.mappingTurtle);
-    if (evOntologyEl) evOntologyEl.innerHTML = highlight(bundle.ontologyTurtle);
-    if (evShaclEl) evShaclEl.innerHTML = highlight(bundle.shaclTurtle);
+    if (evMappingEl) renderHighlighted(evMappingEl, bundle.mappingTurtle);
+    if (evOntologyEl) renderHighlighted(evOntologyEl, displayTurtle(bundle.ontologyTurtle, currentLang()));
+    if (evShaclEl) renderHighlighted(evShaclEl, bundle.shaclTurtle);
     if (evSchemaEl) {
       const schemas = await engine.introspectAllSchemas();
       evSchemaEl.textContent = schemas
@@ -2066,11 +2066,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         windows.rightScroll.scrollTop=0;
       }
       switchWorkbenchTab(id);
-      if (id==='rca' && innerWidth>900) {
-        const hr=sourcesPanel.querySelector<HTMLElement>('[data-source-row="hr"]')!;
-        const delta=hr.getBoundingClientRect().bottom-windows.rightScroll.getBoundingClientRect().bottom;
-        if(delta>0)windows.rightScroll.scrollTop=delta+5;
-      }
     },
     state(){
       const {state}=sandbox();
@@ -2080,7 +2075,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     },
     async run(action,ticket){
       if(action==='viewer'||action==='short'||action==='safe')return sandbox().present(action);
-      if (action === 'builder' || action === 'evolution') return openBuilder(action === 'evolution');
+      if (action === 'evolution') return openBuilder(true);
       if(action==='assistant')return copilot.open(true);
       if(action==='ontology'||action==='sources'||action==='all')return setSoloLayer(layerActions[action]);
       const db=await startDbBoot();
@@ -2529,6 +2524,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   }, signal);
   syncAgentControls();
   const unsubscribeLocale = subscribeLocale((nextLocale) => {
+    if (evOntologyEl) {
+      const bundle = engine?.getActiveBundle() ?? CITY_SEMANTIC_BUNDLES[activeVersion];
+      renderHighlighted(evOntologyEl, displayTurtle(bundle.ontologyTurtle, nextLocale));
+    }
     syncDbStatusPill();
     if (topbarVerPill) {
       topbarVerPill.textContent = tCity(nextLocale, 'db.topbarVersion', { version: activeVersion });

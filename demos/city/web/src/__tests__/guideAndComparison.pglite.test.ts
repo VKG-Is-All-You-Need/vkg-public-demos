@@ -57,16 +57,17 @@ it('opens only on request and steps through seven bilingual, addressable stops',
     for (const lang of ['zh', 'en'] as const) {
       const html = renderCityPage(lang);
       expect(html).toContain('data-guide-layer hidden');
-      const { chapter, title, background, takeaway, metrics } = step[lang];
-      expect(metrics.length).toBeGreaterThanOrEqual(2);
+      const { chapter, title, body, metrics } = step[lang];
+      expect(metrics).toHaveLength(step.id === 'rca' ? 1 : step.id === 'agent' ? 3 : 0);
+      for (const value of metrics) expect(value).toMatch(/\d%? → \d/);
       expect(step.actions.length > 0).toBe(i > 0);
       setLang(lang);
       const labels = step.actions.flatMap((action) => [
         demoLabel(action, initial),
         demoLabel(action, { ...initial, hr: false }),
       ]);
-      for (const copy of [chapter, title, background, takeaway, ...metrics, ...labels]) {
-        expect(copy.trim().length).toBeGreaterThan(2);
+      for (const copy of [chapter, title, body, ...metrics, ...labels]) {
+        expect(copy.trim().length).toBeGreaterThanOrEqual(2);
         expect(copy).not.toMatch(banned);
         if (lang === 'en') expect(copy).not.toMatch(/\p{Script=Han}/u);
       }
@@ -106,7 +107,7 @@ it.each(CITY_PLAYBOOKS)(
         (card, zh) => {
           expect(card.dataset.comparison).toBe('blocked');
           expect(card.textContent).toContain(zh ? '保持开放' : 'Stays open');
-          expect(card.textContent).toContain(zh ? '拦截已留痕' : 'Block logged');
+          expect(card.textContent).toContain(zh ? '已记录拦截原因' : 'Block logged');
         },
       );
       return;
@@ -271,7 +272,7 @@ it('grounds the briefing counts and tracks real loss and recovery of access reco
   }
   setLang('zh');
 });
-it('changes the live presenter action and ETA from the exact applied and restored receipts', async () => {
+it('changes the live presenter action and timing from the exact applied and restored receipts', async () => {
   const { proposal } = await engine.runPlaybook('hospital_signal_opt', {
     simTime: CITY_PLAYBOOKS[0].recommendedSimTime,
     detail: true,
@@ -285,7 +286,7 @@ it('changes the live presenter action and ETA from the exact applied and restore
     setLang(lang);
     for (const execution of [receipt, restored]) {
       const live = liveResult('agent', { ...initial, execution });
-      expect(live).toContain(execution.committed ? '4.7' : '6.9');
+      expect(live).toContain(execution.committed ? '4.7' : '25');
       const label = demoLabel('signal', { ...initial, execution });
       expect(label).toMatch(execution.committed ? /撤回|Undo/ : /执行|Apply/);
       expect(live + label).not.toMatch(banned);

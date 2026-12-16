@@ -92,15 +92,15 @@ it.each(['zh', 'en'] as const)(
         /不必全是|Not just databases|盲猜|传统系统|不必|不再是|不止|without guessing/i,
       );
       expect(text).toContain(
-        lang === 'zh' ? '多源异构数据，按原格式接入' : 'Connect diverse data sources in place',
+        lang === 'zh' ? '地图、门禁和传感器记录保留原格式' : 'Maps, access logs and sensor data keep their original formats',
       );
       expect(text).toContain(
         lang === 'zh'
-          ? '动态本体把现状、安全边界与历史记录统一交给 AI'
-          : 'AI reads live state, safety limits and action history',
+          ? '助手会核对当时的路况、调度规则和操作记录'
+          : 'The assistant checks traffic conditions, dispatch rules and the action log',
       );
       if (lang === 'en') expect(text).not.toMatch(/[\u4e00-\u9fff]/);
-      expect(text).toContain(lang === 'zh' ? '动作说明' : 'Plain spec');
+      expect(text).toContain(lang === 'zh' ? '动作说明' : 'Action details');
       expect(text).toContain(lang === 'zh' ? '学术参考' : 'Academic note');
       expect(text).toContain(lang === 'zh' ? '市立医院' : 'City Hospital');
       expect(text).toContain(lang === 'zh' ? '医院路口' : 'Hospital Junction');
@@ -136,20 +136,20 @@ it.each(['zh', 'en'] as const)(
           expect(copy).toContain('25% → 92%');
           break;
         case 'guardrail_block_hospital':
-          expect(copy).toContain(lang === 'zh' ? '唯一的急救生命线' : 'only ambulance route');
+          expect(copy).toContain(lang === 'zh' ? '唯一的急救通道' : 'only ambulance route');
           break;
       }
     }
     for (const [role, green, zh, en] of [
       ['Viewer', 37, '普通访客只能查看', 'Viewers can inspect'],
-      ['Ops', 5, '5 秒低于最低 15 秒', 'minimum is 15 seconds'],
-      ['Ops', 55, '55 秒超过了 50 秒', 'maximum is 50 seconds'],
+      ['Ops', 5, '5 秒低于下限 15 秒', 'minimum is 15 seconds'],
+      ['Ops', 55, '55 秒超过上限 50 秒', 'maximum is 50 seconds'],
     ] as const) {
       const state: Sandbox = { book: 'hospital_signal_opt', role, green, spec: 'plain' };
       state.preview = await engine.previewAction(candidate(state));
       const copy = checkCopy(renderConcept(lang, state, model));
       expect(copy).toContain(lang === 'zh' ? zh : en);
-      expect(copy).toContain(lang === 'zh' ? '系统状态未发生任何变化' : 'Nothing changed in the city');
+      expect(copy).toContain(lang === 'zh' ? '现场设置不变' : 'Current settings stay in place');
     }
     expect(await snapshot()).toEqual(before);
   },
@@ -178,7 +178,7 @@ it('renders both locales and the active graph including real ActionType triples'
   ] as const) {
     expect(html).toContain(model.stats.entities + (lang === 'zh' ? ' 个核心对象' : ' core objects'));
     expect(html).toContain(model.stats.links + (lang === 'zh' ? ' 条关联' : ' links'));
-    expect(html).toContain(lang === 'zh' ? '4 项受控城市动作' : '4 governed city actions');
+    expect(html).toContain(lang === 'zh' ? '4 项调度操作' : '4 dispatch actions');
     expect(html).toContain(lang === 'zh' ? '已记录 0 次操作' : '0 logged actions');
   }
   await expect(

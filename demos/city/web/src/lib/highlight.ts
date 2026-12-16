@@ -38,14 +38,38 @@ const TOKEN = new RegExp(
 const escape = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function highlight(code: string): string {
-  let html = '';
+function* tokens(code: string) {
   let last = 0;
   for (const match of code.matchAll(TOKEN)) {
-    const [text] = match;
-    const kind = Object.entries(match.groups ?? {}).find(([, value]) => value !== undefined)?.[0];
-    html += escape(code.slice(last, match.index)) + `<span class="${kind}">${escape(text)}</span>`;
-    last = match.index + text.length;
+    const kind = Object.keys(match.groups ?? {}).find((key) => match.groups![key] !== undefined);
+    yield { text: code.slice(last, match.index), kind: undefined };
+    yield { text: match[0], kind };
+    last = match.index + match[0].length;
   }
-  return html + escape(code.slice(last));
+  yield { text: code.slice(last), kind: undefined };
+}
+
+export function highlight(code: string): string {
+  let html = '';
+  for (const { text, kind } of tokens(code))
+    html += kind ? `<span class="${kind}">${escape(text)}</span>` : escape(text);
+  return html;
+}
+
+// Turtle Unicode escapes preserve the language-tagged literal when copied into a parser.
+export function displayTurtle(code: string, lang: 'zh' | 'en') {
+  return lang === 'en' ? code.replace(/[\u3400-\u9fff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16)) : code;
+}
+
+export function renderHighlighted(target: HTMLElement, code: string) {
+  const fragment = document.createDocumentFragment();
+  for (const { text, kind } of tokens(code)) {
+    if (kind) {
+      const span = document.createElement('span');
+      span.className = kind;
+      span.textContent = text;
+      fragment.append(span);
+    } else fragment.append(text);
+  }
+  target.replaceChildren(fragment);
 }

@@ -142,7 +142,7 @@ export function actionSpec(lang: Locale, book: PlaybookId, model?: ConceptModel)
 export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
   const t = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const history = t(
-    '记录时间、操作人和改动前后的差别。最近一次改动可以一键撤回。',
+    '记录操作人、时间和改动内容。可撤回最近一次调整。',
     'See who changed what and when. Undo the last change.',
   );
   const title = actions[book][lang === 'zh' ? 0 : 1];
@@ -156,11 +156,11 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
           'Green time in both directions and pedestrian crossing time.',
         ),
         safety: minimum===20?t('调度员可设南北绿灯 20–50 秒，东西绿灯 15–50 秒，行人过街至少 8 秒。','Dispatchers can set 20–50 seconds north to south and 15–50 east to west. Allow at least 8 seconds for pedestrians.'):t(
-          '只有调度员能改。绿灯须为 15–50 秒，行人过街时间至少 8 秒。',
+          '调度员可设 15–50 秒绿灯，须给行人至少 8 秒过街。',
           'A dispatcher must allow 15–50 seconds for green and at least 8 seconds for pedestrians to cross.',
         ),
         effect: t(
-          '调整红绿灯时长，重新估算排队车辆数和救护车到达时间。',
+          '按新配时估算排队车辆数和救护车到院时间。',
           'Update the lights, recalculate the queue and estimate when the ambulance will arrive.',
         ),
         history,
@@ -202,7 +202,7 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
       };
     case 'guardrail_block_hospital':
       return {
-        title: t('封路安全拦截', 'Check a road closure'),
+        title: t('检查封路申请', 'Check a road closure'),
         target: t('医院西路段（唯一急救通道）', 'West ER Access, the only ambulance route'),
         inputs: t('选择要封闭的路段，填写封路原因。', 'Choose a road and give a reason for closing it.'),
         safety: t(
@@ -247,7 +247,7 @@ export function expectedEffect(lang: Locale, r: CheckedPreview) {
         .join(' · ');
     case 'activate_emergency_corridor':
       return change(
-        t('救护车预计到达用时', 'Time to hospital'),
+        t('预计到院时间', 'Time to hospital'),
         'emergencyVehicle',
         t(' 分钟', ' min'),
         'eta_minutes',
@@ -270,7 +270,7 @@ export function blockReason(lang: Locale, r: CheckedPreview) {
   const failed = (name: string) => r.shaclReport.results.some((v) => v.sourceShape.endsWith('#' + name));
   if (failed('HospitalMinAmbulanceRoutesProp'))
     return t(
-      '触碰安全红线：医院西路段是市立医院唯一的急救生命线，必须至少保留 1 条开放通道。',
+      '医院西路段是市立医院唯一的急救通道，必须保持开放。',
       'West ER Access is the only ambulance route to City Hospital. At least one route must stay open.',
     );
   if (failed('NorthSouthMinimum'))
@@ -282,11 +282,11 @@ export function blockReason(lang: Locale, r: CheckedPreview) {
     const green = Number(r.args.greenNsSec);
     return green < 15
       ? t(
-          `触碰安全红线：南北绿灯 ${green} 秒低于最低 15 秒安全要求。`,
+          `南北绿灯 ${green} 秒低于下限 15 秒。`,
           `A ${green}-second green is too short. The minimum is 15 seconds.`,
         )
       : t(
-          `触碰安全红线：南北绿灯 ${green} 秒超过了 50 秒的上限。`,
+          `南北绿灯 ${green} 秒超过上限 50 秒。`,
           `A ${green}-second green is too long. The maximum is 50 seconds.`,
         );
   }

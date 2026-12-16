@@ -32,6 +32,7 @@ export function guideIndex(index: number, action: GuideAction) {
 export function mountGuide({ enter, state, run, windows }: Presenter, signal: AbortSignal) {
   const layer = document.querySelector<HTMLElement>('[data-guide-layer]')!;
   const box = layer.querySelector<HTMLElement>('[data-tour]')!;
+  const sourcesPanel = document.querySelector<HTMLElement>('.panel-sources')!;
   const get = (name: string) => box.querySelector<HTMLElement>(`[data-tour-${name}]`)!;
   const chapter = el('span', undefined, 'brief-chapter');
   get('step').after(chapter);
@@ -41,15 +42,13 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
   const scroll = el('div', undefined, 'brief-scroll');
   const headline = get('title');
   headline.before(scroll);
-  const explanation = el('div', undefined, 'brief-explanation');
+  const explanation = get('text');
   const metrics = el('div', undefined, 'brief-metrics');
   const live = el('div', undefined, 'brief-live');
-  const caption = el('b'),
-    actions = el('div', undefined, 'brief-actions'),
-    status = el('output');
+  const actions = el('div', undefined, 'brief-actions');
+  const status = el('output');
   status.dataset.guideStatus = '';
-  live.append(caption, actions, status);
-  get('text').remove();
+  live.append(actions, status);
   scroll.append(headline, explanation, metrics, live, get('jump'));
   let working = false;
   let failed = false;
@@ -75,7 +74,10 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
         ? tr('操作未完成，请重试', 'Could not complete the action. Try again.')
         : liveResult(stop.id, current);
     status.hidden = !text;
-    if (status.textContent !== text) status.textContent = text;
+    if (status.textContent !== text) {
+      status.textContent = text;
+      queue();
+    }
     status.classList.toggle(
       'caution',
       failed || (stop.id === 'rca' && !current.hr) || (stop.id === 'sandbox' && !current.sandbox?.conforms),
@@ -156,22 +158,14 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
     if (index < 0) return;
     const lang = currentLang();
     const stop = stops[index];
-    const { chapter: part, title, background, takeaway, metrics: proof } = stop[lang];
+    const { chapter: part, title, body, metrics: proof } = stop[lang];
     const mini = windows.mini('guide');
     chapter.textContent = part;
     closeButton.title = tr('关闭导览', 'Close guide');
     closeButton.setAttribute('aria-label', closeButton.title);
-    const block = (heading: string, copy: string) => {
-      const row = el('div');
-      row.append(el('b', heading), el('p', copy));
-      return row;
-    };
-    explanation.replaceChildren(
-      block(tr('业务背景', 'Background'), background),
-      block(tr('正在看什么 · 核心价值', 'What you’re seeing'), takeaway),
-    );
+    explanation.textContent = body;
+    metrics.hidden = !proof.length;
     metrics.replaceChildren(...proof.map((value) => el('b', value)));
-    caption.textContent = tr('现场一键演示', 'Live demo');
     live.hidden = !stop.actions.length;
     actions.replaceChildren(
       ...stop.actions.map((id) => {
@@ -255,6 +249,7 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
     index = guideIndex(index, action);
     const stop = stops[index];
     layer.hidden = box.hidden = !stop;
+    sourcesPanel.classList.toggle('guide-coverage', stop?.id === 'rca');
     for (const btn of launchers) btn.setAttribute('aria-expanded', String(!!stop));
     failed = working = false;
     scroll.scrollTop = 0;

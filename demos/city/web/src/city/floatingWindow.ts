@@ -86,6 +86,7 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
   const ids = Object.keys(boxes) as WindowId[];
   const desktop = matchMedia('(min-width:901px)');
   const layout = new WindowLayout();
+  let guideHeightSet = false;
   const mini = (id: WindowId) => layout.minimized.has(id);
   const stack: WindowId[] = [];
   const handles = new Map<WindowId, HTMLElement[]>();
@@ -107,7 +108,7 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
     right: tr('数据与对象', 'Sources & Entities'),
     wiki: boxes.wiki.querySelector('.card-title')?.textContent || tr('对象百科', 'Entity Wiki'),
     copilot: tr('城市助手', 'City Assistant'),
-    guide: tr('汇报导览', 'Briefing'),
+    guide: tr('导览', 'Guide'),
   });
   function front(id: WindowId) {
     const old = stack.indexOf(id);
@@ -160,7 +161,7 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
       left: inStage ? `clamp(${margin}px, ${r.x}px, 100% - ${width} - ${margin}px)` : r.x + 'px',
       top: inStage ? `clamp(${margin}px, ${r.y}px, 100% - ${height} - ${reserve}px)` : r.y + 'px',
       width,
-      height,
+      height: !inStage && !guideHeightSet ? 'auto' : height,
       bottom: 'auto',
       right: 'auto',
       translate: 'none',
@@ -188,11 +189,12 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
     }
     if (!desired) return;
     const collapsed = id === 'wiki' && box.classList.contains('is-collapsed');
+    const autoHeight = id === 'guide' && !guideHeightSet;
     const r = fitWindow(
       id,
-      collapsed ? { ...desired, height: box.offsetHeight } : desired,
+      collapsed || autoHeight ? { ...desired, height: box.offsetHeight } : desired,
       bounds(id),
-      collapsed,
+      collapsed || autoHeight,
     );
     paint(box, r);
   }
@@ -243,6 +245,7 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
   }
   function resetWindow(id: WindowId) {
     layout.reset(id);
+    if (id === 'guide') guideHeightSet = false;
     clear(boxes[id]);
     minimize(id, false);
     boxes[id].style.removeProperty('z-index');
@@ -325,6 +328,7 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
             event.clientY - ev.clientY,
             box.classList.contains('is-collapsed'),
           );
+          if (id === 'guide' && edge?.includes('s')) guideHeightSet = true;
           const prev = layout.custom.get(id);
           layout.custom.set(
             id,

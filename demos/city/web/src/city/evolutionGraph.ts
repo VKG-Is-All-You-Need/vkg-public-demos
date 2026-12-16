@@ -15,7 +15,7 @@ export const diffNames = () => ({
   baseline: tr('原有', 'Existing'),
   added: tr('+ 新增', '+ Added'),
   modified: tr('~ 修订', '~ Revised'),
-  removed: tr('− 卸载', '− Removed'),
+  removed: tr('− 停用', '− Removed'),
 });
 
 // Compare just the selected neighborhood at one simulation instant. Other packs
@@ -121,10 +121,10 @@ export function evolutionGraph(id: PackId, active: readonly PackId[], unload = f
     130,
     y,
     hospital
-      ? tr('急诊容量接口', 'Capacity API')
+      ? tr('余床接口', 'Capacity API')
       : tidal
-        ? tr('分时段汇总', 'Windowed totals')
-        : tr('内涝水位计', 'Flood gauges'),
+        ? tr('分时段汇总', 'Half-hour totals')
+        : tr('涵洞水位计', 'Underpass gauge'),
     hospital
       ? tr('模拟 REST JSON', 'Local REST JSON')
       : tidal
@@ -136,9 +136,9 @@ export function evolutionGraph(id: PackId, active: readonly PackId[], unload = f
     500,
     y,
     hospital
-      ? tr('急诊承载', 'Emergency capacity')
+      ? tr('急诊余床', 'Emergency capacity')
       : tidal
-        ? tr('潮汐负荷热区', 'Tidal hotspot')
+        ? tr('拥堵路口', 'Busy junction')
         : tr('水位计', 'Flood gauge'),
     main,
   );
@@ -147,14 +147,14 @@ export function evolutionGraph(id: PackId, active: readonly PackId[], unload = f
     870,
     y,
     hospital
-      ? tr('急救联合看板', 'ER dashboard')
+      ? tr('急诊看板', 'ER dashboard')
       : tidal
-        ? tr('热区定位', 'Hotspot map')
+        ? tr('查看拥堵路口', 'Hotspot map')
         : tr('积水风险查询', 'Flood risk'),
     hospital
       ? tr('余床与预计到达', 'Free beds and ETA')
       : tidal
-        ? tr('点亮道路和路口', 'Road and junction')
+        ? tr('标出路段与路口', 'Road and junction')
         : tr('预警 ≥ ', 'Alert ≥ ') + after.policy.floodAlert + ' cm',
   );
   wire(left, main, tr('映射为', 'Mapped to'), tone(left));

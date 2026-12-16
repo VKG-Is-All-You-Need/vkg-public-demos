@@ -24,20 +24,20 @@ const nav = [
   ['concept-overview', '概览', 'Overview'],
   ['concept-semantics', '城市建模', 'City Model'],
   ['concept-kinetics', '动作与安全', 'Actions & Safety'],
-  ['concept-three-graphs', '智能体协同', 'AI Agents'],
+  ['concept-three-graphs', '城市助手', 'Assistant'],
   ['live-runtime', '体验 3D 城市 ↓', 'Try Live 3D ↓'],
 ];
 export const renderNavigation = (lang: Locale) =>
   nav
     .map(
       ([id, z, e], index) =>
-        `<a href="#${id}"><span class="nav-full">${translate(lang)(z, e)}</span><span class="nav-short">${translate(lang)(['概览', '城市建模', '动作与安全', '智能体协同', '体验 3D ↓'][index], ['Overview', 'Model', 'Actions', 'AI Agents', 'Try 3D ↓'][index])}</span></a>`,
+        `<a href="#${id}"><span class="nav-full">${translate(lang)(z, e)}</span><span class="nav-short">${translate(lang)(['概览', '城市建模', '动作与安全', '城市助手', '体验 3D ↓'][index], ['Overview', 'Model', 'Actions', 'Assistant', 'Try 3D ↓'][index])}</span></a>`,
     )
     .join('');
 export const wheelHint = (lang: Locale) =>
   translate(lang)('按住 Ctrl 滚轮缩放，或点全屏自由缩放', 'Hold Ctrl + scroll to zoom, or enter fullscreen');
 export const runtimeTitle = (lang: Locale) =>
-  `<b>02</b> ${translate(lang)('动态本体建成后的完整运行态', 'Live Runtime: Completed Dynamic Ontology in Action')}`;
+  `<b>02</b> ${translate(lang)('城市实况与调度', 'Live city and dispatch')}`;
 const start: Sandbox = { book: 'hospital_signal_opt', green: 37, role: 'Ops', spec: 'plain' };
 const jump = (lang: Locale, view: string, label: string) =>
   `<a data-jump="${view}" href="${esc(withLocale('?view=' + (view === 'agent' ? 'city' : view) + '#live-runtime', lang))}">${label} ↗</a>`;
@@ -77,32 +77,32 @@ function cityDiagram(lang: Locale) {
 function overview(lang: Locale) {
   const t = translate(lang);
   const steps = [
-    [t('统一接入', 'Connect in place'), t('数据留在原处，按需连接', 'Keep data at its source')],
-    [t('定位根因', 'Find root causes'), t('对照多方数据，查清原因', 'Compare evidence across sources')],
-    [t('校验与拍板', 'Check & approve'), t('先查权限与安全，再由人确认', 'Check permissions and safety')],
-    [t('生效并留痕', 'Apply & audit'), t('记录变化，可撤回最近一次改动', 'Keep a record and allow undo')],
+    [t('关联记录', 'Link records'), t('按路口查配时和排队记录', 'Look up timing and queues')],
+    [t('排查原因', 'Trace delays'), t('对照星河科技的下班时间', 'Compare office exit times')],
+    [t('确认方案', 'Check the plan'), t('调度员核对绿灯和过街时间', 'Check green and crossing times')],
+    [t('调整配时', 'Set the timing'), t('查看到院时间，必要时撤回', 'Check the ETA and undo if needed')],
   ];
   return `<section id="concept-overview">
-    <div class="concept-lead"><div><small>${t('基于虚拟知识图谱（VKG）的动态本体', 'VKG-BASED DYNAMIC ONTOLOGY')}</small>
+    <div class="concept-lead"><div><small>${t('城市调度 · 虚拟知识图谱', 'CITY DISPATCH · VIRTUAL KNOWLEDGE GRAPH')}</small>
       <h1>${t('基于 VKG 的动态本体', 'VKG-Based Dynamic Ontology')}</h1>
-      <p>${t('把分散在地图、数据库、传感器和文档里的城市数据，统一成一套既能看懂现状、又能安全调度的实时模型。', 'Unify maps, databases, sensors, and documents into one live city model you can query, reason over, and safely act on.')}</p></div>
+      <p>${t('市立医院门口堵车，救护车要多久才能到？对照门禁、车流和信号灯记录，查清拥堵原因，再试算延长绿灯能省多少时间。', 'Traffic is backing up outside City Hospital. Compare office exits, traffic and signal timing to see what delayed the ambulance and how much time a longer green could save.')}</p></div>
       ${cityDiagram(lang)}</div>
     <div class="concept-pair pillars">
       <article><small>${t('语义层（Semantics）', 'SEMANTICS')}</small>
-        <h3>${t('连接原始数据，实时看清城市现状', 'See live conditions across sources')}</h3>
+        <h3>${t('哪些记录能解释路口拥堵？', 'Which records explain the queue?')}</h3>
         <p>${t('数据继续留在原来的地图文件、数据库、传感器和接口里。虚拟知识图谱按需把它们连起来，告诉你哪些人、车和路口彼此相关。', 'Data stays in its original maps, databases, sensors, and APIs. A virtual knowledge graph (VKG) connects people, vehicles and roads as you ask questions.')}</p>
-        <p>${t('晚高峰，救护车为什么走得慢？把医院附近的红绿灯时长和企业下班打卡记录放在一起看，就能找到拥堵的原因。', 'When an ambulance slows down at rush hour, compare the lights near the hospital with the times people left nearby offices. You can see where the queue formed and why.')}</p></article>
+        <p>${t('周一 18:15，星河科技员工集中下班。此时医院路口的南北向绿灯只有 25 秒，车队排到了急救通道。', 'At 18:15 on Monday, staff leave Starlight Tech together. With just 25 seconds of green, traffic queues across the ambulance route.')}</p></article>
       <article class="plus"><small>${t('动态层（Kinetics）', 'KINETICS')}</small>
-        <h3>${t('写清规则，安全改变城市状态', 'Set the rules for safe changes')}</h3>
+        <h3>${t('谁能改信号灯？', 'Who can change a signal?')}</h3>
         <p>${t('延长绿灯、为救护车开绿波、启动水泵排涝，每个动作都写进模型。谁能操作、哪些路段会受影响、什么情况下必须拦住，都有明确的规则。', 'The same model lets you adjust a signal, clear a route for an ambulance or start a pump. Each action states who can run it, which roads it affects and when to block it.')}</p>
-        <p>${t('系统先检查，再由调度员确认。每次改动都会自动记录，最近一次可以一键撤回。', 'The system checks each change before a dispatcher approves it. It keeps a record so you can undo the latest change in one click.')}</p></article>
+        <p>${t('信号灯配时通过检查后，由调度员确认。系统记录每次调整，最近一次可以撤回。', 'A dispatcher approves the timing after the checks pass. The system logs each change so you can undo the latest one.')}</p></article>
     </div>
     <ol class="concept-flow">${steps.map(([title, body], i) => `<li><b>0${i + 1}</b><strong>${title}</strong><span>${body}</span></li>`).join('')}</ol>
     <div class="concept-pair distinctions">
-      <article><h3>${t('日常运行：调整路口的绿灯时长', 'Change the timing at one junction')}</h3>
+      <article><h3>${t('调整梧桐路口的绿灯时长', 'Change the timing at one junction')}</h3>
         <p>${t('把梧桐路口的绿灯从 25 秒延长到 37 秒，系统随即更新配时、估算排队车辆数，并记录本次调整。', 'Extend a green light from 25 to 37 seconds. The model updates the queue estimate and logs the new timing.')}</p></article>
-      <article><h3>${t('在线扩展：接入涵洞水位计', 'Add a device while the city keeps running')}</h3>
-        <p>${t('雨季在涵洞新装一台水位计 FS-01，接入它的读数和安全规则，原有查询照常运行。积水有多深，现在可以直接看实测值。', 'Add a flood gauge (FS-01) and its safety rules during storm season. Existing queries keep running, and you can now check the measured water depth at the underpass.')}</p></article>
+      <article><h3>${t('接入涵洞水位计', 'Connect an underpass gauge')}</h3>
+        <p>${t('接入水位计 FS-01 后，调度员可以直接查看涵洞的实测水深，原有查询照常运行。', 'Add a flood gauge (FS-01) and its safety rules during storm season. Existing queries keep running, and you can now check the measured water depth at the underpass.')}</p></article>
     </div></section>`;
 }
 
@@ -118,8 +118,8 @@ function semantics(lang: Locale, model?: ConceptModel) {
   ];
   const tiers = [
     {
-      title: t('通用骨架', 'Building blocks'),
-      note: t('各行业通用', 'For any industry'),
+      title: t('基本概念', 'Building blocks'),
+      note: t('模型要回答的问题', 'Key questions'),
       items: [
         t('有哪些人、设施和地点', 'Which people, places and facilities are involved?'),
         t('它们之间有什么联系', 'How are they connected?'),
@@ -128,8 +128,8 @@ function semantics(lang: Locale, model?: ConceptModel) {
       ],
     },
     {
-      title: t('城市定义', 'City model'),
-      note: t('为本城定制', 'For this city'),
+      title: t('城市模型', 'City model'),
+      note: t('道路、设施与调度', 'Roads, facilities and dispatch'),
       items: [
         t(
           '建筑、路口、路段、排水泵、传感器、企业与人员',
@@ -150,8 +150,8 @@ function semantics(lang: Locale, model?: ConceptModel) {
       ],
     },
     {
-      title: t('实时实况', 'Live operations'),
-      note: t('此刻正在发生', 'On the ground'),
+      title: t('城市实况', 'Live operations'),
+      note: t('现场记录', 'Current records'),
       items: [
         t(
           `${name}、梧桐路 × 人民路、涵洞泵站 PUMP-01`,
@@ -182,19 +182,19 @@ function semantics(lang: Locale, model?: ConceptModel) {
     Event: t('事件消息', 'Event messages'),
   };
   const badges = [...new Set(Object.values(sourceCatalog).map((s) => s.badge))];
-  return `<small>${t('城市建模', 'CITY MODEL')}</small><h2>${t('一座城市，用三层理清', 'One city, organized in three layers')}</h2>
-  <p>${t('从通用骨架，到本城定义，再到眼前正在发生的一切，每一层各管一摊。', 'From shared building blocks to city rules to live operations—each layer has one clear job.')}</p>
+  return `<small>${t('城市建模', 'CITY MODEL')}</small><h2>${t('一条路口记录如何关联到救护车？', 'How does a junction record connect to an ambulance?')}</h2>
+  <p>${t('模型先定义对象、关系、动作和事件，再把医院、路口和车辆的记录对应起来。', 'The model defines objects, links, actions and events, then connects records for hospitals, junctions and vehicles.')}</p>
   <div class="tiers">${tiers.map(({ title, note, items }, i) => `<article><h3><b>0${i + 1}</b>${title}<span>${note}</span></h3>${items.map((item, j) => `<div><strong>${labels[j]}</strong><p>${esc(item)}</p></div>`).join('')}</article>`).join('')}</div>
-  <article class="sources-flow"><h3>${t('多源异构数据，按原格式接入', 'Connect diverse data sources in place')}</h3>
+  <article class="sources-flow"><h3>${t('地图、门禁和传感器记录保留原格式', 'Maps, access logs and sensor data keep their original formats')}</h3>
     <div>${badges.map((k) => `<b>${sources[k]}</b>`).join('')}</div>
     <footer>${t('本演示在浏览器本地模拟各类数据源接入，离线即可完整运行。', 'Your browser simulates these sources locally. Once loaded, the demo runs offline.')}
-    ${jump(lang, 'builder', t('看模型五步搭建过程', 'See 5-step model builder'))}</footer></article>`;
+    ${jump(lang, 'builder', t('查看搭建步骤', 'View the five steps'))}</footer></article>`;
 }
 
 function validationDetails(lang: Locale, r: Sandbox['preview']) {
   const t = translate(lang);
   const summary = t(
-    '查看底层校验细节（SHACL 与候选状态）',
+    '查看规则和试算数据（SHACL）',
     'Technical validation details (SHACL & candidate diff)',
   );
   if (!r?.authorized)
@@ -227,14 +227,14 @@ function resultHtml(lang: Locale, state: Sandbox) {
   const t = translate(lang);
   const r = state.preview;
   const blocked = (kind: string, reason: string) => `<div data-outcome="${kind}">
-    <strong>${t('✕ 已拦截，禁止执行', '✕ Blocked — cannot apply')}</strong>
-    <p>${esc(reason)}</p><p>${t('系统状态未发生任何变化。', 'Nothing changed in the city.')}</p>
+    <strong>${t('申请已拦截', 'Request blocked')}</strong>
+    <p>${esc(reason)}</p><p>${t('现场设置不变。', 'Current settings stay in place.')}</p>
     ${validationDetails(lang, kind === 'viewer' ? undefined : r)}</div>`;
   if (state.role === 'Viewer')
     return blocked(
       'viewer',
       t(
-        '权限不足：普通访客只能查看，修改设施需要调度权限。',
+        '普通访客只能查看，修改设置需要调度权限。',
         'Viewers can inspect the city. Changes require dispatcher access.',
       ),
     );
@@ -244,10 +244,10 @@ function resultHtml(lang: Locale, state: Sandbox) {
   if (!r.conforms) return blocked('block', blockReason(lang, r));
   const { title, target } = plainSpec(lang, state.book);
   return `<div data-outcome="pass">
-    <strong>${t('✓ 校验通过，可以提交', '✓ Checks passed — ready to submit')}</strong>
-    <p>${t('✓ 身份权限通过（交通调度员） · ✓ 参数合规 · ✓ 安全规则全部通过', '✓ Dispatcher authorized · ✓ Valid inputs · ✓ All safety checks passed')}</p>
+    <strong>${t('试算通过，可提交确认', 'Ready for approval')}</strong>
+    <p>${t('调度员有权操作，方案符合安全规则。', 'The dispatcher has permission and the plan meets the safety rules.')}</p>
     <p data-effect><b>${t('预计效果', 'Expected effect')}</b>　${esc(expectedEffect(lang, r))}</p>
-    <p><b>${t('留痕预览', 'Log preview')}</b>　${logTime(lang, r.simTime)} · ${title} · ${target}</p>
+    <p><b>${t('记录预览', 'Log preview')}</b>　${logTime(lang, r.simTime)} · ${title} · ${target}</p>
     ${validationDetails(lang, r)}</div>`;
 }
 
@@ -264,10 +264,10 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
   const technical = state.spec === 'technical';
   const rows = [
     [t('作用对象', 'Target'), plain.target],
-    [t('需要参数', 'Inputs'), plain.inputs],
+    [t('输入参数', 'Inputs'), plain.inputs],
     [t('安全前提', 'Safety'), plain.safety],
     [t('改动效果', 'Effect'), plain.effect],
-    [t('自动留痕', 'History'), plain.history],
+    [t('操作记录', 'History'), plain.history],
   ];
   const definition = () => {
     const spec = actionSpec(lang, book, model);
@@ -284,7 +284,7 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
     <div class="concept-pair">
       <article class="spec">
         <div class="choices">
-          <button data-spec="plain" aria-pressed="${!technical}">${t('动作说明', 'Plain spec')}</button>
+          <button data-spec="plain" aria-pressed="${!technical}">${t('动作说明', 'Action details')}</button>
           <button data-spec="technical" aria-pressed="${technical}">${t('技术定义（YAML / RDF）', 'Technical YAML / RDF')}</button>
         </div>
         ${technical ? definition() : `<dl>${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`}
@@ -293,13 +293,13 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
         <h3>${t('动作试算', 'Try a change')}
           <button class="sandbox-tip" data-try>${
             book === 'hospital_signal_opt' && role === 'Ops' && green !== 5
-              ? t('试试 5 秒绿灯，看看安全红线 →', 'Try a 5-second green →')
+              ? t('试 5 秒绿灯 →', 'Try a 5-second green →')
               : role === 'Ops'
-                ? t('试试普通访客权限 →', 'Try Viewer access →')
+                ? t('切换到普通访客 →', 'Try Viewer access →')
                 : t('切回调度员 →', 'Switch to Dispatcher →')
           }</button>
         </h3>
-        <div class="choices"><button data-role="Ops" aria-pressed="${role === 'Ops'}">${t('交通调度员（有权限）', 'Dispatcher (Allowed)')}</button>
+        <div class="choices"><button data-role="Ops" aria-pressed="${role === 'Ops'}">${t('交通调度员', 'Dispatcher')}</button>
         <button data-role="Viewer" aria-pressed="${role === 'Viewer'}">${t('普通访客（仅查看）', 'Viewer (Read-only)')}</button></div>
         ${
           book === 'hospital_signal_opt'
@@ -316,15 +316,15 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
 function kinetics(lang: Locale, state: Sandbox, model?: ConceptModel) {
   const t = translate(lang);
   return `<small>${t('动作与安全', 'ACTIONS & SAFETY')}</small>
-  <h2>${t('把可执行的动作和安全红线写进模型', 'Define actions and safety limits')}</h2>
-  <p>${t('改哪里、要填什么、什么情况下会被拦住、改完留下什么记录？每个动作都有明确的说明，人和 AI 都能事先看清。', 'Every action declares its target, inputs, safety limits and expected effect. Operators and AI can inspect the rules before making a change.')}</p>
+  <h2>${t('哪些调度方案可以执行？', 'Which plans can a dispatcher approve?')}</h2>
+  <p>${t('选择一项操作，切换身份或调整参数，查看方案能否通过检查。试算不会改动现场。', 'Choose an action, switch roles or change the inputs to see whether the plan passes. A preview leaves the city unchanged.')}</p>
   <div data-sandbox>${sandbox(lang, state, model)}</div>
-  <footer>${t('试算结束后，系统自动复原。到下方「智能体与动作」可确认执行或一键撤回。', 'Previews leave the city unchanged. To apply a change or undo it, open the Agent tab below.')}
-  ${jump(lang, 'agent', t('前往下方实操', 'Try it in the city'))}</footer>
+  <footer>${t('在下方「智能体与动作」里可以执行方案或撤回上次调整。', 'Open the Agent tab below to apply a change or undo the last one.')}
+  ${jump(lang, 'agent', t('打开调度面板', 'Open dispatch'))}</footer>
   <div class="concept-trio">
-    <article><h3>${t('分析（只读查询）', 'Analyze the situation')}</h3><p>${t('查找拥堵路段，追溯原因，估算调整后的通行时间。', 'Find where traffic backs up, trace the cause and estimate travel times after a change.')}</p></article>
-    <article><h3>${t('动作（校验后改）', 'Check before applying')}</h3><p>${t('通过权限和安全检查后，由人确认生效。系统自动记录改动，方便撤回。', 'Once the checks pass, a dispatcher approves the change. The system records it so you can undo it.')}</p></article>
-    <article><h3>${t('联动（遇事提醒）', 'Suggest a response')}</h3><p>${t('发现积水超线或路口拥堵时，系统给出建议，等调度员拍板。', 'When water rises too high or traffic backs up, the system suggests a response and waits for approval.')}</p></article>
+    <article><h3>${t('查询路况', 'Analyze the situation')}</h3><p>${t('查找拥堵路段，追溯原因，估算调整后的通行时间。', 'Find where traffic backs up, trace the cause and estimate travel times after a change.')}</p></article>
+    <article><h3>${t('确认调整', 'Check before applying')}</h3><p>${t('通过权限和安全检查后，由人确认生效。系统自动记录改动，方便撤回。', 'Once the checks pass, a dispatcher approves the change. The system records it so you can undo it.')}</p></article>
+    <article><h3>${t('查看预警', 'Suggest a response')}</h3><p>${t('积水达到预警深度或路口出现拥堵时，调度员会收到处置建议。', 'When water rises too high or traffic backs up, the system suggests a response and waits for approval.')}</p></article>
   </div>`;
 }
 
@@ -336,7 +336,7 @@ function academicNote(lang: Locale, model?: ConceptModel) {
   );
   const link = model?.links.find((l) => l.src === 'event:er_congestion' && l.dst === 'building:10');
   return `<details class="academic">
-    <summary>${t('学术参考：形式化表示与三图抽象（供研究者查阅）', 'Academic note: formal notation & three-graph view')}</summary>
+    <summary>${t('学术参考 · 模型定义与三种图', 'Academic note: formal notation & three-graph view')}</summary>
     <div class="concept-pair">
       <article><h3>${t('动态本体的形式化表示', 'A formal model of dynamic ontology')}</h3>
         <div class="math">V⁺ = ⟨T, M, D, F, A, R, S⟩</div>
@@ -372,20 +372,20 @@ function graphs(lang: Locale, model?: ConceptModel) {
   const cards = [
     [
       'D',
-      t('看清现状', 'See the situation'),
+      t('拥堵原因', 'Cause of the delay'),
       t(
         `${s?.entities ?? '—'} 个核心对象 · ${s?.links ?? '—'} 条关联`,
         `${s?.entities ?? '—'} core objects · ${s?.links ?? '—'} links`,
       ),
       t(
-        '建筑、道路、传感器、人员、天气与突发事件连成一张网，AI 能顺着关系查清来龙去脉。',
-        'Buildings, roads, sensors, people, weather, and incidents form one connected graph. AI can follow those links to trace a delay to its cause.',
+        '助手从市立医院查到附近路口，再对照信号灯配时、车流和企业门禁记录。',
+        'The assistant finds the junction near City Hospital and compares signal timing, traffic and office exit logs.',
       ),
     ],
     [
       'A',
-      t('守住边界', 'Respect the limits'),
-      t(`${s?.capabilities ?? '—'} 项受控城市动作`, `${s?.capabilities ?? '—'} governed city actions`),
+      t('调度规则', 'Dispatch rules'),
+      t(`${s?.capabilities ?? '—'} 项调度操作`, `${s?.capabilities ?? '—'} dispatch actions`),
       t(
         '系统先查权限，再看路况。只有调度员能调整信号灯，医院须保留至少一条急救通道。',
         'The system checks permissions and road conditions. Only dispatchers can adjust signals, and at least one ambulance route must stay open.',
@@ -393,22 +393,22 @@ function graphs(lang: Locale, model?: ConceptModel) {
     ],
     [
       'E',
-      t('记住历史', 'Trace every change'),
+      t('操作记录', 'Action history'),
       t(`已记录 ${n ?? '—'} 次操作`, `${n ?? '—'} logged ${n === 1 ? 'action' : 'actions'}`),
       t(
-        '每次提交、撤回和拦截都有据可查，人和 AI 都能随时追问“谁在什么时候改了什么”。',
-        'Every submission, undo and blocked attempt leaves a record. Operators and AI can check who changed what and when.',
+        '提交、撤回和被拦截的申请都会记下操作人、时间和结果。',
+        'The log shows who submitted or reversed a change, when it happened and which requests were blocked.',
       ),
     ],
   ];
-  return `<small>${t('智能体协同', 'AI AGENTS')}</small><h2>${t('AI 如何查询现状、核对规则和追溯操作？', 'How AI checks conditions, rules and past actions')}</h2>
-    <p>${t('动态本体把现状、安全边界与历史记录统一交给 AI，让每次查询与调度有据可依。', 'AI reads live state, safety limits and action history from one unified model.')}</p>
+  return `<small>${t('城市助手', 'CITY ASSISTANT')}</small><h2>${t('城市助手依据哪些记录回答问题？', 'Which records does the assistant use?')}</h2>
+    <p>${t('问一句“救护车为什么晚到？”，助手会核对当时的路况、调度规则和操作记录。', 'Ask why the ambulance was late. The assistant checks traffic conditions, dispatch rules and the action log.')}</p>
     <div class="concept-trio">${cards.map(([id, title, count, body]) => `<article><h3>${title}</h3><strong data-count="${id}">${count}</strong><p>${body}</p></article>`).join('')}</div>
     ${academicNote(lang, model)}
-    <div class="transition"><small>${t('真实运行态', 'LIVE RUNTIME')}</small>
-      <a href="#live-runtime">↓ ${t('下面就是这套动态本体建成后的样子', 'See the completed dynamic ontology in action')}</a>
-      <p>${t('在下方 3D 城市里，你可以亲自查数据、找出拥堵原因、拆看四层结构、走一遍五步搭建，或直接和城市助手对话。', 'Explore the data, trace a delay across sources, inspect the four layers, build the model in five steps or talk to City Copilot.')}</p>
-      <div>${jump(lang, 'city', t('体验 3D 城市', 'Try live 3D'))}${jump(lang, 'layers', t('拆看四层架构', 'Explore the four layers'))}${jump(lang, 'builder', t('看五步搭建', 'See the five steps'))}</div>
+    <div class="transition"><small>${t('交互演示', 'INTERACTIVE DEMO')}</small>
+      <a href="#live-runtime">↓ ${t('打开 3D 城市', 'Open the 3D city')}</a>
+      <p>${t('点开市立医院查看周边路况，或请城市助手查一下救护车还要多久到院。', 'Select City Hospital to check nearby traffic, or ask the City Assistant when the ambulance will arrive.')}</p>
+      <div>${jump(lang, 'city', t('体验 3D 城市', 'Try live 3D'))}${jump(lang, 'layers', t('查看四层结构', 'Explore the four layers'))}${jump(lang, 'builder', t('看五步搭建', 'See the five steps'))}</div>
     </div>`;
 }
 
@@ -437,7 +437,7 @@ export function mountConcept(
     url.searchParams.set('mode', 'evolution');
     url.hash = '';
     link.href = url.href;
-    link.textContent = translate(getLocale())('看看本体如何动态演进 ↗', 'See how the ontology evolves ↗');
+    link.textContent = translate(getLocale())('查看动态演进 ↗', 'Open live evolution ↗');
     get('.concept-lead > div').append(link);
   }
   addEvolutionLink();

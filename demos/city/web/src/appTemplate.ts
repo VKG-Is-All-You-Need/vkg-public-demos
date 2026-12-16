@@ -17,7 +17,7 @@ import { ALL_SOURCES, SOURCES, sourceById } from './lib/city/sources';
 import { DAY_END, DAYS, dayOf, formatTime, hours, timeOfDay } from './lib/city/time';
 import { DAY_WEATHER, observationAt } from './lib/city/weather';
 import { termIn } from './lib/geo/names';
-import { highlight } from './lib/highlight';
+import { displayTurtle, highlight } from './lib/highlight';
 
 const cityToggle = (lang: Locale) => {
   const meta = getLocaleToggleMeta(lang);
@@ -306,7 +306,7 @@ export function renderCityPage(lang: Locale): string {
             </div>
           </div>
           <h3 class="tour-title" data-tour-title></h3>
-          <p class="tour-text" data-tour-text></p>
+          <p class="brief-explanation" data-tour-text></p>
           <button type="button" data-tour-jump hidden></button>
           <div class="tour-actions">
             <button type="button" class="tour-skip" data-tour-skip data-i18n="ui.tourSkip">${escapeHtml(tCity(lang, 'ui.tourSkip'))}</button>
@@ -631,7 +631,7 @@ export function renderCityPage(lang: Locale): string {
                 </div>
                 <div class="codebox">
                   <p class="codebox-label" data-i18n="page.ontologyLabel">${escapeHtml(tCity(lang, 'page.ontologyLabel'))}</p>
-                  <pre><code data-evidence-ontology>${highlight(v10Bundle.ontologyTurtle)}</code></pre>
+                  <pre><code data-evidence-ontology>${highlight(displayTurtle(v10Bundle.ontologyTurtle, lang))}</code></pre>
                 </div>
               </div>
               <div class="mapping-grid" style="margin-top:16px">

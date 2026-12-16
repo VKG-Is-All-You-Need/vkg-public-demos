@@ -1952,7 +1952,7 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     await click('[data-role=Ops]');
     await click('[data-green="5"]');
     await wait('[data-outcome=block]');
-    check((await checkCopy('zh')).includes('5 秒低于最低 15 秒'), 'green minimum');
+    check((await checkCopy('zh')).includes('5 秒低于下限 15 秒'), 'green minimum');
     await click('[data-result] summary');
     check(
       (await page.locator('[data-result] details').innerText()).includes('SignalTimingSafetyShape · node:7'),
@@ -1965,7 +1965,7 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     }
     await click('[data-book=guardrail_block_hospital]');
     await wait('[data-outcome=block]');
-    check((await checkCopy('zh')).includes('唯一的急救生命线'), 'hospital reason');
+    check((await checkCopy('zh')).includes('唯一的急救通道'), 'hospital reason');
     await click('[data-result] summary');
     check(
       (await page.locator('[data-result]').innerText()).includes('HospitalLifelineAccessShape · building:10'),
@@ -2065,6 +2065,10 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
         });
       });
       await bounds('[data-tour]');
+      check(
+        await page.locator('.brief-scroll').evaluate((body) => body.scrollHeight <= body.clientHeight + 1),
+        'guide step ' + step + ' clipped after moving the window',
+      );
       await fit();
     }
     await page.keyboard.press('Escape');
