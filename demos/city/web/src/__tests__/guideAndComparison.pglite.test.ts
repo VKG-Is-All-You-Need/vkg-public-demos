@@ -7,6 +7,8 @@ import {
   versionSnapshot,
   viewerComparison,
 } from '../city/changeComparison';
+import { demoLabel, liveResult, type LiveState } from '../city/briefing';
+import { wikiInventory } from '../engine/cityWiki';
 import { guideIndex, stops } from '../city/pageGuide';
 import { renderCityPage } from '../appTemplate';
 import { createCityEngine } from '../engine/cityEngine';
@@ -18,8 +20,17 @@ import { TestElement } from './testElement';
 const engine = createCityEngine();
 beforeAll(() => engine.init(), 30000);
 afterAll(() => engine.close());
+const initial: LiveState = {
+  hr: true,
+  green: 37,
+  diagnosis: null,
+  execution: null,
+  layer: null,
+  hospital: false,
+  busy: false,
+};
 const banned =
-  /语义投影|谓词|研究抽象|不必全是|传统系统|盲猜|not just databases|without guessing|node:\d+|t=\d+/i;
+  /语义投影|谓词|研究抽象|不必全是|传统系统|盲猜|not just databases|without guessing|(?:node|building|edge):\d+|t=\d+|不再是|不是静态词典|no longer guessing|prov:Activity|ABox|TBox|候选 ΔS|\p{Extended_Pictographic}/iu;
 function bilingual(render: () => HTMLElement | undefined, verify: (card: TestElement, zh: boolean) => void) {
   vi.stubGlobal('document', { createElement: (tag: string) => new TestElement(tag) });
   try {
@@ -46,7 +57,15 @@ it('opens only on request and steps through seven bilingual, addressable stops',
     for (const lang of ['zh', 'en'] as const) {
       const html = renderCityPage(lang);
       expect(html).toContain('data-guide-layer hidden');
-      for (const copy of step[lang]) {
+      const { chapter, title, background, takeaway, metrics } = step[lang];
+      expect(metrics.length).toBeGreaterThanOrEqual(2);
+      expect(step.actions.length > 0).toBe(i > 0);
+      setLang(lang);
+      const labels = step.actions.flatMap((action) => [
+        demoLabel(action, initial),
+        demoLabel(action, { ...initial, hr: false }),
+      ]);
+      for (const copy of [chapter, title, background, takeaway, ...metrics, ...labels]) {
         expect(copy.trim().length).toBeGreaterThan(2);
         expect(copy).not.toMatch(banned);
         if (lang === 'en') expect(copy).not.toMatch(/\p{Script=Han}/u);
@@ -68,6 +87,7 @@ it('opens only on request and steps through seven bilingual, addressable stops',
   }
   expect(index).toBe(-1);
   expect(guideIndex(index, 'next')).toBe(-1);
+  setLang('zh');
 });
 
 it.each(CITY_PLAYBOOKS)(
@@ -226,3 +246,51 @@ it('shows live catalog counts and diagnostic evidence in both version directions
       },
     );
 }, 30000);
+
+it('grounds the briefing counts and tracks real loss and recovery of access records', async () => {
+  const { rows } = await engine
+    .getPgRuntime()
+    .query<{
+      n: number;
+    }>(`SELECT count(distinct key)::int AS n FROM (${wikiInventory} UNION ALL SELECT key,zh,en,cls FROM gis.urban_index) inventory`, [[], false]);
+  expect(rows[0].n).toBeGreaterThanOrEqual(500);
+  expect(ALL_SOURCES).toHaveLength(9);
+  for (const hr of [true, false, true]) {
+    const diagnosis = await engine.runRootCauseAnalysis({
+      caseId: 'er_congestion',
+      enabledSources: new Set(ALL_SOURCES.filter((id) => hr || id !== 'hr')),
+    });
+    expect(diagnosis.confidence.score).toBe(hr ? 100 : 78);
+    for (const lang of ['zh', 'en'] as const) {
+      setLang(lang);
+      const live = liveResult('rca', { ...initial, hr, diagnosis });
+      expect(live).toContain(hr ? '100%' : '78%');
+      expect(live).not.toMatch(banned);
+      if (lang === 'en') expect(live).not.toMatch(/\p{Script=Han}/u);
+    }
+  }
+  setLang('zh');
+});
+it('changes the live presenter action and ETA from the exact applied and restored receipts', async () => {
+  const { proposal } = await engine.runPlaybook('hospital_signal_opt', {
+    simTime: CITY_PLAYBOOKS[0].recommendedSimTime,
+    detail: true,
+    sources: new Set(ALL_SOURCES),
+  });
+  const receipt = await engine.executeProposal(proposal!.proposalId);
+  const restored = await engine.undoProposal(proposal!.proposalId);
+  expect(receipt.auditRecord.afterState).toMatchObject({ eta: 4.7, queue: 2.3 });
+  expect(restored.auditRecord.afterState).toMatchObject({ eta: 6.9, queue: 5.4 });
+  for (const lang of ['zh', 'en'] as const) {
+    setLang(lang);
+    for (const execution of [receipt, restored]) {
+      const live = liveResult('agent', { ...initial, execution });
+      expect(live).toContain(execution.committed ? '4.7' : '6.9');
+      const label = demoLabel('signal', { ...initial, execution });
+      expect(label).toMatch(execution.committed ? /撤回|Undo/ : /执行|Apply/);
+      expect(live + label).not.toMatch(banned);
+      if (lang === 'en') expect(live + label).not.toMatch(/\p{Script=Han}/u);
+    }
+  }
+  setLang('zh');
+});

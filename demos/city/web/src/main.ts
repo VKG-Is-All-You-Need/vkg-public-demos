@@ -11,6 +11,7 @@ import './styles/soloLayer.css';
 import './styles/concept.css';
 import './styles/guide.css';
 import './styles/comparison.css';
+import './styles/floatingWindow.css';
 import type { CityEngine } from './engine/cityEngine';
 
 import {
@@ -87,8 +88,20 @@ async function bootstrap(): Promise<void> {
   const initial = view === 'builder' || view === 'layers' ? view : 'city';
   let boot: Promise<CityEngine | null> | undefined;
   const startDbBoot = (): Promise<CityEngine | null> => (boot ??= runtime.bootDatabase());
-  const runtime = initCity(app.querySelector<HTMLElement>('[data-city]')!, signal, initial, startDbBoot);
-  mountConcept(app, signal, startDbBoot, runtime.navigate);
+  const runtime = initCity(
+    app.querySelector<HTMLElement>('[data-city]')!,
+    signal,
+    initial,
+    startDbBoot,
+    () => sandbox,
+  );
+  const sandbox: ReturnType<typeof mountConcept> = mountConcept(
+    app,
+    signal,
+    startDbBoot,
+    runtime.navigate,
+    runtime.refreshGuide,
+  );
 
   const hash = location.hash.slice(1);
   const target = hash.startsWith('concept-')

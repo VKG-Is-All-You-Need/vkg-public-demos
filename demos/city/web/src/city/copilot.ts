@@ -566,7 +566,7 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
           closeSettings();
           return;
         }
-        open(panel.hidden || configure);
+        open(panel.hidden || panel.classList.contains('is-minimized') || configure);
         if (configure) {
           settings.open = true;
           base.focus({ preventScroll: true });

@@ -15,15 +15,19 @@
 }
 .guide-layer .tour {
   pointer-events: auto;
-  width: min(370px, 100% - 24px);
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
+  width: min(460px, 100% - 24px);
+  max-height: min(var(--guide-space, 620px), 100% - 24px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
   margin: 0;
-  bottom: 100px;
+  bottom: var(--guide-floor, 100px);
   animation: none;
   padding: 14px 17px;
 }
 .guide-layer .tour.is-minimized {
+  container-type: normal;
   width: fit-content;
   padding: 6px 10px;
   max-height: 52px;
@@ -61,12 +65,12 @@
   background: var(--accent-ink);
 }
 .guide-layer:is([data-stop='sandbox'], [data-stop='overview']) .tour:not(.is-dragged) {
-  left: max(16px, calc(50vw - 550px));
+  left: max(14px, calc(50vw - 555px));
   bottom: 32px;
   translate: none;
 }
 .guide-layer:is([data-stop='queries'], [data-stop='agent'], [data-stop='rca']) .tour:not(.is-dragged) {
-  left: 53%;
+  left: 54%;
 }
 [data-guide-start],
 .sources-help summary {
@@ -136,7 +140,7 @@
     display: none;
   }
 }
-@media (max-width: 1080px) {
+@media (max-width: 900px) {
   .guide-layer .tour:not(.is-dragged) {
     left: 50% !important;
     translate: -50% 0 !important;
@@ -144,6 +148,7 @@
   }
   .guide-layer .tour {
     padding: 11px 14px;
+    width: calc(100% - 24px);
   }
   .guide-layer .tour-title {
     font-size: 16px;
@@ -199,12 +204,6 @@
     0 0 0 2px var(--accent),
     0 0 16px color-mix(in srgb, var(--accent) 25%, transparent);
 }
-@media (min-width: 1081px) {
-  .guide-layer[data-stop='sandbox'] .tour:not(.is-dragged, .is-minimized) {
-    width: min(460px, 42vw);
-    bottom: clamp(20px, calc(100dvh - 767px), 140px);
-  }
-}
 @media (max-width: 520px) {
   .city-stage .hud-db.is-ready {
     display: none;
@@ -216,5 +215,293 @@
 @media (max-width: 1360px) {
   html[lang='en'] #live-runtime .city[data-view='city']:has(.runtime-tip:not([hidden])) .runtime-heading {
     display: none;
+  }
+}
+.guide-layer .tour[hidden],
+.brief-live[hidden],
+.guide-layer [hidden] {
+  display: none;
+}
+.guide-layer .tour-expanded:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.guide-layer .tour-progress {
+  flex: none;
+}
+.guide-layer .tour-head {
+  margin-bottom: 6px;
+  flex: none;
+}
+.guide-layer .tour-mode-pill {
+  display: none;
+}
+.guide-layer .tour-step {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.guide-layer .tour-actions {
+  flex: none;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 9px;
+}
+.brief-close {
+  font-size: 21px;
+  line-height: 1;
+  color: var(--muted);
+  padding: 0 3px;
+}
+.brief-close:hover {
+  color: var(--ink);
+}
+.brief-chapter {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font: 600 12px/1.4 var(--font-sans);
+  padding: 3px 9px;
+  border-radius: 14px;
+}
+.brief-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.brief-scroll > * {
+  flex: none;
+  min-width: 0;
+}
+.guide-layer .tour-title {
+  font-size: 20px;
+  line-height: 1.32;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+.brief-explanation {
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+  border-radius: 11px;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.brief-explanation div + div {
+  margin-top: 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.brief-explanation b,
+.brief-live > b {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--accent-ink);
+  display: block;
+  margin-bottom: 3px;
+}
+.brief-metrics,
+.brief-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.brief-metrics b {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.brief-live {
+  display: grid;
+  gap: 5px;
+}
+.brief-live > b {
+  color: var(--muted);
+  margin: 0;
+}
+.brief-actions button,
+.guide-layer [data-tour-jump] {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 30px;
+  padding: 5px 10px;
+  line-height: 1.4;
+  font-size: 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+}
+.brief-actions button:is(:only-child, [aria-pressed='true']),
+.brief-actions button:hover {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--bg);
+}
+.brief-actions button:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+.brief-live output {
+  display: block;
+  color: light-dark(#096944, #74e5b7);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.brief-live .caution {
+  color: light-dark(#9a4902, #ffbe71);
+}
+.guide-layer [data-tour-jump] {
+  display: none;
+}
+@container (max-width:395px) {
+  .guide-layer .tour-head {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .tour-head-left,
+  .tour-head-controls {
+    gap: 4px;
+  }
+  .guide-layer .brief-chapter {
+    font-size: 11px;
+    padding: 2px 5px;
+  }
+  .guide-layer .tour-title {
+    font-size: 17px;
+  }
+  .brief-explanation {
+    font-size: 13px;
+    padding: 9px 10px;
+  }
+  .brief-scroll {
+    gap: 8px;
+  }
+  .brief-metrics b,
+  .brief-actions button {
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .guide-layer .tour-actions button {
+    font-size: 12px;
+    padding: 0 10px;
+  }
+}
+@media (max-width: 900px) {
+  .guide-layer .tour:not(.is-minimized) {
+    max-height: min(61dvh, 100% - 24px);
+  }
+  .guide-layer [data-tour-jump]:not([hidden]) {
+    display: inline-flex;
+  }
+  .guide-layer .tour-actions {
+    padding-top: 6px;
+    margin-top: 6px;
+  }
+  .guide-layer .tour-head {
+    margin-bottom: 4px;
+  }
+  .guide-layer .tour-drag-grip {
+    display: none;
+  }
+  .guide-layer .tour-mode-toggle,
+  .guide-layer .tour-minimize-btn {
+    padding: 4px 6px;
+  }
+}
+/* Reserve the center for the ambulance route. Keep the highlighted switch above the briefing. */
+@media (min-width: 901px) {
+  .guide-layer:is(
+      [data-stop='queries'],
+      [data-stop='rca'],
+      [data-stop='agent'],
+      [data-stop='layers'],
+      [data-stop='builder']
+    )
+    .tour:not(.is-dragged, .is-minimized) {
+    left: auto;
+    right: max(30px, calc((100vw - 1560px) / 2 + 16px));
+    translate: none;
+    bottom: var(--guide-floor, 100px);
+    width: min(460px, 40vw);
+  }
+  .guide-layer[data-stop='rca'] .tour:not(.is-dragged, .is-minimized) {
+    max-height: max(240px, calc(var(--guide-space, 650px) - 232px));
+  }
+  body:has(.guide-layer[data-stop='rca'] .tour:not(.is-dragged, .is-minimized))
+    .city
+    .city-stage
+    .panel-sources:not(.is-minimized, .is-dragged) {
+    height: 220px;
+    width: min(460px, 40vw);
+    bottom: auto;
+    right: 16px;
+  }
+  body:has(.guide-layer[data-stop='rca']) .panel-sources .sources,
+  body:has(.guide-layer[data-stop='rca']) .sources [data-source-row='hr'] {
+    order: -1;
+  }
+  body:has(.guide-layer[data-stop='queries'] .tour:not(.is-dragged, .is-minimized))
+    .city-stage
+    .detail-card:not(.is-dragged, .is-minimized) {
+    left: calc(50% - 90px);
+    width: min(395px, 100% - 835px);
+  }
+  .guide-layer[data-stop='rca'] .brief-explanation div + div {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+  .guide-layer[data-stop='rca'] .brief-scroll {
+    gap: 8px;
+  }
+  .guide-layer[data-stop='rca'] .brief-explanation {
+    padding: 9px 12px;
+  }
+  .guide-layer[data-stop='rca'] .brief-explanation :is(b, p) {
+    display: inline;
+  }
+  .guide-layer[data-stop='rca'] .brief-explanation b {
+    margin-right: 8px;
+  }
+  .guide-layer[data-stop='rca'] .brief-live {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+  .guide-layer[data-stop='rca'] .brief-live output {
+    grid-column: 1/-1;
+  }
+}
+@media (min-width: 901px) and (max-height: 850px) {
+  .guide-layer[data-stop='rca'] .brief-explanation {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .guide-layer[data-stop='rca'] .tour-actions {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+  .guide-layer[data-stop='rca'] .brief-scroll {
+    gap: 6px;
+  }
+}
+@media (min-width: 901px) and (max-height: 850px) {
+  .guide-layer[data-stop='rca'] .tour:not(.is-dragged, .is-minimized) {
+    padding-block: 10px;
+  }
+  .guide-layer[data-stop='rca'] .tour-head {
+    margin-bottom: 1px;
+  }
+  .guide-layer[data-stop='rca'] .brief-live {
+    gap: 3px;
   }
 }

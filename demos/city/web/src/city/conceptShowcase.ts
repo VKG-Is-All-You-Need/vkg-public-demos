@@ -291,9 +291,13 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
       </article>
       <article class="sandbox">
         <h3>${t('动作试算', 'Try a change')}
-          <button class="sandbox-tip" data-try>${book==='hospital_signal_opt' && role==='Ops' && green!==5
-            ? t('试试 5 秒绿灯，看看安全红线 →','Try a 5-second green →')
-            : role==='Ops' ? t('试试普通访客权限 →','Try Viewer access →') : t('切回调度员 →','Switch to Dispatcher →')}</button>
+          <button class="sandbox-tip" data-try>${
+            book === 'hospital_signal_opt' && role === 'Ops' && green !== 5
+              ? t('试试 5 秒绿灯，看看安全红线 →', 'Try a 5-second green →')
+              : role === 'Ops'
+                ? t('试试普通访客权限 →', 'Try Viewer access →')
+                : t('切回调度员 →', 'Switch to Dispatcher →')
+          }</button>
         </h3>
         <div class="choices"><button data-role="Ops" aria-pressed="${role === 'Ops'}">${t('交通调度员（有权限）', 'Dispatcher (Allowed)')}</button>
         <button data-role="Viewer" aria-pressed="${role === 'Viewer'}">${t('普通访客（仅查看）', 'Viewer (Read-only)')}</button></div>
@@ -420,6 +424,7 @@ export function mountConcept(
   signal: AbortSignal,
   boot: () => Promise<CityEngine | null>,
   navigate: (view: 'city' | 'builder' | 'layers' | 'agent') => void,
+  notify: () => void,
 ) {
   const root = app.querySelector<HTMLElement>('#concept-design')!;
   const get = (q: string) => root.querySelector<HTMLElement>(q)!;
@@ -430,11 +435,15 @@ export function mountConcept(
   let seq = 0;
   let timer = 0;
   function compare() {
+    notify();
     const result = get('[data-result]');
     const preview = state.preview;
     if (state.role === 'Viewer') {
       const title = plainSpec(getLocale(), state.book).title;
-      const label = state.book === 'hospital_signal_opt' ? title + ' · ' + state.green + translate(getLocale())(' 秒', ' s') : title;
+      const label =
+        state.book === 'hospital_signal_opt'
+          ? title + ' · ' + state.green + translate(getLocale())(' 秒', ' s')
+          : title;
       result.querySelector('details')?.before(viewerComparison(label));
     } else if (preview?.authorized) {
       const effect = result.querySelector('[data-effect]');
@@ -530,10 +539,10 @@ export function mountConcept(
         return;
       }
       if (d.try !== undefined) {
-        if (state.book === 'hospital_signal_opt' && state.role === 'Ops' && state.green !== 5) state.green = 5;
+        if (state.book === 'hospital_signal_opt' && state.role === 'Ops' && state.green !== 5)
+          state.green = 5;
         else state.role = state.role === 'Ops' ? 'Viewer' : 'Ops';
-      }
-      else if (d.spec) state.spec = d.spec === 'technical' ? 'technical' : 'plain';
+      } else if (d.spec) state.spec = d.spec === 'technical' ? 'technical' : 'plain';
       else if (d.book) state.book = d.book as PlaybookId;
       else if (d.role) state.role = d.role as Sandbox['role'];
       else if (d.green) state.green = Number(d.green);
@@ -544,7 +553,7 @@ export function mountConcept(
       }
       redraw();
       const selector = ['book', 'green', 'role', 'spec'].find((k) => d[k]);
-      if (d.try !== undefined) get('[data-try]').focus({preventScroll:true});
+      if (d.try !== undefined) get('[data-try]').focus({ preventScroll: true });
       if (selector) get(`[data-${selector}="${d[selector]}"]`).focus({ preventScroll: true });
       if (!d.spec) void preview();
     },
@@ -587,4 +596,16 @@ export function mountConcept(
     },
     { once: true },
   );
+  return {
+    state,
+    async present(action: 'viewer' | 'short' | 'safe') {
+      window.clearTimeout(timer);
+      state.book = 'hospital_signal_opt';
+      state.role = action === 'viewer' ? 'Viewer' : 'Ops';
+      state.green = action === 'short' ? 5 : 37;
+      state.preview = undefined;
+      redraw();
+      await preview();
+    },
+  };
 }

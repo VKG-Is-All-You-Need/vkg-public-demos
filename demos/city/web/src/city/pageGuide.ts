@@ -1,95 +1,26 @@
 import { currentLang, tr } from '../i18n/runtime';
 import { tCity } from '../i18n/dict';
-import { attachFloatingCardDrag } from './floatingCardDrag';
+import { element as el } from './chatMarkdown';
+import {
+  demoLabel,
+  liveResult,
+  layerActions,
+  stops,
+  type Demo,
+  type LiveState,
+  type StopId,
+} from './briefing';
+import type { Windows } from './floatingWindow';
 
-export const stops = [
-  {
-    id: 'overview',
-    targets: ['#concept-overview'],
-    zh: [
-      '从城市地图到安全调度',
-      '虚拟知识图谱（VKG）把地图、业务记录和传感器连起来。看看调度员如何查清拥堵原因，再按规则放行救护车。',
-    ],
-    en: [
-      'From maps to dispatch',
-      'A virtual knowledge graph (VKG) connects maps, records and sensors. See how a dispatcher traces a traffic jam and checks that an ambulance can pass safely.',
-    ],
-  },
-  {
-    id: 'sandbox',
-    targets: ['#concept-kinetics .sandbox'],
-    zh: [
-      '试试谁能调绿灯',
-      '选「普通访客」查看权限限制。换回调度员，把绿灯调到 5 秒，看看哪条安全规则会拦住这次改动。',
-    ],
-    en: [
-      'Who can change a light?',
-      'Select Viewer to check access. Switch back to Dispatcher and try a 5-second green to see which safety rule blocks the change.',
-    ],
-  },
-  {
-    id: 'queries',
-    targets: ['[data-city-viewport]', '[data-workbench-tab="queries"]'],
-    zh: [
-      '在 3D 城市里查实况',
-      '点击楼房、车辆或树木，打开汇集多处记录的对象百科。拖动时间轴查看一周变化，也可以从「查询洞察」选个问题。',
-    ],
-    en: [
-      'Explore the live city',
-      'Select a building, vehicle or tree to see its records across sources. Scrub through the week on the timeline or pick a question in Queries.',
-    ],
-  },
-  {
-    id: 'rca',
-    targets: ['.panel-queries', '[data-source-row="hr"]'],
-    zh: [
-      '少一份证据，结论会变吗？',
-      '沿着急救拥堵的原因链，关掉「企业与门禁」。对比置信度，看看 3D 图里的哪段连线变成虚线。还可以查积水和传感器异常。',
-    ],
-    en: [
-      'What if evidence goes missing?',
-      'Follow the ambulance delay, then turn off Companies and access control. Compare confidence and look for a dashed link in 3D. Try flooding or a sensor alert next.',
-    ],
-  },
-  {
-    id: 'agent',
-    targets: ['.panel-queries'],
-    zh: [
-      '执行一次，再看前后变化',
-      '选择「晚高峰信号配时」，检查方案后点「执行」。比较绿灯时长、排队车辆和救护车到院时间，再试试一键撤回。',
-    ],
-    en: [
-      'Apply a change and compare',
-      'Choose rush-hour signal timing, review the plan and apply it. Compare green time, queues and ambulance arrival time, then try Undo.',
-    ],
-  },
-  {
-    id: 'layers',
-    targets: ['.solo-bar'],
-    zh: [
-      '逐层看清数据怎么用',
-      '从「全部 4 层」切到 L1–L4，依次查看数据源、SQL 如何连接数据、对象之间的关系，以及每次操作的记录。',
-    ],
-    en: [
-      'Explore one layer at a time',
-      'Switch from All 4 Layers to L1–L4 to inspect sources, see how SQL connects records, explore object links and review action history.',
-    ],
-  },
-  {
-    id: 'builder',
-    targets: ['[data-city-view="builder"]', '.city-topbar [data-copilot-launch]'],
-    zh: [
-      '自己搭建，或直接提问',
-      '点「本体构造」看城市模型如何分五步搭成。打开顶栏「城市助手」，用内置示例提问，或连接自己的大模型查询全城数据。',
-    ],
-    en: [
-      'Build the model or ask a question',
-      'Open Builder for the five steps behind this city. In City Copilot, try a sample question or connect your own model to query city data.',
-    ],
-  },
-] as const;
+export { stops };
 
-export type StopId = (typeof stops)[number]['id'];
+interface Presenter {
+  enter: (id: StopId) => void;
+  state: () => LiveState;
+  run: (action: Demo, signal: AbortSignal) => Promise<void>;
+  windows: Windows;
+}
+
 type GuideAction = 'open' | 'next' | 'prev' | 'close';
 export function guideIndex(index: number, action: GuideAction) {
   if (action === 'open') return 0;
@@ -98,23 +29,91 @@ export function guideIndex(index: number, action: GuideAction) {
   return index + 1 === stops.length ? -1 : index + 1;
 }
 
-export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
+export function mountGuide({ enter, state, run, windows }: Presenter, signal: AbortSignal) {
   const layer = document.querySelector<HTMLElement>('[data-guide-layer]')!;
   const box = layer.querySelector<HTMLElement>('[data-tour]')!;
   const get = (name: string) => box.querySelector<HTMLElement>(`[data-tour-${name}]`)!;
-  let drag: ReturnType<typeof attachFloatingCardDrag> | undefined;
-  let dragSession: AbortController | undefined;
+  const chapter = el('span', undefined, 'brief-chapter');
+  get('step').after(chapter);
+  const closeButton = el('button', '×', 'brief-close');
+  closeButton.dataset.guideClose = '';
+  get('autoplay-toggle').parentElement!.append(closeButton);
+  const scroll = el('div', undefined, 'brief-scroll');
+  const headline = get('title');
+  headline.before(scroll);
+  const explanation = el('div', undefined, 'brief-explanation');
+  const metrics = el('div', undefined, 'brief-metrics');
+  const live = el('div', undefined, 'brief-live');
+  const caption = el('b'),
+    actions = el('div', undefined, 'brief-actions'),
+    status = el('output');
+  status.dataset.guideStatus = '';
+  live.append(caption, actions, status);
+  get('text').remove();
+  scroll.append(headline, explanation, metrics, live, get('jump'));
+  let working = false;
+  let failed = false;
+  function update() {
+    const stop = stops[index];
+    if (!stop || !stop.actions.length) return;
+    const current = state();
+    for (const button of actions.querySelectorAll('button')) {
+      const id = button.dataset.demo as Demo;
+      const label = demoLabel(id, current);
+      if (button.textContent !== label) button.textContent = label;
+      button.disabled = working || (id === 'signal' && current.busy);
+      if (id === 'coverage') button.setAttribute('aria-pressed', String(!current.hr));
+      if (id in layerActions)
+        button.setAttribute(
+          'aria-pressed',
+          String(current.layer === layerActions[id as keyof typeof layerActions]),
+        );
+    }
+    const text = working
+      ? tr('正在处理…', 'Working…')
+      : failed
+        ? tr('操作未完成，请重试', 'Could not complete the action. Try again.')
+        : liveResult(stop.id, current);
+    status.hidden = !text;
+    if (status.textContent !== text) status.textContent = text;
+    status.classList.toggle(
+      'caution',
+      failed || (stop.id === 'rca' && !current.hr) || (stop.id === 'sandbox' && !current.sandbox?.conforms),
+    );
+  }
+  actions.addEventListener(
+    'click',
+    async (ev) => {
+      const action = (ev.target as HTMLElement).closest('button')?.dataset.demo as Demo | undefined;
+      if (!action || working || !session) return;
+      pause();
+      const ticket = session.signal;
+      failed = false;
+      working = true;
+      update();
+      try {
+        await run(action, ticket);
+      } catch {
+        if (!ticket.aborted) failed = true;
+      } finally {
+        if (!ticket.aborted) {
+          working = false;
+          update();
+        }
+      }
+    },
+    { signal },
+  );
   const segments = stops.map(() => document.createElement('i'));
   get('bar').append(...segments);
   let index = -1;
-  let mini = false;
   let autoplay = false;
   let timer = 0;
   let frame = 0;
   let session: AbortController | undefined;
   const rings: HTMLElement[] = [];
   const jump = get('jump');
-  const mobile = matchMedia('(max-width:1080px)');
+  const mobile = matchMedia('(max-width:900px)');
   const behavior = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
   const launchers = document.querySelectorAll<HTMLButtonElement>('[data-guide-start],[data-city-tour]');
   function position() {
@@ -123,7 +122,8 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
     const origin = layer.getBoundingClientRect();
     const targets = stops[index].targets;
     rings.forEach((ring, i) => {
-      const rect = document.querySelector(targets[i])?.getBoundingClientRect();
+      const target = document.querySelector<HTMLElement>(targets[i]);
+      const rect = target?.closest('.is-minimized') ? undefined : target?.getBoundingClientRect();
       ring.hidden = !rect?.width || !rect.height;
       if (!rect || ring.hidden) return;
       Object.assign(ring.style, {
@@ -147,7 +147,7 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
           ? tr('查看城市 ↑', 'See city ↑')
           : tr('查看查询 ↓', 'See queries ↓');
     } else jump.hidden = true;
-    drag?.reclamp();
+    windows.reclamp('guide');
   }
   const queue = () => {
     if (!frame && index >= 0) frame = requestAnimationFrame(position);
@@ -156,7 +156,31 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
     if (index < 0) return;
     const lang = currentLang();
     const stop = stops[index];
-    const [title, copy] = stop[lang];
+    const { chapter: part, title, background, takeaway, metrics: proof } = stop[lang];
+    const mini = windows.mini('guide');
+    chapter.textContent = part;
+    closeButton.title = tr('关闭导览', 'Close guide');
+    closeButton.setAttribute('aria-label', closeButton.title);
+    const block = (heading: string, copy: string) => {
+      const row = el('div');
+      row.append(el('b', heading), el('p', copy));
+      return row;
+    };
+    explanation.replaceChildren(
+      block(tr('业务背景', 'Background'), background),
+      block(tr('正在看什么 · 核心价值', 'What you’re seeing'), takeaway),
+    );
+    metrics.replaceChildren(...proof.map((value) => el('b', value)));
+    caption.textContent = tr('现场一键演示', 'Live demo');
+    live.hidden = !stop.actions.length;
+    actions.replaceChildren(
+      ...stop.actions.map((id) => {
+        const btn = el('button');
+        btn.dataset.demo = id;
+        return btn;
+      }),
+    );
+    update();
     const last = index === stops.length - 1;
     const mode = autoplay ? 'auto' : 'manual';
     box.dataset.mode = get('progress').dataset.mode = mode;
@@ -165,7 +189,7 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
     get('expanded').hidden = mini;
     get('mini-bar').hidden = !mini;
     get('title').textContent = get('mini-title').textContent = title;
-    get('text').textContent = copy;
+
     get('step').textContent = get('mini-step').textContent = [index + 1, stops.length]
       .map((n) => String(n).padStart(2, '0'))
       .join(' / ');
@@ -185,7 +209,7 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
       button.setAttribute('aria-expanded', String(!expand));
     }
     for (const name of ['prev', 'mini-prev']) get(name).toggleAttribute('disabled', !index);
-    get('next').textContent = tCity(lang, last ? 'ui.tourDone' : 'ui.tourNext');
+    get('next').textContent = last ? tr('完成导览', 'Finish guide') : tCity(lang, 'ui.tourNext');
     for (const dir of ['prev', 'next']) {
       const b = get('mini-' + dir);
       b.title = get(dir).textContent!;
@@ -232,28 +256,16 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
     const stop = stops[index];
     layer.hidden = box.hidden = !stop;
     for (const btn of launchers) btn.setAttribute('aria-expanded', String(!!stop));
+    failed = working = false;
+    scroll.scrollTop = 0;
     if (action === 'open' || !stop) {
-      mini = false;
       autoplay = false;
-      drag?.reset();
-      dragSession?.abort();
-      dragSession = undefined;
-      drag = undefined;
+      windows.resetWindow('guide');
     }
     if (!stop) {
       session = undefined;
       delete layer.dataset.stop;
       return;
-    }
-    if (!drag) {
-      dragSession = new AbortController();
-      drag = attachFloatingCardDrag({
-        card: box,
-        getContainer: () => layer,
-        handleSelector: '[data-tour-drag-handle]',
-        allowBodyMouseDrag: true,
-        signal: dragSession.signal,
-      });
     }
     if (index === stops.length - 1) autoplay = false;
     layer.dataset.stop = stop.id;
@@ -287,6 +299,7 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
       },
       { once: true },
     );
+    document.querySelector('[data-city]')!.addEventListener('city-layout', queue, opts);
     window.addEventListener('resize', queue, opts);
     window.addEventListener('scroll', queue, { ...opts, capture: true, passive: true });
     document.addEventListener('keydown', keys, opts);
@@ -314,7 +327,10 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
     'click',
     () => {
       pause();
-      document.querySelector(jump.dataset.target!)?.scrollIntoView({ block: 'center', behavior: behavior() });
+      const target = document.querySelector<HTMLElement>(jump.dataset.target!);
+      const panel = target?.closest<HTMLElement>('.is-minimized')?.dataset.window;
+      if (panel === 'left' || panel === 'right') windows.minimize(panel, false);
+      target?.scrollIntoView({ block: 'center', behavior: behavior() });
     },
     { signal },
   );
@@ -325,14 +341,23 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
     b.addEventListener(
       'click',
       () => {
-        mini = !mini;
-        sync();
+        const mini = !windows.mini('guide');
+        windows.minimize('guide', mini);
         get(mini ? 'mini-bar' : 'expanded')
           .querySelector<HTMLButtonElement>('[data-tour-minimize-toggle]')
           ?.focus({ preventScroll: true });
       },
       { signal },
     );
+  get('mini-bar').addEventListener(
+    'click',
+    (ev) => {
+      if (!(ev.target as Element).closest('button')) windows.minimize('guide', false);
+    },
+    { signal },
+  );
+  box.addEventListener('guide-mini', sync, { signal });
+  closeButton.addEventListener('click', () => move('close'), { signal });
   get('skip').addEventListener('click', () => move('close'), { signal });
   get('autoplay-toggle').addEventListener(
     'click',
@@ -345,5 +370,5 @@ export function mountGuide(enter: (id: StopId) => void, signal: AbortSignal) {
   );
   const close = () => move('close');
   signal.addEventListener('abort', close, { once: true });
-  return { close, sync, isOpen: () => index >= 0 };
+  return { close, sync, update, isOpen: () => index >= 0 };
 }

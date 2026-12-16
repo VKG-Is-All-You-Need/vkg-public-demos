@@ -61,10 +61,9 @@ import { observationAt } from '../lib/city/weather';
 import { city } from '../lib/geo/city';
 import { term } from '../lib/geo/names';
 import { highlight } from '../lib/highlight';
-import {
-  DEFAULT_TOUR_CARD_MARGIN,
-  attachFloatingCardDrag,
-} from './floatingCardDrag';
+import { mountWindows } from './floatingWindow';
+import { layerActions } from './briefing';
+import type { mountConcept } from './conceptShowcase';
 import { infoCard, type ClassUsage } from './info';
 import { prefersReducedMotion } from './lifecycle';
 import type {
@@ -227,7 +226,7 @@ function focusFor(queryId: CityQueryId, row: ResultRow): FocusTarget | null {
 }
 
 export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageView,
-  startDbBoot: () => Promise<CityEngine | null>) {
+  startDbBoot: () => Promise<CityEngine | null>, sandbox: () => ReturnType<typeof mountConcept>) {
   let intersecting = false;
   let stageInViewport = false;
   const visible = () => intersecting && !document.hidden;
@@ -265,23 +264,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   const sourcesPanel = root.querySelector<HTMLElement>('.panel-sources')!;
   const timeline = root.querySelector<HTMLElement>('.timeline')!;
 
-  const cardDrag = attachFloatingCardDrag({
-    card,
-    getContainer: () => viewport,
-    getBottomObstacle: () => timeline,
-    handleSelector: '[data-card-drag-handle]',
-    allowBodyMouseDrag: true,
-    margin: DEFAULT_TOUR_CARD_MARGIN,
-    signal,
-  });
-
-  const copilotDrag = attachFloatingCardDrag({
-    card: root.querySelector<HTMLElement>('[data-copilot]')!,
-    getContainer: () => stage,
-    getBottomObstacle: () => timeline,
-    handleSelector: '.cp-title',
-    signal,
-  });
+  const windows = mountWindows(root,signal);
+  let refreshGuide = () => {};
 
   // Agent, Evolution, Wiki Search, and Technical Evidence elements
   const wikiSearchInput = root.querySelector<HTMLInputElement>('[data-wiki-search]')!;
@@ -533,7 +517,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   const renderWikiCard = (wiki: EntityWikiDossier) => {
     lastWikiDossier = wiki;
     const sameEntity = card.dataset.activeEntityKey === wiki.entityKey;
-    const prevScrollTop = sameEntity ? card.scrollTop : 0;
+    const prevScrollTop = sameEntity ? card.querySelector('.wiki-body')?.scrollTop || card.scrollTop : 0;
     const prevYamlOpen = sameEntity
       ? Boolean(card.querySelector<HTMLDetailsElement>('[data-wiki-frontmatter]')?.open)
       : false;
@@ -565,6 +549,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       if (opened) card.querySelector('[data-rdf]')?.setAttribute('open', '');
       const log = card.querySelector('.wiki-ledger-scroll');
       if (log && logScroll) log.scrollTop = logScroll;
+      const scroll = card.querySelector('.wiki-body');
+      if (scroll) scroll.scrollTop = prevScrollTop;
       card.scrollTop = prevScrollTop;
     }
     card.dataset.activeEntityKey = wiki.entityKey;
@@ -574,7 +560,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     card.classList.remove('is-info');
     card.classList.toggle('is-collapsed', cardCollapsed);
     card.hidden = false;
-    cardDrag.reclamp();
+    windows.wiki();
+    refreshGuide();
 
     const info: SelectionInfo = {
       selection: wiki.selection as Selection,
@@ -611,7 +598,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       card.classList.remove('is-urban', 'is-linked-wiki');
       card.classList.add('is-info');
       card.hidden = false;
-      cardDrag.reclamp();
+      windows.wiki();
       if (lastSelectionKey) {
         lastSelectionKey = '';
         scene?.select(null);
@@ -623,7 +610,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       lastWikiDossier = null;
       delete card.dataset.activeEntityKey;
       card.hidden = true;
-      cardDrag.reset();
+      if (windows.mini('wiki') || card.classList.contains('is-dragged')) windows.resetWindow('wiki');
       lastCardHtml = '';
       if (lastSelectionKey) {
         lastSelectionKey = '';
@@ -656,7 +643,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       card.innerHTML = html;
     }
     card.hidden = false;
-    cardDrag.reclamp();
+    windows.wiki();
   };
 
   const rcaPane = root.querySelector<HTMLElement>('[data-workbench-panel="rca"]')!;
@@ -677,6 +664,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   };
   const presentRca = (result: RcaResult | null) => {
     rcaResult = result;
+    refreshGuide();
     if (solo === 1) inspector.update(solo);
     syncNeedBadges();
     if (result) scene?.setInsets(insets());
@@ -799,6 +787,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   let agentError = false;
 
   const syncAgentControls = () => {
+    refreshGuide();
     const ready = Boolean(engine?.isReady());
     const key = dbBootFailed ? 'db.errorFallback' : !ready ? 'agent.loading'
       : agentError ? 'agent.error' : agentBusy && !activeProposal ? 'agent.busy' : null;
@@ -1155,7 +1144,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       `${activeSourcesSet.size} / ${SOURCES.length} connected`,
     );
     syncHud();
+    windows.updateCount(activeSourcesSet.size,SOURCES.length);
     scene?.setSources(activeSourcesSet);
+    refreshGuide();
     void refreshRca();
   };
 
@@ -1223,7 +1214,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       wikiBackStack = [];
       wikiForwardStack = [];
     }
-    if (!sameSelection(next, selection)) cardCollapsed = false;
+    if (!sameSelection(next, selection)) {
+      cardCollapsed = false;
+      if (next) windows.minimize('wiki',false);
+    }
     selection = next;
     if (next) infoTarget = null;
     if (!next) {
@@ -1233,7 +1227,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       delete card.dataset.activeEntityKey;
       scene?.select(null);
       card.hidden = true;
-      cardDrag.reset();
+      windows.resetWindow('wiki');
+      refreshGuide();
       return;
     }
     if ((detail || next.type !== 'person') && (via === 'link' || via === 'back' || via === 'forward')) {
@@ -1470,7 +1465,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         if (lastWikiDossier) {
           renderWikiCard(lastWikiDossier);
         }
-        cardDrag.reclamp();
+        windows.wiki();
       }
     },
     { signal },
@@ -1596,6 +1591,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       lastAgentTrace = { titleZh: playbook.titleZh, titleEn: playbook.titleEn,
         steps: run.steps, narrativeZh: run.narrativeZh, narrativeEn: run.narrativeEn };
       presentAction(run.proposal);
+      return run.proposal;
     } catch (err) {
       if (stale()) return;
       console.error('[city] demo failed', err);
@@ -1608,13 +1604,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   playbookButtons.forEach(btn => btn.addEventListener('click',
     () => void runDemo(btn.dataset.playbookBtn as PlaybookId), { signal }));
 
-  proposalCard.addEventListener('click', (event) => {
-    const target = event.target as Element;
-    const proposal = activeProposal;
-    if (!proposal || agentBusy) return;
-    const undo = target.closest('[data-result-undo]');
-    if (undo || target.closest('[data-proposal-approve]')) {
-      void withAgentLock(async () => {
+  const applyProposal = (proposal:ActionProposal, undo:boolean) =>
+    withAgentLock(async () => {
         const result = await (undo ? engine!.undoProposal(proposal.proposalId) : engine!.executeProposal(proposal.proposalId));
         stateRevision = result.stateRevision;
         presentAction(proposal, result);
@@ -1624,6 +1615,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         toastTimer = window.setTimeout(() => { toast.hidden = true; }, 3600);
         await syncVersionUi();
       });
+
+  proposalCard.addEventListener('click', (event) => {
+    const target = event.target as Element;
+    const proposal = activeProposal;
+    if (!proposal || agentBusy) return;
+    const undo = target.closest('[data-result-undo]');
+    if (undo || target.closest('[data-proposal-approve]')) {
+      void applyProposal(proposal,!!undo);
     } else if (target.closest('[data-proposal-dismiss]')) {
       void withAgentLock(async () => {
         const chat = inChat();
@@ -1779,6 +1778,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   syncNightButton();
 
   const syncViewButton = () => {
+    windows.schedule();
+    refreshGuide();
     root.dataset.view = view;
     viewButtons.find(b => b.dataset.cityView === 'builder')!.querySelector('span')!.textContent =
       tr('本体构造', 'Builder');
@@ -1962,25 +1963,74 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     },
     { signal },
   );
-  const guide = mountGuide((id) => {
-    if (nativeFullscreen() || pseudoFullscreen) void toggleFullscreen();
-    dismissHint();
-    if (id === 'overview' || id === 'sandbox') return;
-    if (copilot.visible()) copilot.open(false);
-    infoTarget = null;
-    select(null);
-    if (id === 'layers') {
-      setSoloLayer(null);
-      return;
+  const signalReceipt = () => activePlaybook === 'hospital_signal_opt' && activeProposalExecution?.stateRevision === stateRevision ? activeProposalExecution : null;
+  const guide = mountGuide({
+    windows,
+    enter(id) {
+      if (nativeFullscreen() || pseudoFullscreen) void toggleFullscreen();
+      dismissHint();
+      if (id === 'overview' || id === 'sandbox') return;
+      if (copilot.visible()) copilot.open(false);
+      infoTarget = null;
+      select(null);
+      if (id === 'layers') {
+        setSoloLayer(null);
+        return;
+      }
+      setView('city');
+      if (id === 'builder') return;
+      windows.minimize('left',false);
+      if (id === 'rca') {
+        windows.minimize('right',false);
+        rcaCase = 'er_congestion';
+        windows.rightScroll.scrollTop=0;
+      }
+      switchWorkbenchTab(id);
+      if (id==='rca' && innerWidth>900) {
+        const hr=sourcesPanel.querySelector<HTMLElement>('[data-source-row="hr"]')!;
+        const delta=hr.getBoundingClientRect().bottom-windows.rightScroll.getBoundingClientRect().bottom;
+        if(delta>0)windows.rightScroll.scrollTop=delta+5;
+      }
+    },
+    state(){
+      const {state}=sandbox();
+      return { sandbox:state.book==='hospital_signal_opt'?state.preview:undefined,green:state.green,hr:activeSourcesSet.has('hr'),
+        diagnosis:rcaResult,execution:signalReceipt(),layer:solo,hospital:!card.hidden && card.dataset.activeEntityKey==='building:10',
+        busy:agentBusy || !!demo };
+    },
+    async run(action,ticket){
+      if(action==='viewer'||action==='short'||action==='safe')return sandbox().present(action);
+      if(action==='builder')return setView('builder');
+      if(action==='assistant')return copilot.open(true);
+      if(action==='ontology'||action==='sources'||action==='all')return setSoloLayer(layerActions[action]);
+      const db=await startDbBoot();
+      if(!db)throw Error('City database unavailable');
+      if(ticket.aborted)return;
+      setView('city');
+      if(action==='hospital'){
+        windows.minimize('wiki',false);
+        await openEntityByKey('building:10');
+        return;
+      }
+      if(action==='coverage'){
+        if(rcaOwner!=='panel'||rcaCase!=='er_congestion'||t!==cases.er_congestion.time){
+          rcaCase='er_congestion';
+          switchWorkbenchTab('rca');
+        }
+        toggleSource('hr');
+        return;
+      }
+      if(activeProposal && signalReceipt()?.committed){
+        await applyProposal(activeProposal,true);
+        return;
+      }
+      if(!showAgentScene)switchWorkbenchTab('agent');
+      const proposal=await runDemo('hospital_signal_opt');
+      if(!ticket.aborted && proposal && proposal===activeProposal && proposal.conforms)await applyProposal(proposal,false);
+      else if(!ticket.aborted)throw Error('Signal proposal unavailable');
     }
-    setView('city');
-    if (id === 'builder') return;
-    if (id === 'rca') {
-      rcaCase = 'er_congestion';
-      sourcesPanel.scrollTop = 0;
-    }
-    switchWorkbenchTab(id);
   }, signal);
+  refreshGuide=guide.update;
   const endTour = guide.close;
   root.querySelector('[data-dismiss-tip]')!.addEventListener('click', () => {
     root.querySelector<HTMLElement>('[data-runtime-tip]')!.hidden = true;
@@ -2018,8 +2068,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     );
   };
 
+  const guideLayer = document.querySelector<HTMLElement>('[data-guide-layer]')!;
+  const home = guideLayer.parentElement!;
   const syncFullscreen = () => {
     const full = nativeFullscreen() || pseudoFullscreen;
+    if (full) stage.append(guideLayer);
+    else if (guideLayer.parentElement === stage) home.insertBefore(guideLayer,home.querySelector('main'));
     stage.classList.toggle('is-fullscreen', full);
     stage.classList.toggle('is-pseudo-fullscreen', pseudoFullscreen);
     document.documentElement.classList.toggle('geo-locked', pseudoFullscreen);
@@ -2028,8 +2082,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         scene?.resetView();
-        cardDrag.reclamp();
-        copilotDrag.reclamp();
+        windows.wiki();
+        windows.schedule();
       }),
     );
   };
@@ -2106,15 +2160,19 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       return { left: 0, right: 0, top: 0, bottom: 0 };
     }
     const area = viewport.getBoundingClientRect();
+    const briefing = document.querySelector<HTMLElement>('.guide-layer:is([data-stop="rca"],[data-stop="agent"]) .tour:not(.is-minimized,.is-dragged)');
+    const right=briefing ?? stage.querySelector<HTMLElement>('[data-copilot]:not([hidden])') ?? sourcesPanel;
+    const floating=(box:HTMLElement)=>box.classList.contains('is-minimized')||box.classList.contains('is-dragged');
     return {
-      left: Math.max(0, queriesPanel.getBoundingClientRect().right - area.left),
-      right: Math.max(0, area.right - (stage.querySelector<HTMLElement>('[data-copilot]:not([hidden])') ?? sourcesPanel).getBoundingClientRect().left),
+      left: floating(queriesPanel)?0:Math.max(0,queriesPanel.getBoundingClientRect().right-area.left),
+      right: floating(right)?0:Math.max(0,area.right-right.getBoundingClientRect().left),
       top: 0,
       bottom: Math.max(0, area.bottom - timeline.getBoundingClientRect().top),
     };
   };
   const resizeObserver = new ResizeObserver(() => scene?.setInsets(insets()));
   resizeObserver.observe(stage);
+  root.addEventListener('city-layout',()=>scene?.setInsets(insets()),{signal});
 
   window.__CITY_DEBUG__ = {
     ready: false,
@@ -2352,6 +2410,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     lock: withAgentLock,
     open() {
       endTour();
+      windows.minimize('copilot',false);
       dismissHint();
       setPlaying(false);
       if (inChat() && activeProposal) scene?.showAction(activeProposal,activeProposalExecution?.status);
@@ -2404,6 +2463,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     renderQueryButtonsList();
     syncPanels();
     syncSources();
+    windows.labels();
     guide.sync();
     renderDirectTools();
     syncAgentControls();
@@ -2455,8 +2515,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       void loadScene();
       if (engine) requestSnapshot(false);
     }
-    cardDrag.reclamp();
-    copilotDrag.reclamp();
+    windows.wiki();
+    windows.schedule();
   };
   document.addEventListener('visibilitychange', syncVisibility, { signal });
   const loader = new IntersectionObserver((entries) => {
@@ -2503,7 +2563,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   syncViewButton();
   showQuery(activeQueryId);
   return {
-    bootDatabase,
+    bootDatabase,refreshGuide,
     navigate(next: PageView | 'agent') {
       setView(next === 'agent' ? 'city' : next);
       if (next === 'agent') switchWorkbenchTab('agent');
