@@ -119,7 +119,6 @@ export function renderAgentResult(
 ): string {
   const t = (key: CityMessageKey) => escapeHtml(tCity(lang, key));
   const tr = (zh: string, en: string) => lang === 'en' ? en : zh;
-  const undone = execution?.status === 'rolled_back';
   const blocked = !proposal.conforms || execution?.status === 'rejected';
   const audit = execution?.auditRecord;
   const report = execution?.shaclReport ?? proposal.shaclReport;
@@ -141,7 +140,7 @@ export function renderAgentResult(
   return `
     ${header}
     ${renderStages(lang, 4, proposal, execution)}
-    ${undone ? '' : `<div class="agent-impact">${metrics.map(([label, before, after, delta]) =>
+    ${execution ? '' : `<div class="agent-impact">${metrics.map(([label, before, after, delta]) =>
       `<div><span>${label}</span><strong>${before ? `${before} → ` : ''}<em>${after}</em></strong><b>${delta}</b></div>`
     ).join('')}</div>`}
     <div class="proposal-actions">

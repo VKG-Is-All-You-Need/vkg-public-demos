@@ -78,12 +78,6 @@ export type InfoTarget =
 
 export type LayerKey = 'data' | 'mapping' | 'graph' | 'ontology';
 
-export interface CityTourStep {
-  focus?: FocusTarget;
-  layer?: LayerKey | 'overview';
-  marker?: string;
-}
-
 export interface SceneCallbacks {
   onSelect(selection: Selection | null): void;
   onInfo(target: InfoTarget): void;
@@ -120,8 +114,6 @@ export interface CityScene {
   setView(view: View): void;
   setPaused(value:boolean):void;
   resetView(): void;
-  tour(step: CityTourStep | null): void;
-  updateTourMarker(marker: string | null): void;
   refreshLocale(): void;
   setInsets(insets: Insets): void;
   setCameraPose(pos: [number, number, number], target: [number, number, number]): void;
@@ -3543,7 +3535,6 @@ export async function createCityScene(
       : null;
   };
 
-  let activeTourMarkerPin: Pin | null = null;
 
   const scene3d: CityScene = {
     setTime(t, isPlaying, nextSpeed) {
@@ -3758,82 +3749,6 @@ export async function createCityScene(
       }
     },
     resetView: goHome,
-    tour(step) {
-      stage.removePins('pin-marker');
-      activeTourMarkerPin = null;
-      if (!step) return;
-      let anchor: THREE.Vector3 | null = null;
-      if (step.focus) {
-        scene3d.focus(step.focus);
-        const f = step.focus;
-        anchor =
-          f.type === 'node'
-            ? toWorld(nodeById.get(f.id)!, 12)
-            : f.type === 'building'
-              ? toWorld(centerOf(f.id), heightOf(buildingOf(f.id)) + 8)
-              : f.type === 'sensor'
-                ? toWorld(sensorById.get(f.id)!.at, 20)
-                : f.type === 'point'
-                  ? toWorld(f.at, 10)
-                  : null;
-      } else if (step.layer) {
-        follow = null;
-        const s = frame(1.4, 2.8);
-        const poses: Record<
-          LayerKey,
-          { target: THREE.Vector3; offset: THREE.Vector3; mark: THREE.Vector3 }
-        > = {
-          data: {
-            target: new THREE.Vector3(0, 20, HALF_D + 70),
-            offset: new THREE.Vector3(160, 300, 760),
-            mark: new THREE.Vector3(0, PILLAR_TOP, HALF_D + 70),
-          },
-          mapping: {
-            target: new THREE.Vector3(0, LAYER.mapping - 40, 60),
-            offset: new THREE.Vector3(320, 260, 1500),
-            mark: new THREE.Vector3(-HALF_W * 0.55, LAYER.mapping, HALF_D),
-          },
-          graph: {
-            target: new THREE.Vector3(0, LAYER.graph - 40, 60),
-            offset: new THREE.Vector3(260, 380, 1050),
-            mark: new THREE.Vector3(-HALF_W * 0.55, LAYER.graph, HALF_D),
-          },
-          ontology: {
-            target: new THREE.Vector3(0, LAYER.ontology - 30, 0),
-            offset: new THREE.Vector3(200, 300, 860),
-            mark: new THREE.Vector3(-ONTOLOGY_HALF.w * 0.6, LAYER.ontology, ONTOLOGY_HALF.d),
-          },
-        };
-        if (step.layer === 'overview') {
-          goHome();
-        } else {
-          const pose = poses[step.layer];
-          stage.flyToPose(
-            pose.target.clone().add(pose.offset.clone().multiplyScalar(s)),
-            pose.target,
-            1800,
-          );
-          anchor = pose.mark;
-        }
-      }
-      if (anchor && step.marker) {
-        activeTourMarkerPin = stage.addPin(
-          `<i></i><span>${escapeHtml(step.marker)}</span>`,
-          anchor,
-          'pin-marker',
-        );
-      }
-    },
-    updateTourMarker(marker) {
-      if (!marker) {
-        stage.removePins('pin-marker');
-        activeTourMarkerPin = null;
-        return;
-      }
-      if (activeTourMarkerPin) {
-        activeTourMarkerPin.element.innerHTML = `<i></i><span>${escapeHtml(marker)}</span>`;
-      }
-    },
     refreshLocale() {
       if (copilotFocus) showCopilot(copilotFocus, false);
       if (activeRca) showRca(activeRca, false);

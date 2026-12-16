@@ -146,13 +146,14 @@ async function applyActionMutationInTx(
   const dayEnd = (dayOf(simTime) + 1) * DAY;
 
   // Read the same half-hour sample the mutation touches, including on repeat runs.
-  const sample = async (key: string, metric: string) => {
-    const result = await tx.query<{ value: number }>(
-      'SELECT value FROM ops.entity_observations_ts WHERE entity_id = $1 AND metric = $2 AND sim_time = $3',
+  const observation = async (key: string, metric: string) => {
+    const result = await tx.query<{ value: number; threshold: number | null }>(
+      'SELECT value, threshold FROM ops.entity_observations_ts WHERE entity_id = $1 AND metric = $2 AND sim_time = $3',
       [key, metric, dayStartSlot],
     );
-    return result.rows[0]?.value ?? null;
+    return result.rows[0];
   };
+  const sample = async (key: string, metric: string) => (await observation(key,metric))?.value ?? null;
 
   switch (toolId) {
     case 'adjust_signal_timing': {
@@ -174,6 +175,7 @@ async function applyActionMutationInTx(
         throw new Error(`Intersection node:${intersectionId} not found.`);
       }
       const beforeRow = beforeRes.rows[0];
+      const eta = intersectionId === 7 ? await observation('emergency:AMB-01', 'dispatch_eta_min') : undefined;
       const queueBefore = await sample(`node:${intersectionId}`, 'queue_vehicles');
 
       const execSql = `UPDATE gis.intersections SET green_ns_sec = $1, green_ew_sec = $2, pedestrian_clearance_sec = $3, signal_mode = 'optimized' WHERE id = $4`;
@@ -186,6 +188,7 @@ async function applyActionMutationInTx(
         `UPDATE ops.entity_observations_ts SET value = GREATEST(0.6, ROUND((value * 0.42)::numeric, 1)) WHERE entity_id = $1 AND metric = 'queue_vehicles' AND sim_time >= $2 AND sim_time < $3`,
         [`node:${intersectionId}`, dayStartSlot, dayEnd],
       );
+      let etaAfter: number | null = null;
       if (intersectionId === 7) {
         await update(
           `UPDATE ops.entity_observations_ts SET value = GREATEST(2.8, ROUND((value * 0.68)::numeric, 1))
@@ -193,9 +196,10 @@ async function applyActionMutationInTx(
            AND sim_time >= $1 AND sim_time < $2`,
           [dayStartSlot, dayEnd],
         );
+        etaAfter = await sample('emergency:AMB-01', 'dispatch_eta_min');
         await update(
           `UPDATE ops.emergency_vehicles SET eta_minutes = $1 WHERE id = 'AMB-01'`,
-          [await sample('emergency:AMB-01', 'dispatch_eta_min')],
+          [etaAfter],
         );
       }
 
@@ -210,8 +214,8 @@ async function applyActionMutationInTx(
         targetEntity: `node:${intersectionId}`,
         impactedEntities: [`node:${intersectionId}`, 'building:10', 'edge:14'],
         candidateCorridorIds: [],
-        beforeState: { intersection: beforeRow, queue: queueBefore },
-        afterState: { intersection: afterRes.rows[0], queue: queueAfter },
+        beforeState: { intersection: beforeRow, queue: queueBefore, eta: eta?.value, etaTarget: eta?.threshold },
+        afterState: { intersection: afterRes.rows[0], queue: queueAfter, eta: etaAfter, etaTarget: eta?.threshold },
         executedSql: statements.join(';\n'),
         titleZh: `优化 ${beforeRow.name_zh} 信号配时`,
         titleEn: `Optimize Signal Timing at ${beforeRow.name_en}`,
@@ -331,7 +335,8 @@ async function applyActionMutationInTx(
       }
       const pumpBefore = pumpRes.rows[0];
       const roadId = Number(pumpBefore.target_road_id);
-      const depthBefore = await sample(`edge:${roadId}`, 'flood_depth_cm');
+      const water = await observation(`edge:${roadId}`, 'flood_depth_cm');
+      const depthBefore = water?.value ?? null;
 
       const execSql = `UPDATE ops.drainage_pumps SET status = 'active', power_pct = $1 WHERE id = $2`;
       await update(execSql, [targetPowerPct, pumpId]);
@@ -387,8 +392,8 @@ async function applyActionMutationInTx(
         targetEntity: sensorId ? `flood_sensor:${sensorId}` : `pump:${pumpId}`,
         impactedEntities: impacted,
         candidateCorridorIds: [],
-        beforeState: { pump: pumpBefore, depth: depthBefore, ...(sensorBefore ?? {}) },
-        afterState: { pump: pumpAfter.rows[0], depth: depthAfter, ...(sensorAfter ?? {}) },
+        beforeState: { pump: pumpBefore, depth: depthBefore, depthAlert: water?.threshold, ...(sensorBefore ?? {}) },
+        afterState: { pump: pumpAfter.rows[0], depth: depthAfter, depthAlert: water?.threshold, ...(sensorAfter ?? {}) },
         executedSql: statements.join(';\n'),
         titleZh: sensorId
           ? `v1.1 联动 ${sensorId} 启动 ${pumpBefore.name_zh}`

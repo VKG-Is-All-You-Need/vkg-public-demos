@@ -9,6 +9,8 @@ import './styles/copilot.css';
 import './styles/builder.css';
 import './styles/soloLayer.css';
 import './styles/concept.css';
+import './styles/guide.css';
+import './styles/comparison.css';
 import type { CityEngine } from './engine/cityEngine';
 
 import {

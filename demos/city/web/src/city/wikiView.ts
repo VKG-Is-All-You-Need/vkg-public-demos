@@ -292,7 +292,7 @@ export function renderWikiDossierHtml(
       </div>
     </div>
 
-    <p class="card-iri"><code>${privatePerson ? tr('已脱敏', 'Masked') : escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
+    ${privatePerson ? `<p class="card-iri">${tr('已脱敏', 'Masked')}</p>` : ''}
 
     <div class="wiki-body">
       ${wiki.documentText?'<pre data-doc-text></pre>':''}
@@ -301,6 +301,7 @@ export function renderWikiDossierHtml(
         ${tr('聚合模式 · 显示人员明细', 'Aggregate mode · Show names')}</button>` : ''}
       <details ${privatePerson ? 'hidden' : ''} class="wiki-yaml" data-wiki-frontmatter${options.yamlOpen ? ' open' : ''}>
         <summary>${escapeHtml(tr('本体元数据 · YAML', 'Ontology metadata · YAML'))}</summary>
+        <p class="card-iri"><code>${privatePerson ? '' : escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
         <pre class="wiki-yaml-pre"><code>${privatePerson ? '' : escapeHtml(wiki.yamlFrontmatter)}</code></pre>
       </details>
 

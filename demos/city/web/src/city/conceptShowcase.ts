@@ -1,3 +1,4 @@
+import { actionComparison, viewerComparison } from './changeComparison';
 import { escapeHtml as esc } from 'vkg-3d-layers/html';
 import { getLocale, subscribeLocale, withLocale, type Locale } from 'vkg-i18n';
 import type { CityEngine } from '../engine/cityEngine';
@@ -245,7 +246,7 @@ function resultHtml(lang: Locale, state: Sandbox) {
   return `<div data-outcome="pass">
     <strong>${t('✓ 校验通过，可以提交', '✓ Checks passed — ready to submit')}</strong>
     <p>${t('✓ 身份权限通过（交通调度员） · ✓ 参数合规 · ✓ 安全规则全部通过', '✓ Dispatcher authorized · ✓ Valid inputs · ✓ All safety checks passed')}</p>
-    <p><b>${t('预计效果', 'Expected effect')}</b>　${esc(expectedEffect(lang, r))}</p>
+    <p data-effect><b>${t('预计效果', 'Expected effect')}</b>　${esc(expectedEffect(lang, r))}</p>
     <p><b>${t('留痕预览', 'Log preview')}</b>　${logTime(lang, r.simTime)} · ${title} · ${target}</p>
     ${validationDetails(lang, r)}</div>`;
 }
@@ -289,7 +290,11 @@ function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
         ${technical ? definition() : `<dl>${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`}
       </article>
       <article class="sandbox">
-        <h3>${t('试一下：换个身份或参数，看系统怎么校验', 'Try a different role or setting')}</h3>
+        <h3>${t('动作试算', 'Try a change')}
+          <button class="sandbox-tip" data-try>${book==='hospital_signal_opt' && role==='Ops' && green!==5
+            ? t('试试 5 秒绿灯，看看安全红线 →','Try a 5-second green →')
+            : role==='Ops' ? t('试试普通访客权限 →','Try Viewer access →') : t('切回调度员 →','Switch to Dispatcher →')}</button>
+        </h3>
         <div class="choices"><button data-role="Ops" aria-pressed="${role === 'Ops'}">${t('交通调度员（有权限）', 'Dispatcher (Allowed)')}</button>
         <button data-role="Viewer" aria-pressed="${role === 'Viewer'}">${t('普通访客（仅查看）', 'Viewer (Read-only)')}</button></div>
         ${
@@ -424,13 +429,28 @@ export function mountConcept(
   let model: ConceptModel | undefined;
   let seq = 0;
   let timer = 0;
+  function compare() {
+    const result = get('[data-result]');
+    const preview = state.preview;
+    if (state.role === 'Viewer') {
+      const title = plainSpec(getLocale(), state.book).title;
+      const label = state.book === 'hospital_signal_opt' ? title + ' · ' + state.green + translate(getLocale())(' 秒', ' s') : title;
+      result.querySelector('details')?.before(viewerComparison(label));
+    } else if (preview?.authorized) {
+      const effect = result.querySelector('[data-effect]');
+      if (effect) effect.replaceWith(actionComparison(preview));
+      else result.querySelector('details')?.before(actionComparison(preview));
+    }
+  }
   function redraw() {
     get('[data-sandbox]').innerHTML = sandbox(getLocale(), state, model);
+    compare();
   }
   function update() {
     const result = get('[data-result]');
     const expanded = !!result.querySelector('details[open]');
     result.innerHTML = resultHtml(getLocale(), state);
+    compare();
     if (expanded) result.querySelector('details')?.setAttribute('open', '');
   }
   async function preview(refresh = false) {
@@ -509,7 +529,11 @@ export function mountConcept(
         document.getElementById('live-runtime')!.scrollIntoView();
         return;
       }
-      if (d.spec) state.spec = d.spec === 'technical' ? 'technical' : 'plain';
+      if (d.try !== undefined) {
+        if (state.book === 'hospital_signal_opt' && state.role === 'Ops' && state.green !== 5) state.green = 5;
+        else state.role = state.role === 'Ops' ? 'Viewer' : 'Ops';
+      }
+      else if (d.spec) state.spec = d.spec === 'technical' ? 'technical' : 'plain';
       else if (d.book) state.book = d.book as PlaybookId;
       else if (d.role) state.role = d.role as Sandbox['role'];
       else if (d.green) state.green = Number(d.green);
@@ -520,6 +544,7 @@ export function mountConcept(
       }
       redraw();
       const selector = ['book', 'green', 'role', 'spec'].find((k) => d[k]);
+      if (d.try !== undefined) get('[data-try]').focus({preventScroll:true});
       if (selector) get(`[data-${selector}="${d[selector]}"]`).focus({ preventScroll: true });
       if (!d.spec) void preview();
     },
@@ -547,6 +572,7 @@ export function mountConcept(
     const top = section?.getBoundingClientRect().top;
     const expanded = !!root.querySelector('.academic[open]');
     root.innerHTML = renderConcept(lang, state, model);
+    compare();
     get('.academic').toggleAttribute('open', expanded);
     if (section && top !== undefined)
       window.scrollBy(0, document.getElementById(section.id)!.getBoundingClientRect().top - top);

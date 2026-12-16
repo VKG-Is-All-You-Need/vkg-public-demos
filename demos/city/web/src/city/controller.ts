@@ -1,3 +1,5 @@
+import { actionComparison, missingSources, sourceComparison, versionComparison, versionSnapshot, type VersionChange } from './changeComparison';
+import { mountGuide } from './pageGuide';
 import { createInspector } from './soloLayerView';
 import {createBuilder,showSample} from './ontologyBuilder';
 import {sourceCatalog} from '../lib/city/sourceCatalog';
@@ -62,13 +64,11 @@ import { highlight } from '../lib/highlight';
 import {
   DEFAULT_TOUR_CARD_MARGIN,
   attachFloatingCardDrag,
-  toggleTourCardMinimized,
 } from './floatingCardDrag';
 import { infoCard, type ClassUsage } from './info';
 import { prefersReducedMotion } from './lifecycle';
 import type {
   CityScene,
-  CityTourStep,
   FocusTarget,
   InfoTarget,
   Insets,
@@ -258,7 +258,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   const timeInput = root.querySelector<HTMLInputElement>('[data-city-time]')!;
   const viewButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-city-view]')];
   const layersButton = viewButtons.find((button) => button.dataset.cityView === 'layers')!;
-  const hint = root.querySelector<HTMLElement>('[data-city-hint]')!;
   const resetButton = root.querySelector<HTMLButtonElement>('[data-city-reset]')!;
   const nightButton = root.querySelector<HTMLButtonElement>('[data-city-night]')!;
   const fullscreenButton = root.querySelector<HTMLButtonElement>('[data-city-fullscreen]')!;
@@ -356,6 +355,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     narrativeEn: string;
   } | null = null;
   let lastEvolutionResult: CityEvolutionResult | null = null;
+  let versionChange: VersionChange | undefined;
   let lastWikiSearchItems: WikiSearchItem[] = [];
   let lastDbBootStage: string | null = null;
   let dbBootFailed = false;
@@ -643,15 +643,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         <div class="card-head-main">
           <span class="card-drag-grip" aria-hidden="true">⋮⋮</span>
           <div>
-            <p class="card-kind">${escapeHtml(tr('实体档案加载中', 'Loading Entity Wiki'))}</p>
-            <h3 class="card-title">${escapeHtml(entityKey)}</h3>
+            <p class="card-kind">${escapeHtml(tr('对象百科', 'Entity Wiki'))}</p>
+            <h3 class="card-title">${escapeHtml(tr('正在读取对象档案…', 'Loading record…'))}</h3>
           </div>
         </div>
         <div class="card-actions">
           <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(closeLabel)}" title="${escapeHtml(closeLabel)}">×</button>
         </div>
-      </div>
-      <p class="card-desc">${escapeHtml(tr('正在加载数据…', 'Loading data…'))}</p>`;
+      </div>`;
     if (html !== lastCardHtml) {
       lastCardHtml = html;
       card.innerHTML = html;
@@ -666,13 +665,23 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   let rcaOwner: 'panel' | 'chat' | null = null;
   let rcaResult: RcaResult | null = null;
   let rcaKey = '';
+  const renderDiagnosis = (result: RcaResult | null) => {
+    renderRca(rcaPane, rcaCase, result);
+    if (!engine || !result || !missingSources(result).length) return;
+    const head = rcaPane.querySelector('.rca-header')!;
+    void engine.readFullCoverage({ caseId: result.caseId, simTime: result.simTime }).then(base => {
+      if (signal.aborted || !head.isConnected || rcaResult !== result) return;
+      const comparison = sourceComparison(base, result);
+      if (comparison) head.after(comparison);
+    }).catch(err => console.error('[city] source comparison',err));
+  };
   const presentRca = (result: RcaResult | null) => {
     rcaResult = result;
     if (solo === 1) inspector.update(solo);
     syncNeedBadges();
     if (result) scene?.setInsets(insets());
     if (view === 'city' || !result) scene?.showRca(result);
-    if (!rcaPane.hidden && rcaOwner) renderRca(rcaPane, rcaCase, result);
+    if (!rcaPane.hidden && rcaOwner) renderDiagnosis(result);
   };
   const clearRca = () => {
     ++rcaReqSeq;
@@ -830,6 +839,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     proposalCard.className = 'proposal-box ' + (!proposal?.conforms ? 'is-blocked' : execution?.status === 'rolled_back' ? 'is-undone' : execution ? 'is-committed' : 'is-pass');
     proposalCard.innerHTML = proposal
       ? renderAgentResult(proposal, execution ?? null, inChat() ? [] : lastAgentTrace?.steps ?? [], currentLang(), activePlaybook) : '';
+    if (proposal && execution) {
+      proposalCard.querySelector('.proposal-actions')!.before(actionComparison(proposal, execution));
+    }
     if (evidenceOpen) proposalCard.querySelector<HTMLDetailsElement>('[data-action-evidence]')!.open = true;
     syncAgentControls();
   };
@@ -1248,7 +1260,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
 
   const switchWorkbenchTab = (tabId: string) => {
     queriesPanel.scrollTop = 0;
-    if (tabId === 'agent' || tabId === 'rca') endTour();
     if (rcaOwner === 'panel' || tabId === 'agent' || tabId === 'rca') clearRca();
     if (tabId !== 'evolution' && showAgentScene !== (tabId === 'agent')) {
       showAgentScene = tabId === 'agent';
@@ -1528,7 +1539,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     const button = (event.target as Element).closest<HTMLButtonElement>('button');
     if (!button) return;
     const data = button.dataset;
-    if (data.rcaCase) {
+    if (data.restoreSources !== undefined && rcaResult) {
+      for (const id of missingSources(rcaResult)) activeSourcesSet.add(id);
+      syncSources();
+      requestSnapshot(false);
+    } else if (data.rcaCase) {
       rcaCase = data.rcaCase as CaseId;
       switchWorkbenchTab('rca');
     } else if (data.rcaEvolve !== undefined) {
@@ -1547,7 +1562,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     demo = current;
     const cleared = resetAgent();
     activePlaybook = id;
-    endTour();
     setView('city');
     infoTarget = null;
     select(null);
@@ -1665,6 +1679,28 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
           )
           .join('')}
       </ul>`;
+    if (versionChange) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = tr('查看版本校验记录','Version checks');
+      details.append(summary, ...evoStepsEl.childNodes);
+      evoStepsEl.replaceChildren(versionComparison(versionChange),details);
+    }
+  };
+
+  const changeVersion = async (target: SemanticVersionId) => {
+    const db = engine!;
+    const at = t;
+    const snapshot = () => versionSnapshot(db).catch(error => {
+      console.error('[city] version comparison', error);
+      return undefined;
+    });
+    const before = await snapshot();
+    const result = target === 'v1.1' ? await db.evolveToV11(at) : await db.switchVersion(target,at);
+    const after = !result.rolledBack && before?.version !== result.activeVersion ? await snapshot() : undefined;
+    versionChange = before && after ? { before, after } : undefined;
+    renderEvolutionSteps(result);
+    return result;
   };
 
   evolveV11Btn.addEventListener(
@@ -1673,8 +1709,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       if (!engine || !engine.isReady()) return;
       await withAgentLock(async () => {
         await resetAgent();
-        const res = await engine!.evolveToV11(t);
-        renderEvolutionSteps(res);
+        await changeVersion('v1.1');
         await syncVersionUi();
         await openEntityByKey('flood_sensor:FS-01');
       });
@@ -1688,8 +1723,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       if (!engine || !engine.isReady()) return;
       await withAgentLock(async () => {
         await resetAgent();
-        const res = await engine!.switchVersion('v1.0', t);
-        renderEvolutionSteps(res);
+        await changeVersion('v1.0');
         if (activeQueryId === 'floodRiskCorridors') {
           activeQueryId = 'queues';
         }
@@ -1770,20 +1804,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     }
   };
   const dismissHint = () => {
-    hint.hidden = true;
     layersButton.classList.remove('is-new');
     try {
       localStorage.setItem(HINT_KEY, '1');
     } catch {
       // Ignore storage errors
     }
-  };
-  const showHint = () => {
-    if (hintSeen() || view !== 'city' || signal.aborted) return;
-    hint.hidden = false;
-    const tools = hint.parentElement!.getBoundingClientRect();
-    const button = layersButton.getBoundingClientRect();
-    hint.style.setProperty('--arrow', `${tools.right - (button.left + button.width / 2)}px`);
   };
   if (!hintSeen()&&initial==='city') layersButton.classList.add('is-new');
 
@@ -1793,9 +1819,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       visible,
       engine: () => engine,
       context: () => ({ simTime: t, sources: activeSourcesSet, detail }),
+      versionChange: () => versionChange,
       async evolve() {
-        const result = await engine!.evolveToV11(t);
-        renderEvolutionSteps(result);
+        const result = await changeVersion('v1.1');
         await syncVersionUi();
         if (result.rolledBack) throw Error(tr(result.messageZh, result.messageEn));
       },
@@ -1936,309 +1962,29 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     },
     { signal },
   );
-  root
-    .querySelector('[data-city-hint-go]')!
-    .addEventListener('click', () => setView('layers'), { signal });
-  root.querySelector('[data-city-hint-close]')!.addEventListener('click', dismissHint, { signal });
-
-  // Guided Tour
-  interface TourStep extends CityTourStep {
-    titleZh: string;
-    titleEn: string;
-    textZh: string;
-    textEn: string;
-    markerZh?: string;
-    markerEn?: string;
-    duration: number;
-    enter(): void;
-  }
-  const byId = (id: CityQueryId) => id;
-  const firstTarget = (): FocusTarget | undefined => {
-    const classic = getClassicQueries().find((q) => q.id === activeQueryId);
-    if (!classic) return undefined;
-    const result = classic.run({ t, sources: activeSourcesSet, detail });
-    const i = result.rows.findIndex((row) => row.hit && focusFor(activeQueryId, row));
-    return i >= 0 ? (focusFor(activeQueryId, result.rows[i]) ?? undefined) : undefined;
-  };
-  const setAllSources = () => {
-    activeSourcesSet = new Set(ALL_SOURCES);
-    syncSources();
-  };
-  const TOUR: TourStep[] = [
-    {
-      titleZh: '街区概览',
-      titleEn: 'District overview',
-      textZh: '九个数据源记录街区一周的变化。地图上的对象关联当日读数和历史趋势。',
-      textEn: 'Nine sources track a week in the district. Map objects link to daily readings and trends.',
-      duration: 9,
-      enter() {
-        setView('city');
-        setAllSources();
-        showQuery(byId('queues'));
-        if (activeProposal) return;
-      if (!reduced) setPlaying(true);
-        scene?.tour({ layer: 'overview' });
-      },
-    },
-    {
-      markerZh: '红灯前排队',
-      markerEn: 'Queue at a red light',
-      titleZh: '信号灯与排队',
-      titleEn: 'Signals and queues',
-      textZh: '路口排队数随信号配时变化，查询结果同步更新。',
-      textEn: 'Queue lengths update as signal timing changes.',
-      duration: 10,
-      enter() {
-        showQuery(byId('queues'));
-        scene?.tour({
-          focus: firstTarget(),
-          marker: this.markerZh && this.markerEn ? tr(this.markerZh, this.markerEn) : undefined,
-        });
-      },
-    },
-    {
-      titleZh: '图谱分层',
-      titleEn: 'Graph layers',
-      textZh: '九个数据源通过映射汇入虚拟知识图谱。顶层本体定义对象关系。',
-      textEn: 'Mappings connect nine sources to the graph. The ontology defines their relationships.',
-      duration: 9,
-      enter() {
-        showQuery(byId('commuteCars'));
-        setView('layers');
-        scene?.tour({ layer: 'overview' });
-      },
-    },
-    {
-      titleZh: '医院急救通道',
-      titleEn: 'Hospital access',
-      textZh: '梧桐路是市立医院唯一的急救通道。SHACL 会拦截该路段的封路提案。',
-      textEn: 'Parasol Road is the only ER route to City Hospital. SHACL blocks proposals to close it.',
-      duration: 0,
-      enter() {
-        setAllSources();
-        setView('city');
-        requestSnapshot(false);
-        scene?.tour({ layer: 'overview' });
-      },
-    },
-  ];
-
-  const tourBox = root.querySelector<HTMLElement>('[data-tour]')!;
-  const tourProgress = root.querySelector<HTMLElement>('[data-tour-progress]')!;
-  const tourBar = root.querySelector<HTMLElement>('[data-tour-bar]')!;
-  const tourExpandedEl = root.querySelector<HTMLElement>('[data-tour-expanded]')!;
-  const tourMiniBarEl = root.querySelector<HTMLElement>('[data-tour-mini-bar]')!;
-  const tourModePill = root.querySelector<HTMLElement>('[data-tour-mode-pill]')!;
-  const tourAutoplayToggle = root.querySelector<HTMLButtonElement>('[data-tour-autoplay-toggle]')!;
-  const tourMinimizeToggles = [...root.querySelectorAll<HTMLButtonElement>('[data-tour-minimize-toggle]')];
-  const tourNext = root.querySelector<HTMLButtonElement>('[data-tour-next]')!;
-  const tourPrev = root.querySelector<HTMLButtonElement>('[data-tour-prev]')!;
-  const tourMiniStep = root.querySelector<HTMLElement>('[data-tour-mini-step]')!;
-  const tourMiniTitle = root.querySelector<HTMLElement>('[data-tour-mini-title]')!;
-  const tourMiniPrev = root.querySelector<HTMLButtonElement>('[data-tour-mini-prev]')!;
-  const tourMiniNext = root.querySelector<HTMLButtonElement>('[data-tour-mini-next]')!;
-
-  const tourDrag = attachFloatingCardDrag({
-    card: tourBox,
-    getContainer: () => stage,
-    getBottomObstacle: () => timeline,
-    handleSelector: '[data-tour-drag-handle]',
-    allowBodyMouseDrag: true,
-    margin: DEFAULT_TOUR_CARD_MARGIN,
-    signal,
-  });
-
-  let touring = -1;
-  let tourTimer = 0;
-  let tourAutoPlay = false;
-  let tourMinimized = false;
-  const TOUR_KEY = 'city-tour-seen';
-  const tourSeen = () => {
-    try {
-      return localStorage.getItem(TOUR_KEY) === '1';
-    } catch {
-      return false;
-    }
-  };
-
-  const syncTourChrome = () => {
-    const lang = currentLang();
-    const mode = tourAutoPlay ? 'auto' : 'manual';
-    tourBox.dataset.mode = mode;
-    tourProgress.dataset.mode = mode;
-    tourBox.dataset.minimized = String(tourMinimized);
-    tourBox.classList.toggle('is-minimized', tourMinimized);
-    tourExpandedEl.hidden = tourMinimized;
-    tourMiniBarEl.hidden = !tourMinimized;
-
-    tourModePill.dataset.mode = mode;
-    tourModePill.textContent = tCity(lang, tourAutoPlay ? 'ui.tourStatusAuto' : 'ui.tourStatusManual');
-    tourAutoplayToggle.setAttribute('aria-pressed', String(tourAutoPlay));
-    tourAutoplayToggle.textContent = tCity(lang, tourAutoPlay ? 'ui.tourModeAuto' : 'ui.tourModeManual');
-    tourAutoplayToggle.title = tCity(
-      lang,
-      tourAutoPlay ? 'ui.tourModeAutoTitle' : 'ui.tourModeManualTitle',
-    );
-
-    const dragHint = tCity(lang, 'ui.cardDragHint');
-    for (const handle of tourBox.querySelectorAll<HTMLElement>('[data-tour-drag-handle]')) {
-      handle.title = dragHint;
-    }
-
-    for (const btn of tourMinimizeToggles) {
-      const inMini = Boolean(btn.closest('[data-tour-mini-bar]'));
-      btn.setAttribute('aria-expanded', String(!inMini));
-      const text = tCity(lang, inMini ? 'ui.tourExpand' : 'ui.tourMinimize');
-      const aria = tCity(lang, inMini ? 'ui.tourExpandAria' : 'ui.tourMinimizeAria');
-      btn.textContent = text;
-      btn.setAttribute('aria-label', aria);
-      btn.title = aria;
-    }
-
-    const last = touring === TOUR.length - 1;
-    const prevLabel = tCity(lang, 'ui.tourPrev');
-    const nextLabel = tCity(lang, last ? 'ui.tourDone' : 'ui.tourNext');
-    tourMiniPrev.setAttribute('aria-label', prevLabel);
-    tourMiniPrev.title = prevLabel;
-    tourMiniNext.setAttribute('aria-label', nextLabel);
-    tourMiniNext.title = nextLabel;
-    tourPrev.disabled = touring <= 0;
-    tourMiniPrev.disabled = touring <= 0;
-  };
-
-  const syncTourProgress = () => {
-    window.clearTimeout(tourTimer);
-    if (touring < 0) return;
-    const step = TOUR[touring];
-    if (!step) return;
-    const last = touring === TOUR.length - 1;
-    tourBar.style.transition = 'none';
-    if (!tourAutoPlay) {
-      tourBar.style.width = `${((touring + 1) / Math.max(1, TOUR.length)) * 100}%`;
-      return;
-    }
-    tourBar.style.width = last ? '100%' : '0';
-    if (!last && step.duration) {
-      void tourBar.offsetWidth;
-      tourBar.style.transition = `width ${step.duration}s linear`;
-      tourBar.style.width = '100%';
-      tourTimer = window.setTimeout(() => showTourStep(touring + 1), step.duration * 1000);
-    }
-  };
-
-  const syncTourLocale = () => {
-    syncTourChrome();
-    if (touring < 0) return;
-    const step = TOUR[touring];
-    if (!step) return;
-    const last = touring === TOUR.length - 1;
-    const title = tr(step.titleZh, step.titleEn);
-    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = title;
-    root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
-    tourMiniTitle.textContent = title;
-    tourMiniTitle.title = title;
-    tourNext.textContent = last ? tCity(currentLang(), 'ui.tourDone') : tr('下一步', 'Next');
-    if (step.markerZh && step.markerEn) {
-      scene?.updateTourMarker(tr(step.markerZh, step.markerEn));
-    }
-    tourDrag.reclamp();
-  };
-
-  const showTourStep = (index: number) => {
-    window.clearTimeout(tourTimer);
-    touring = index;
-    const step = TOUR[index];
-    stage.classList.add('is-touring');
-    tourBox.hidden = false;
-    hint.hidden = true;
+  const guide = mountGuide((id) => {
+    if (nativeFullscreen() || pseudoFullscreen) void toggleFullscreen();
+    dismissHint();
+    if (id === 'overview' || id === 'sandbox') return;
+    if (copilot.visible()) copilot.open(false);
     infoTarget = null;
     select(null);
-    scene?.setInsets(insets());
-    const stepLabel = `${index + 1} / ${TOUR.length}`;
-    const title = tr(step.titleZh, step.titleEn);
-    root.querySelector<HTMLElement>('[data-tour-step]')!.textContent = stepLabel;
-    root.querySelector<HTMLElement>('[data-tour-title]')!.textContent = title;
-    root.querySelector<HTMLElement>('[data-tour-text]')!.textContent = tr(step.textZh, step.textEn);
-    tourMiniStep.textContent = stepLabel;
-    tourMiniTitle.textContent = title;
-    tourMiniTitle.title = title;
-    const last = index === TOUR.length - 1;
-    tourNext.textContent = last ? tCity(currentLang(), 'ui.tourDone') : tr('下一步', 'Next');
-    syncTourChrome();
-    step.enter();
-    syncTourProgress();
-    tourDrag.reclamp();
-  };
-
-  const endTour = () => {
-    window.clearTimeout(tourTimer);
-    try {
-      localStorage.setItem(TOUR_KEY, '1');
-      localStorage.setItem(HINT_KEY, '1');
-    } catch {
-      // Ignore storage errors
+    if (id === 'layers') {
+      setSoloLayer(null);
+      return;
     }
-    layersButton.classList.remove('is-new');
-    hint.hidden = true;
-    if (touring < 0) return;
-    touring = -1;
-    tourAutoPlay = false;
-    tourMinimized = false;
-    syncTourChrome();
-    stage.classList.remove('is-touring');
-    tourBox.hidden = true;
-    scene?.tour(null);
-    setAllSources();
-    requestSnapshot(false);
-    scene?.setInsets(insets());
-    scene?.resetView();
-  };
-
-  const advanceTourNext = () => (touring >= TOUR.length - 1 ? endTour() : showTourStep(touring + 1));
-  const advanceTourPrev = () => {
-    if (touring > 0) showTourStep(touring - 1);
-  };
-
-  tourNext.addEventListener('click', advanceTourNext, { signal });
-  tourPrev.addEventListener('click', advanceTourPrev, { signal });
-  tourMiniNext.addEventListener('click', advanceTourNext, { signal });
-  tourMiniPrev.addEventListener('click', advanceTourPrev, { signal });
-  tourAutoplayToggle.addEventListener(
-    'click',
-    () => {
-      tourAutoPlay = !tourAutoPlay;
-      syncTourChrome();
-      syncTourProgress();
-    },
-    { signal },
-  );
-  for (const btn of tourMinimizeToggles) {
-    btn.addEventListener(
-      'click',
-      () => {
-        const nextView = toggleTourCardMinimized({
-          minimized: tourMinimized,
-          position: tourDrag.getPosition(),
-        });
-        tourMinimized = nextView.minimized;
-        syncTourChrome();
-        tourDrag.reclamp();
-      },
-      { signal },
-    );
-  }
-  root.querySelector('[data-tour-skip]')!.addEventListener('click', endTour, { signal });
-  root.querySelector('[data-city-tour]')!.addEventListener(
-    'click',
-    () => {
-      tourMinimized = false;
-      tourAutoPlay = false;
-      showTourStep(0);
-    },
-    { signal },
-  );
-  syncTourChrome();
-  signal.addEventListener('abort', () => window.clearTimeout(tourTimer));
+    setView('city');
+    if (id === 'builder') return;
+    if (id === 'rca') {
+      rcaCase = 'er_congestion';
+      sourcesPanel.scrollTop = 0;
+    }
+    switchWorkbenchTab(id);
+  }, signal);
+  const endTour = guide.close;
+  root.querySelector('[data-dismiss-tip]')!.addEventListener('click', () => {
+    root.querySelector<HTMLElement>('[data-runtime-tip]')!.hidden = true;
+  }, { signal });
 
   sourcesPanel.addEventListener(
     'click',
@@ -2283,7 +2029,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       requestAnimationFrame(() => {
         scene?.resetView();
         cardDrag.reclamp();
-        tourDrag.reclamp();
         copilotDrag.reclamp();
       }),
     );
@@ -2331,9 +2076,9 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   document.addEventListener(
     'keydown',
     (event) => {
+      if (guide.isOpen() && event.key === 'Escape') return;
       if (event.key === 'Escape') {
         if (pseudoFullscreen) setPseudoFullscreen(false);
-        else if (touring >= 0 && !nativeFullscreen()) endTour();
         else if ((selection || infoTarget) && !nativeFullscreen()) {
           infoTarget = null;
           select(null);
@@ -2357,7 +2102,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   );
 
   const insets = (): Insets => {
-    if (touring >= 0 || getComputedStyle(queriesPanel).position !== 'absolute') {
+    if (getComputedStyle(queriesPanel).position !== 'absolute') {
       return { left: 0, right: 0, top: 0, bottom: 0 };
     }
     const area = viewport.getBoundingClientRect();
@@ -2415,16 +2160,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     },
     async evolveToV11() {
       if (!engine) throw new Error('CityEngine not initialized');
-      const res = await engine.evolveToV11(t);
-      renderEvolutionSteps(res);
+      const res = await changeVersion('v1.1');
       await syncVersionUi();
       requestSnapshot(false);
       return res;
     },
     async switchVersion(v) {
       if (!engine) throw new Error('CityEngine not initialized');
-      const res = await engine.switchVersion(v, t);
-      renderEvolutionSteps(res);
+      const res = await changeVersion(v);
       await syncVersionUi();
       requestSnapshot(false);
       return res;
@@ -2525,9 +2268,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         return;
       }
       if (!reduced && !copilot.visible() && !rcaOwner) setPlaying(true);
-      if (rcaOwner) return;
-      if (tourSeen()) tourTimer = window.setTimeout(showHint, 1500);
-      else tourTimer = window.setTimeout(() => !signal.aborted && touring < 0 && showTourStep(0), 600);
     } catch (error) {
       console.error(error);
       stage.classList.add('is-fallback');
@@ -2664,7 +2404,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     renderQueryButtonsList();
     syncPanels();
     syncSources();
-    syncTourLocale();
+    guide.sync();
     renderDirectTools();
     syncAgentControls();
     showProgress();
@@ -2691,7 +2431,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     renderLiveSqlEvidence();
     void renderAuditPanel();
     scene?.refreshLocale();
-    if (rcaResult && !rcaPane.hidden) renderRca(rcaPane,rcaCase,rcaResult);
+    if (rcaResult && !rcaPane.hidden) renderDiagnosis(rcaResult);
     lastResultHtml = '';
     lastCardHtml = '';
     if (!infoTarget && lastWikiDossier) {
@@ -2716,7 +2456,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       if (engine) requestSnapshot(false);
     }
     cardDrag.reclamp();
-    tourDrag.reclamp();
     copilotDrag.reclamp();
   };
   document.addEventListener('visibilitychange', syncVisibility, { signal });

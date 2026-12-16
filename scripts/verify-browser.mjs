@@ -1898,7 +1898,7 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
   const bounds = async (selector) => {
     const ok = await page.locator(selector).evaluate((card) => {
       const box = card.getBoundingClientRect(),
-        stage = card.closest('.city-stage').getBoundingClientRect();
+        stage = card.closest('.city-stage, [data-guide-layer]').getBoundingClientRect();
       return (
         box.left >= stage.left &&
         box.right <= stage.right &&
@@ -2049,9 +2049,26 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     );
     await click('.city-topbar [data-lang-toggle]');
     await go('live-runtime');
+    check(!(await page.locator('[data-tour]').isVisible()), 'guide opened without a request');
+    await click('.city-topbar [data-guide-start]');
     await wait('[data-tour]:visible');
     await drag('[data-tour]', '.tour-drag-grip');
-    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+    for (let step = 1; step <= 7; step++) {
+      if (step > 1) await page.keyboard.press('ArrowRight');
+      await page.waitForFunction((n) => document.querySelector('[data-tour-step]').textContent === '0' + n + ' / 07', step);
+      await page.waitForFunction(() => {
+        const rings = [...document.querySelectorAll('[data-spotlight]')];
+        return rings.length && rings.every(ring => {
+          const target = document.querySelector(ring.dataset.spotlight)?.getBoundingClientRect();
+          const box = ring.getBoundingClientRect();
+          return target?.width && ['x', 'y', 'width', 'height'].every(k => Math.abs(target[k] - box[k]) <= 2);
+        });
+      });
+      await bounds('[data-tour]');
+      await fit();
+    }
+    await page.keyboard.press('Escape');
+    check(!(await page.locator('[data-spotlight]').count()), 'guide left a spotlight behind');
     await go('live-runtime');
     await page.evaluate(() => window.__CITY_DEBUG__.setPlaying(true));
     await go('concept-overview');
@@ -2216,25 +2233,26 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     const queryReadyMs = Date.now() - navStartMs;
     const queryReadyBytes = await collectTransferBytes();
 
-    // 1b) Guided Tour card: defaults to manual mode, draggable within stage above timeline, minimizable
+    // 1b) The manual page guide opens on request and stays within the viewport below the header.
     await page.evaluate(() => {
       document.querySelector('[data-city-stage]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
     });
     await page.waitForTimeout(150);
+    if (await page.locator('[data-tour]').isVisible()) throw Error('city: guide opened on load');
+    await page.locator('[data-city-tour]').click();
     await page.locator('[data-tour]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
     const cityTourInit = await page.evaluate(() => ({
       mode: document.querySelector('[data-tour]')?.getAttribute('data-mode') || '',
       minimized: document.querySelector('[data-tour]')?.getAttribute('data-minimized') || '',
       step: document.querySelector('[data-tour-step]')?.textContent?.trim() || '',
     }));
-    if (cityTourInit.mode !== 'manual' || cityTourInit.minimized !== 'false' || !cityTourInit.step.startsWith('1 /')) {
+    if (cityTourInit.mode !== 'manual' || cityTourInit.minimized !== 'false' || cityTourInit.step !== '01 / 07') {
       throw new Error(`city: tour card did not initialize in manual expanded mode: ${JSON.stringify(cityTourInit)}`);
     }
-    const tourStageBox = await page.locator('[data-city-stage]').boundingBox();
-    const tourTimelineBox = await page.locator('.timeline').boundingBox();
+    const tourStageBox = await page.locator('[data-guide-layer]').boundingBox();
     const tourBefore = await page.locator('[data-tour]').boundingBox();
     const tourHandle = await page.locator('[data-tour] .tour-head').boundingBox();
-    if (!tourStageBox || !tourTimelineBox || !tourBefore || !tourHandle) {
+    if (!tourStageBox || !tourBefore || !tourHandle) {
       throw new Error('city: missing bounding boxes for tour card drag check');
     }
     const tStartX = tourHandle.x + 36;
@@ -2251,10 +2269,10 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       tourAfter.x < tourStageBox.x + 7 ||
       tourAfter.y < tourStageBox.y + 7 ||
       tourAfter.x + tourAfter.width > tourStageBox.x + tourStageBox.width - 7 ||
-      tourAfter.y + tourAfter.height > tourTimelineBox.y - 7
+      tourAfter.y + tourAfter.height > tourStageBox.y + tourStageBox.height - 7
     ) {
       throw new Error(
-        `city: dragged tour card invalid bounds: before=${JSON.stringify(tourBefore)} after=${JSON.stringify(tourAfter)} stage=${JSON.stringify(tourStageBox)} timeline=${JSON.stringify(tourTimelineBox)}`,
+        `city: dragged tour card invalid bounds: before=${JSON.stringify(tourBefore)} after=${JSON.stringify(tourAfter)} stage=${JSON.stringify(tourStageBox)}`,
       );
     }
     // Minimize -> compact pill -> Expand
@@ -2269,12 +2287,15 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     const tourReExpanded = await page.locator('[data-tour]').boundingBox();
     if (
       !tourReExpanded ||
-      tourReExpanded.y + tourReExpanded.height > tourTimelineBox.y - 7 ||
+      tourReExpanded.y + tourReExpanded.height > tourStageBox.y + tourStageBox.height - 7 ||
       tourReExpanded.y < tourStageBox.y + 7
     ) {
       throw new Error(`city: expanded tour card escaped bounds: ${JSON.stringify(tourReExpanded)}`);
     }
-    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+    await page.evaluate(() => {
+      window.__CITY_DEBUG__.endTour();
+      document.querySelector('#live-runtime').scrollIntoView({behavior:'instant'});
+    });
 
     if (mon.glbUrls.size < 25) {
       throw new Error(`city: expected >= 25 HTTP 200 .glb assets, got ${mon.glbUrls.size}`);

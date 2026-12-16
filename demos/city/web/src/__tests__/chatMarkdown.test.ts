@@ -1,35 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { citationReferences, renderChatMarkdown } from '../city/chatMarkdown';
 import type { WikiCitation } from '../engine/cityWiki';
+import { TestElement } from './testElement';
 
-// Node Vitest has no browser DOM. Record the exact element/text operations
-// and fail on use of any HTML parser. Chromium tests exercise the real DOM.
-class TestElement {
-  children: (TestElement | string)[] = [];
-  dataset: Record<string, string> = {};
-  attributes: Record<string, string> = {};
-  constructor(readonly localName: string) {}
-  set innerHTML(_: string) {
-    throw Error('HTML parsing is forbidden');
-  }
-  set textContent(value: string) {
-    this.children = [value];
-  }
-  get textContent(): string {
-    return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join('');
-  }
-  append(...children: (TestElement | string)[]) {
-    this.children.push(...children);
-  }
-  setAttribute(key: string, value: string) {
-    this.attributes[key] = value;
-  }
-  all(tag: string): TestElement[] {
-    return this.children.flatMap((c) =>
-      typeof c === 'string' ? [] : [...(c.localName === tag ? [c] : []), ...c.all(tag)],
-    );
-  }
-}
 const render = (source: string, refs = new Map<string, WikiCitation>(), lang: 'zh' | 'en' = 'zh') =>
   renderChatMarkdown(source, refs, lang) as unknown as TestElement;
 

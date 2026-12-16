@@ -59,6 +59,7 @@ export interface CityEngine {
   refreshGraph(): Promise<void>;
   graphRevision(): Promise<string>;
   runRootCauseAnalysis: ReturnType<typeof createRcaEngine>;
+  readFullCoverage: ReturnType<typeof createRcaEngine>;
   init(): Promise<void>;
   close(): Promise<void>;
   isReady(): boolean;
@@ -218,6 +219,8 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     init,refreshGraph,graphRevision,
     ensureAllDaysHydrated: () => ensureAllDaysHydrated(pg),
     runRootCauseAnalysis,
+    // The all-source comparison must not overwrite the active, filtered Wiki or RCA window.
+    readFullCoverage: createRcaEngine(pg, undefined, false),
     close: () => pg.close(),
     isReady: () => pg.isReady() && initialShaclReport !== null,
     getPgRuntime: () => pg,

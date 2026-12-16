@@ -1,0 +1,220 @@
+.guide-layer {
+  position: fixed;
+  inset: var(--header-h) 0 0;
+  pointer-events: none;
+  z-index: 60;
+}
+.guide-ring {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 14px;
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent),
+    0 0 22px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.guide-layer .tour {
+  pointer-events: auto;
+  width: min(370px, 100% - 24px);
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  margin: 0;
+  bottom: 100px;
+  animation: none;
+  padding: 14px 17px;
+}
+.guide-layer .tour.is-minimized {
+  width: fit-content;
+  padding: 6px 10px;
+  max-height: 52px;
+}
+.guide-layer .tour-progress {
+  position: static;
+  height: 4px;
+  margin-bottom: 6px;
+  background: none;
+}
+.guide-layer .tour-progress [data-tour-bar] {
+  display: flex;
+  gap: 4px;
+  width: 100%;
+  opacity: 1;
+  background: none;
+}
+.guide-layer [data-tour-bar] i {
+  flex: 1;
+  border-radius: 6px;
+  background: var(--line-strong);
+}
+.guide-layer [data-tour-bar] .lit {
+  background: var(--accent);
+}
+.guide-layer .tour-text {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.guide-layer .tour-skip {
+  color: var(--muted);
+}
+.guide-layer .tour-next {
+  color: var(--bg);
+  background: var(--accent-ink);
+}
+.guide-layer:is([data-stop='sandbox'], [data-stop='overview']) .tour:not(.is-dragged) {
+  left: max(16px, calc(50vw - 550px));
+  bottom: 32px;
+  translate: none;
+}
+.guide-layer:is([data-stop='queries'], [data-stop='agent'], [data-stop='rca']) .tour:not(.is-dragged) {
+  left: 53%;
+}
+[data-guide-start],
+.sources-help summary {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.runtime-tip {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.35;
+  background: var(--accent-soft);
+  color: var(--ink-2);
+  border-radius: 20px;
+  padding: 4px 10px;
+}
+.runtime-tip button {
+  white-space: nowrap;
+}
+.runtime-tip [data-dismiss-tip] {
+  font-size: 17px;
+}
+.runtime-tip[hidden],
+.city:not([data-view='city']) .runtime-tip {
+  display: none;
+}
+.sources-head {
+  position: relative;
+}
+.sources-help summary {
+  cursor: pointer;
+  list-style: none;
+  background: var(--accent-soft);
+  text-align: center;
+  font: 600 12px/18px var(--font-sans);
+  width: 18px;
+  border-radius: 50%;
+}
+.sources-help p {
+  position: absolute;
+  z-index: 4;
+  inset: calc(100% + 5px) 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
+  box-shadow: var(--shadow);
+  border-radius: 8px;
+  font-size: 12px;
+  padding: 10px;
+}
+#concept-kinetics .sandbox,
+.panel-queries {
+  scroll-margin-top: calc(var(--header-h) + 12px);
+}
+@media (max-width: 1360px) {
+  .city-topbar .is-ver {
+    display: none;
+  }
+  .runtime-tip {
+    font-size: 11px;
+    gap: 6px;
+  }
+}
+@media (max-width: 1199px) {
+  #live-runtime .city[data-view='city']:has(.runtime-tip:not([hidden])) .runtime-heading {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  .guide-layer .tour:not(.is-dragged) {
+    left: 50% !important;
+    translate: -50% 0 !important;
+    bottom: 12px !important;
+  }
+  .guide-layer .tour {
+    padding: 11px 14px;
+  }
+  .guide-layer .tour-title {
+    font-size: 16px;
+  }
+  .guide-layer .tour-actions {
+    margin-top: 8px;
+  }
+  .guide-layer .tour-actions button {
+    padding-inline: 10px;
+  }
+  .city[data-view='city'] .city-modes {
+    position: static;
+  }
+}
+@media (max-width: 740px) {
+  .runtime-tip {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    border-radius: 10px;
+    padding: 6px 10px;
+  }
+  .runtime-tip [data-dismiss-tip] {
+    margin-left: auto;
+  }
+  .city-topbar .topbar-actions {
+    gap: 3px;
+  }
+  .city-topbar :is(.topbar-pill, .topbar-back, .cp-launch) {
+    padding-inline: 5px;
+  }
+  .topbar-actions .cp-launch svg {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  .topbar-actions .cp-launch svg {
+    display: block;
+  }
+  .topbar-actions .cp-launch span,
+  .tour-mode-pill {
+    display: none;
+  }
+}
+
+.guide-layer [data-tour-jump] {
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 4px;
+}
+.guide-layer[data-stop='overview'] .guide-ring {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 16px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+@media (min-width: 1081px) {
+  .guide-layer[data-stop='sandbox'] .tour:not(.is-dragged, .is-minimized) {
+    width: min(460px, 42vw);
+    bottom: clamp(20px, calc(100dvh - 767px), 140px);
+  }
+}
+@media (max-width: 520px) {
+  .city-stage .hud-db.is-ready {
+    display: none;
+  }
+  .guide-layer .tour-text {
+    font-size: 12px;
+  }
+}
+@media (max-width: 1360px) {
+  html[lang='en'] #live-runtime .city[data-view='city']:has(.runtime-tip:not([hidden])) .runtime-heading {
+    display: none;
+  }
+}

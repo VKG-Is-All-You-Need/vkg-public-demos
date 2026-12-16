@@ -1200,6 +1200,7 @@ export function rcaBucket(id: CaseId, t: number) {
 export function createRcaEngine(
   pg: PgRuntime,
   activeSources: () => ReadonlySet<SourceId> = () => new Set(ALL_SOURCES),
+  publish = true,
 ) {
   const cache = new Map<string, RcaResult>();
   return async ({
@@ -1271,6 +1272,7 @@ export function createRcaEngine(
       cache.set(key, structuredClone(result));
       return atTime(result, simTime);
     });
+    if (!publish) return assessment;
     // Publish only after the repeatable-read snapshot has closed. Never cache SQL
     // payloads or underlying personal records in the public projection.
     const branches = Object.fromEntries(

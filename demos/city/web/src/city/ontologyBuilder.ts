@@ -1,3 +1,4 @@
+import { versionComparison, type VersionChange } from './changeComparison';
 import { escapeHtml as esc } from 'vkg-3d-layers/html';
 import { tr } from '../i18n/runtime';
 import { offlineNote, sourceCatalog, type SourceDescriptor } from '../lib/city/sourceCatalog';
@@ -35,6 +36,7 @@ interface Host {
   engine: () => CityEngine | null;
   context: () => { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean };
   evolve: () => Promise<unknown>;
+  versionChange?: () => VersionChange | undefined;
   locate: (key: string) => void;
   rca: (id: CaseId) => void;
 }
@@ -156,6 +158,8 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
         }),
     );
     populateGraphText(pane, wiki);
+    const change = step === 5 && host.versionChange?.();
+    if (change && change.after.version === version()) pane.querySelector('.ob-bridge')?.after(versionComparison(change));
     const rdf = pane.querySelector<HTMLDetailsElement>('[data-rdf]');
     if (rdf) {
       rdf.open = semanticKey.test(key);

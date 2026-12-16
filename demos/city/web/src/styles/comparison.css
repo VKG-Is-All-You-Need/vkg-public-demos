@@ -1,0 +1,204 @@
+.change-card {
+  --positive: var(--success, var(--agent-green));
+  --signal: var(--accent-ink);
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--surface);
+  font: 12px/1.45 var(--font-sans);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  padding: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.change-card[data-comparison='applied'] {
+  --signal: var(--positive);
+}
+.change-card[data-comparison='blocked'] {
+  --signal: var(--error, var(--agent-red));
+}
+.change-card header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--signal);
+  font-size: 13px;
+}
+.change-card header span,
+.change-delta {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  border-radius: 6px;
+  color: var(--signal);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  padding: 2px 5px;
+  white-space: nowrap;
+}
+.change-row {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  display: grid;
+  gap: 4px 7px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  align-items: center;
+}
+.change-row del,
+.change-row ins {
+  text-decoration: none;
+  white-space: nowrap;
+}
+.change-row del,
+.change-arrow {
+  color: var(--muted);
+}
+.change-row ins {
+  font-weight: 680;
+  color: var(--ink);
+  font-size: 13px;
+}
+.change-delta.good,
+.change-row small {
+  color: var(--positive);
+}
+.change-card[data-comparison='sources'] .change-delta {
+  color: var(--error, var(--agent-red));
+}
+.change-bars {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 3px;
+}
+.change-bars i {
+  display: block;
+  height: 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+}
+.change-bars i + i {
+  background: var(--signal);
+}
+.change-row small {
+  grid-column: 1/-1;
+  font-size: 11px;
+  font-weight: 550;
+}
+.change-contrast {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.change-contrast > div {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--signal) 9%, transparent);
+  padding: 8px;
+}
+.change-contrast b {
+  color: var(--signal);
+}
+.change-contrast > div + div {
+  --signal: var(--positive);
+}
+.change-contrast small {
+  font-size: 11px;
+}
+.change-card button {
+  justify-self: start;
+  border-radius: 18px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+  padding: 6px 12px;
+}
+.change-card button:hover {
+  outline: 1px solid currentColor;
+}
+.change-card[data-comparison='version'] .change-row {
+  grid-template-columns: 1fr auto auto auto;
+}
+.change-card[data-comparison='version'] .change-delta {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: start;
+}
+.change-card[data-comparison='version'] small {
+  color: var(--muted);
+}
+.change-card[data-comparison='version'] .diagnosis {
+  grid-template-columns: 1fr auto 1fr;
+}
+.change-row.diagnosis span:first-child {
+  grid-column: 1/-1;
+}
+.change-row.diagnosis del,
+.change-row.diagnosis ins {
+  white-space: normal;
+}
+.ob-detail .change-card {
+  margin: 10px 0;
+  font-size: 11px;
+}
+.ob-detail .change-row {
+  padding-top: 4px;
+  gap: 2px 4px;
+}
+.evo-steps details summary {
+  cursor: pointer;
+  margin: 10px 0;
+  color: var(--accent-ink);
+}
+#concept-kinetics .sandbox h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#concept-kinetics .sandbox-tip {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  padding: 4px 10px;
+  border-radius: 16px;
+  font: 600 12px/1.45 var(--font-sans);
+}
+#concept-kinetics .change-card {
+  margin-top: 8px;
+  background: var(--surface);
+  padding: 8px 10px;
+  gap: 4px;
+}
+#concept-kinetics .change-row {
+  padding-top: 4px;
+}
+#concept-kinetics .change-bars {
+  gap: 2px;
+}
+#concept-kinetics .change-bars i {
+  height: 3px;
+}
+.proposal-box:has(.change-card) .agent-stages {
+  display: none;
+}
+.proposal-box:has(.change-card) .agent-context {
+  margin-bottom: 8px;
+}
+@media (max-width: 480px) {
+  .change-card {
+    font-size: 11px;
+    padding: 8px;
+  }
+  .change-row {
+    gap: 4px;
+  }
+  .change-row ins {
+    font-size: 12px;
+  }
+}

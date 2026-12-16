@@ -266,6 +266,7 @@ export function renderCityPage(lang: Locale): string {
         </div>
         <nav class="concept-nav">${renderNavigation(lang)}</nav>
         <div class="topbar-actions">
+          <button type="button" class="topbar-pill" data-guide-start data-i18n="ui.tour">${escapeHtml(tCity(lang,'ui.tour'))}</button>
           <button type="button" class="cp-launch" data-copilot-launch aria-expanded="false">
             ${renderIcon('sparkles', 18)}<span data-i18n="chat.open">${escapeHtml(tCity(lang,'chat.open'))}</span>
           </button>
@@ -276,6 +277,60 @@ export function renderCityPage(lang: Locale): string {
       </div>
     </header>
 
+    <div class="guide-layer" data-guide-layer hidden>
+      <section class="tour" data-tour hidden data-mode="manual" data-minimized="false" aria-live="polite">
+        <div class="tour-progress" data-tour-progress data-mode="manual" aria-hidden="true"><span data-tour-bar></span></div>
+        <div class="tour-expanded" data-tour-expanded>
+          <div class="tour-head" data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}">
+            <div class="tour-head-left">
+              <span class="card-drag-grip tour-drag-grip" aria-hidden="true">⋮⋮</span>
+              <p class="tour-step" data-tour-step></p>
+              <span class="tour-mode-pill" data-tour-mode-pill data-mode="manual">${escapeHtml(tCity(lang, 'ui.tourStatusManual'))}</span>
+            </div>
+            <div class="tour-head-controls">
+              <button
+                type="button"
+                class="tour-mode-toggle"
+                data-tour-autoplay-toggle=""
+                aria-pressed="false"
+                title="${escapeHtml(tCity(lang, 'ui.tourModeManualTitle'))}"
+              >${escapeHtml(tCity(lang, 'ui.tourModeManual'))}</button>
+              <button
+                type="button"
+                class="tour-minimize-btn"
+                data-tour-minimize-toggle=""
+                aria-expanded="true"
+                aria-label="${escapeHtml(tCity(lang, 'ui.tourMinimizeAria'))}"
+                title="${escapeHtml(tCity(lang, 'ui.tourMinimizeAria'))}"
+              >${escapeHtml(tCity(lang, 'ui.tourMinimize'))}</button>
+            </div>
+          </div>
+          <h3 class="tour-title" data-tour-title></h3>
+          <p class="tour-text" data-tour-text></p>
+          <button type="button" data-tour-jump hidden></button>
+          <div class="tour-actions">
+            <button type="button" class="tour-skip" data-tour-skip data-i18n="ui.tourSkip">${escapeHtml(tCity(lang, 'ui.tourSkip'))}</button>
+            <button type="button" class="tour-prev" data-tour-prev data-i18n="ui.tourPrev">${escapeHtml(tCity(lang, 'ui.tourPrev'))}</button>
+            <button type="button" class="tour-next" data-tour-next>${escapeHtml(tCity(lang, 'ui.tourNext'))}</button>
+          </div>
+        </div>
+        <div class="tour-mini-bar" data-tour-mini-bar data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}" hidden>
+          <span class="card-drag-grip tour-drag-grip" aria-hidden="true">⋮⋮</span>
+          <span class="tour-mini-step" data-tour-mini-step></span>
+          <span class="tour-mini-title" data-tour-mini-title></span>
+          <button type="button" class="tour-mini-nav" data-tour-mini-prev aria-label="${escapeHtml(tCity(lang, 'ui.tourPrev'))}" title="${escapeHtml(tCity(lang, 'ui.tourPrev'))}">‹</button>
+          <button type="button" class="tour-mini-nav" data-tour-mini-next aria-label="${escapeHtml(tCity(lang, 'ui.tourNext'))}" title="${escapeHtml(tCity(lang, 'ui.tourNext'))}">›</button>
+          <button
+            type="button"
+            class="tour-minimize-btn"
+            data-tour-minimize-toggle=""
+            aria-expanded="false"
+            aria-label="${escapeHtml(tCity(lang, 'ui.tourExpandAria'))}"
+            title="${escapeHtml(tCity(lang, 'ui.tourExpandAria'))}"
+          >${escapeHtml(tCity(lang, 'ui.tourExpand'))}</button>
+        </div>
+      </section>
+    </div>
     <main id="main">
       <section id="concept-design">${renderConcept(lang)}</section>
       <section id="live-runtime" class="wide" data-i18n-aria="page.scene" aria-label="${escapeHtml(tCity(lang, 'page.scene'))}">
@@ -293,6 +348,11 @@ export function renderCityPage(lang: Locale): string {
                   <button type="button" data-city-view="builder" aria-pressed="false"><span>${lang==='zh'?'本体构造':'Builder'}</span></button>
                 </div>
             <h2 class="runtime-heading">${runtimeTitle(lang)}</h2>
+            <div class="runtime-tip" data-runtime-tip>
+              <span data-i18n="ui.runtimeTip">${escapeHtml(tCity(lang,'ui.runtimeTip'))}</span>
+              <button data-guide-start data-i18n="ui.startGuide">${escapeHtml(tCity(lang,'ui.startGuide'))}</button>
+              <button data-dismiss-tip data-i18n-aria="ui.dismissTip" aria-label="${escapeHtml(tCity(lang,'ui.dismissTip'))}">×</button>
+            </div>
             <nav class="solo-bar"></nav>
           </div>
           <div data-builder class="ob"></div>
@@ -394,6 +454,10 @@ export function renderCityPage(lang: Locale): string {
 
               <div class="sources-head">
                 <p class="panel-label" data-i18n="ui.sources">${escapeHtml(tCity(lang, 'ui.sources'))}</p>
+                <details class="sources-help">
+                  <summary data-i18n-aria="ui.sourceHelp" aria-label="${escapeHtml(tCity(lang,'ui.sourceHelp'))}">?</summary>
+                  <p data-i18n="ui.sourceHelpText">${escapeHtml(tCity(lang,'ui.sourceHelpText'))}</p>
+                </details>
                 <span class="sources-count" data-city-source-count>${escapeHtml(tCity(lang, 'ui.connected', { count: SOURCES.length, total: SOURCES.length }))}</span>
               </div>
               <ul class="sources" role="list">${sourcesHtml}</ul>
@@ -487,58 +551,6 @@ export function renderCityPage(lang: Locale): string {
               </div>
             </aside>
 
-            <section class="tour" data-tour hidden data-mode="manual" data-minimized="false" aria-live="polite">
-              <div class="tour-progress" data-tour-progress data-mode="manual" aria-hidden="true"><span data-tour-bar></span></div>
-              <div class="tour-expanded" data-tour-expanded>
-                <div class="tour-head" data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}">
-                  <div class="tour-head-left">
-                    <span class="card-drag-grip tour-drag-grip" aria-hidden="true">⋮⋮</span>
-                    <p class="tour-step" data-tour-step></p>
-                    <span class="tour-mode-pill" data-tour-mode-pill data-mode="manual">${escapeHtml(tCity(lang, 'ui.tourStatusManual'))}</span>
-                  </div>
-                  <div class="tour-head-controls">
-                    <button
-                      type="button"
-                      class="tour-mode-toggle"
-                      data-tour-autoplay-toggle=""
-                      aria-pressed="false"
-                      title="${escapeHtml(tCity(lang, 'ui.tourModeManualTitle'))}"
-                    >${escapeHtml(tCity(lang, 'ui.tourModeManual'))}</button>
-                    <button
-                      type="button"
-                      class="tour-minimize-btn"
-                      data-tour-minimize-toggle=""
-                      aria-expanded="true"
-                      aria-label="${escapeHtml(tCity(lang, 'ui.tourMinimizeAria'))}"
-                      title="${escapeHtml(tCity(lang, 'ui.tourMinimizeAria'))}"
-                    >${escapeHtml(tCity(lang, 'ui.tourMinimize'))}</button>
-                  </div>
-                </div>
-                <h3 class="tour-title" data-tour-title></h3>
-                <p class="tour-text" data-tour-text></p>
-                <div class="tour-actions">
-                  <button type="button" class="tour-skip" data-tour-skip data-i18n="ui.tourSkip">${escapeHtml(tCity(lang, 'ui.tourSkip'))}</button>
-                  <button type="button" class="tour-prev" data-tour-prev data-i18n="ui.tourPrev">${escapeHtml(tCity(lang, 'ui.tourPrev'))}</button>
-                  <button type="button" class="tour-next" data-tour-next>${escapeHtml(tCity(lang, 'ui.tourNext'))}</button>
-                </div>
-              </div>
-              <div class="tour-mini-bar" data-tour-mini-bar data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}" hidden>
-                <span class="card-drag-grip tour-drag-grip" aria-hidden="true">⋮⋮</span>
-                <span class="tour-mini-step" data-tour-mini-step></span>
-                <span class="tour-mini-title" data-tour-mini-title></span>
-                <button type="button" class="tour-mini-nav" data-tour-mini-prev aria-label="${escapeHtml(tCity(lang, 'ui.tourPrev'))}" title="${escapeHtml(tCity(lang, 'ui.tourPrev'))}">‹</button>
-                <button type="button" class="tour-mini-nav" data-tour-mini-next aria-label="${escapeHtml(tCity(lang, 'ui.tourNext'))}" title="${escapeHtml(tCity(lang, 'ui.tourNext'))}">›</button>
-                <button
-                  type="button"
-                  class="tour-minimize-btn"
-                  data-tour-minimize-toggle=""
-                  aria-expanded="false"
-                  aria-label="${escapeHtml(tCity(lang, 'ui.tourExpandAria'))}"
-                  title="${escapeHtml(tCity(lang, 'ui.tourExpandAria'))}"
-                >${escapeHtml(tCity(lang, 'ui.tourExpand'))}</button>
-              </div>
-            </section>
-
             <div class="timeline" role="group" data-i18n-aria="ui.time" aria-label="${escapeHtml(tCity(lang, 'ui.time'))}">
               <button type="button" class="play" data-city-play aria-pressed="false" aria-label="${escapeHtml(tCity(lang, 'ui.play'))}">
                 <svg class="when-paused" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z" fill="currentColor"></path></svg>
@@ -573,14 +585,6 @@ export function renderCityPage(lang: Locale): string {
                   ${renderIcon('maximize', 16, 'when-normal')}
                   ${renderIcon('minimize', 16, 'when-full')}
                 </button>
-                <div class="view-hint" data-city-hint role="note" hidden>
-                  <p class="view-hint-title" data-i18n="ui.hintTitle">${escapeHtml(tCity(lang, 'ui.hintTitle'))}</p>
-                  <p data-i18n="ui.hint">${escapeHtml(tCity(lang, 'ui.hint'))}</p>
-                  <div class="view-hint-actions">
-                    <button type="button" class="view-hint-go" data-city-hint-go data-i18n="ui.hintGo">${escapeHtml(tCity(lang, 'ui.hintGo'))}</button>
-                    <button type="button" class="view-hint-later" data-city-hint-close data-i18n="ui.hintLater">${escapeHtml(tCity(lang, 'ui.hintLater'))}</button>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
