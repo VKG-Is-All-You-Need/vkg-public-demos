@@ -51,7 +51,13 @@ export function handoff(r: RcaResult) {
     button.dataset.simTime = String(r.recommendedSimTime);
     wrap.append(button);
   }
-  if (!r.recommendedPlaybooks.length) {
+  if (r.caseId === 'footfall_surge') {
+    const cafe = el('button', tr('查看拾光咖啡百科 ↗', 'Open café Wiki ↗'));
+    cafe.dataset.wikiJump = 'merchant:shiguang_cafe';
+    const counter = el('button', tr('查看客流计 S01 ↗', 'Open S01 Wiki ↗'));
+    counter.dataset.wikiJump = 'sensor:S01';
+    wrap.append(cafe, counter);
+  } else if (!r.recommendedPlaybooks.length) {
     const button = el('button', tr('查看 E05 百科 ↗', 'Open E05 Wiki ↗'));
     button.dataset.wikiJump = 'sensor:E05';
     wrap.append(button);
@@ -78,7 +84,8 @@ export function renderRca(pane: HTMLElement, id: CaseId, r: RcaResult | null, er
   );
   const options = el('div', undefined, 'rca-options');
   for (const key of Object.keys(cases) as CaseId[]) {
-    const button = el('button', cases[key].short[lang]);
+    const button = el('button');
+    button.append(el('strong', cases[key].short[lang]), el('span', cases[key].subtitle[lang]));
     button.dataset.rcaCase = key;
     button.setAttribute('aria-pressed', String(id === key));
     options.append(button);
@@ -117,17 +124,9 @@ export function renderRca(pane: HTMLElement, id: CaseId, r: RcaResult | null, er
     coverage.append(pill);
   }
   head.append(badges, coverage);
-  if (id === 'culvert_flooding' && r.ontologyVersion === 'v1.0')
-    head.append(
-      el(
-        'p',
-        tr(
-          '当前本体未接入水位计，水深来自道路模型。',
-          'No gauge in this version. Depth comes from the road model.',
-        ),
-      ),
-    );
-  pane.append(head);
+  const story = el('section', undefined, 'rca-story');
+  story.append(el('strong', tr('背景与来龙去脉', 'Incident story')), el('p', r.story[lang]));
+  pane.append(head, story);
   const chain = el('ol', undefined, 'rca-chain');
   for (const n of r.nodes) {
     const step = el('li');
@@ -136,21 +135,22 @@ export function renderRca(pane: HTMLElement, id: CaseId, r: RcaResult | null, er
     const row = el('div');
     row.append(el('b', String(n.step)));
     if (n.entityKey) row.append(chip(n));
-    row.append(el('code', n.metric));
-    const label = el('p', n.label[lang]);
-    if (n.branchStatus !== 'confirmed') label.append(' · ' + status(n.branchStatus));
-    step.append(row, label);
+    else row.append(el('span', n.name[lang]));
+    row.append(el('span', n.roleLabel[lang], 'rca-role'), el('span', n.metricLabel[lang], 'rca-metric'));
+    step.append(row, el('p', n.explanation[lang]));
     const cf = r.counterfactuals.find((c) => c.branchId === n.id);
-    if (cf)
-      step.append(
-        el('small', cf.label[lang] + tr(' · 预计溢出 ', ' · Overflow ') + cf.before + ' → ' + cf.after),
-      );
+    if (cf) step.append(el('small', cf.explanation[lang]));
     chain.append(step);
   }
   pane.append(chain);
   const excluded = drawer(tr('已排除干扰项', 'Ruled-Out Factors'), 'excluded', open);
   for (const n of r.excludedFactors) {
-    const line = el('p', n.label[lang] + ' · ' + status(n.branchStatus) + ' · ' + n.metric + ' ');
+    const line = el('p');
+    line.append(
+      el('strong', n.label[lang] + ' · ' + status(n.branchStatus)),
+      el('br'),
+      n.explanation[lang] + ' ',
+    );
     if (n.entityKey) line.append(chip(n));
     excluded.append(line);
   }

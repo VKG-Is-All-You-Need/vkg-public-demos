@@ -14,7 +14,8 @@ describe('PGlite root cause analysis', () => {
     engine.runRootCauseAnalysis({ caseId, enabledSources: new Set(ALL_SOURCES.filter((id) => id !== off)) });
   const er = 'er_congestion',
     flood = 'culvert_flooding',
-    sensor = 'sensor_anomaly';
+    sensor = 'sensor_anomaly',
+    cafe = 'footfall_surge';
   const commit = async (id: PlaybookId, caseId: CaseId) => {
     const { proposal } = await engine.runPlaybook(id, { simTime: cases[caseId].time, sources, detail: true });
     expect(proposal?.conforms).toBe(true);
@@ -48,6 +49,8 @@ describe('PGlite root cause analysis', () => {
       const after = await analyze(er);
       expect(after.stateRevision).toBeGreaterThan(before.stateRevision);
       expect(after.status).toBe('mitigated');
+      expect(after.story.zh).toContain(id === 'hospital_signal_opt' ? '4.7 分钟' : '绿色通道');
+      expect(after.story.en).not.toContain('6.9 minutes');
       expect(after.nodes.at(-1)?.branchStatus).toBe('mitigated');
       await engine.undoProposal(proposal);
       const restored = await analyze(er);
@@ -74,12 +77,101 @@ describe('PGlite root cause analysis', () => {
     expect((await analyze(er, 'hr')).nodes).toHaveLength(5);
     expect((await engine.runRootCauseAnalysis({ caseId: er })).status).toBe('confirmed');
   });
+  it('uses one S01 counter slot and separate POS, arrivals, GIS and weather evidence', async () => {
+    const r = await analyze(cafe);
+    expect(r).toMatchObject({
+      status: 'confirmed',
+      dayIdx: 0,
+      simTime: 30600,
+      windowStart: 27000,
+      windowEnd: 30600,
+      recommendedPlaybooks: [],
+    });
+    expect(
+      r.sourceCoverage
+        .filter((x) => x.participates)
+        .map((x) => x.sourceId)
+        .sort(),
+    ).toEqual(['commerce', 'gis', 'hr', 'iot', 'weather']);
+    expect(r.evidence.filter((e) => e.sourceId === 'iot')).toHaveLength(1);
+    const sql = r.evidence.map((e) => e.sql).join(' ');
+    expect(sql).not.toMatch(/mobility\.visits|footfall_hourly/);
+    for (const table of [
+      'iot.footfall_events',
+      'commerce.member_purchases',
+      'commerce.shops',
+      'hr.companies',
+      'hr.access_events',
+      'weather.observations',
+      'gis.buildings',
+    ])
+      expect(sql).toContain(table);
+    const values = Object.fromEntries(r.evidence.map((e) => [e.branchId, e.valueDisplay]));
+    expect(values.entries).toContain('52 / 9 · 30 min 28 · Σ 61');
+    expect(values.arrivals).toBe('1 · 08:00–08:30');
+    expect(values.pos).toContain('30 min 2 / 1 · 1 h 3');
+    expect(values.weather).toBe('17.6 °C · 0 mm');
+    expect(r.story.zh).toContain('真实早高峰');
+    expect(r.excludedFactors.every((n) => n.branchStatus === 'ruled_out')).toBe(true);
+    for (const off of ['commerce', 'hr', 'iot', 'weather', 'gis'] as const) {
+      const less = await analyze(cafe, off);
+      expect(less.status).toBe('source_missing');
+      expect(less.story.zh).toContain('已断开');
+      expect(less.story.en).toContain('offline');
+      expect(less.confidence.score).toBeLessThan(r.confidence.score);
+      expect(less.evidence.some((e) => e.sql.includes(off + '.'))).toBe(false);
+      expect(less.evidence.find((e) => e.sourceId === off)?.origin).toBe('missing_source');
+      if (off === 'commerce' || off === 'hr')
+        expect(less.nodes.some((n) => n.branchStatus === 'source_missing')).toBe(true);
+      if (off === 'commerce') {
+        expect(less.story.zh).toContain('无法排除 S01 误报');
+        expect(less.story.en).toContain('miscount remains possible');
+        expect(less.story.zh).not.toContain('收银印证');
+        expect(less.confidence.score).toBe(70);
+      }
+      if (off === 'hr') expect(less.story.zh).toContain('无法核实通勤');
+      if (off === 'iot') expect(less.story.en).not.toContain('52 entries');
+    }
+    const quiet = await engine.runRootCauseAnalysis({ caseId: cafe, simTime: 43200 });
+    expect(quiet.status).toBe('inconclusive');
+    expect(quiet.story.zh).not.toContain('真实早高峰');
+    expect((await engine.runRootCauseAnalysis({ caseId: cafe, simTime: 30660 })).windowEnd).toBe(30660);
+  });
+  it('uses live incident facts and names the missing evidence', async () => {
+    const r = await analyze(er);
+    expect(r.story.zh).toMatch(/18:15.*6\.9.*5 分钟.*7 次.*25 秒/);
+    expect((await analyze(er, 'hr')).story.zh).not.toContain('7 次');
+    expect((await analyze(er, 'hr')).story.zh).toMatch(/25 秒.*企业与门禁已断开/);
+    expect((await analyze(flood)).story.zh).toMatch(/2\.3 mm.*2\.6 m.*25%.*38 cm.*22 cm.*16 cm/);
+    expect((await analyze(sensor)).story.zh).toMatch(/27\.6.*39%.*22\.0.*22\.9.*29 棵行道树.*单点硬件漂移/);
+    expect((await analyze(sensor, 'iot')).story.en).not.toMatch(/27\.6|22\.9/);
+    expect((await analyze(sensor, 'weather')).story.zh).not.toMatch(/22\.0|判定为/);
+    expect((await analyze(sensor, 'gis')).story.zh).not.toContain('29 棵');
+    for (const caseId of [er, flood, sensor, cafe] as const) {
+      const missing = await engine.runRootCauseAnalysis({ caseId, enabledSources: new Set() });
+      expect(missing.confidence.score).toBe(0);
+      expect(missing.story.en).not.toMatch(/[一-鿿]/);
+      expect(missing.evidence.every((e) => !e.sql)).toBe(true);
+    }
+  });
   it('keeps both languages available in every tool result', async () => {
     const ctx = engine.createToolContext({ simTime: 36000, sources, detail: true });
-    for (const caseId of [er, flood, sensor] as const) {
+    for (const caseId of [er, flood, sensor, cafe] as const) {
       const res = await engine.invokeTool('run_root_cause_analysis', { caseId }, ctx);
       expect(res.summaryZh).toMatch(/[一-鿿]/);
       const r = res.rca!;
+      for (const label of [
+        r.story,
+        ...r.nodes.flatMap((n) => [n.explanation, n.metricLabel, n.roleLabel]),
+        ...r.excludedFactors.map((n) => n.explanation),
+        ...r.counterfactuals.map((c) => c.explanation),
+      ]) {
+        expect(label.zh).toBeTruthy();
+        expect(label.en).toBeTruthy();
+        expect(label.en).not.toMatch(/[一-鿿]/);
+      }
+      expect(res.summaryZh).toContain(r.story.zh);
+      expect(res.summaryEn).toContain(r.story.en);
       const labels = [...r.nodes, ...r.evidence, ...r.edges, ...r.excludedFactors, ...r.counterfactuals].map(
         (x) => x.label.en,
       );
@@ -97,52 +189,59 @@ describe('PGlite root cause analysis', () => {
       engine.invokeTool('run_root_cause_analysis', { caseId: er, sql: 'SELECT 1' }, ctx),
     ).rejects.toThrow();
   });
-  it('sends the same typed scene through local and mock BYOK with compact model context', async () => {
-    const revision = engine.getStateRevision();
-    const ctx = engine.createToolContext({ simTime: 36000, sources, detail: false });
-    const results: RcaResult[] = [];
-    ctx.scene = (command) => {
-      if (command.type === 'rca') results.push(command.result);
-    };
-    const local = await runBuiltin('为什么医院门口这么堵？', ctx);
-    expect('chips' in local && local.chips?.some((c) => c.key === 'node:7')).toBe(true);
-    let content = '';
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url, init) => {
-        const last = JSON.parse(init.body).messages.at(-1);
-        if (last.role === 'tool') content = last.content;
-        const message = content
-          ? { content: 'Check [[node:7]]' }
-          : {
-              tool_calls: [
-                {
-                  id: 'a',
-                  function: { name: 'run_root_cause_analysis', arguments: JSON.stringify({ caseId: er }) },
-                },
-              ],
-            };
-        return Response.json({ choices: [{ message }] });
-      }),
-    );
-    try {
-      const result = await runByokAgentTurn({
-        ctx,
-        config: { baseUrl: 'https://example.org/v1', model: 'mock' },
-        apiKey: 'mock',
-        prompt: 'Why is the gate congested?',
-        lang: 'en',
-      });
-      expect(result.ok).toBe(true);
-      expect(content).toContain('[[node:7]]');
-      expect(content).not.toMatch(/sql|params|SELECT|[一-鿿]/i);
-      expect(results).toHaveLength(2);
-      expect(results[1]).toEqual(results[0]);
-      expect(engine.getStateRevision()).toBe(revision);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+  it.each([
+    [er, '为什么医院门口这么堵？', 'node:7'],
+    [cafe, '拾光咖啡为什么人这么多？', 'sensor:S01'],
+  ] as const)(
+    'sends the same %s scene through local and mock BYOK with compact context',
+    async (caseId, question, entity) => {
+      const revision = engine.getStateRevision();
+      const ctx = engine.createToolContext({ simTime: 36000, sources, detail: false });
+      const results: RcaResult[] = [];
+      ctx.scene = (command) => {
+        if (command.type === 'rca') results.push(command.result);
+      };
+      const local = await runBuiltin(question, ctx);
+      expect('chips' in local && local.chips?.some((c) => c.key === entity)).toBe(true);
+      let content = '';
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url, init) => {
+          const last = JSON.parse(init.body).messages.at(-1);
+          if (last.role === 'tool') content = last.content;
+          const message = content
+            ? { content: 'Check [[node:7]]' }
+            : {
+                tool_calls: [
+                  {
+                    id: 'a',
+                    function: { name: 'run_root_cause_analysis', arguments: JSON.stringify({ caseId }) },
+                  },
+                ],
+              };
+          return Response.json({ choices: [{ message }] });
+        }),
+      );
+      try {
+        const result = await runByokAgentTurn({
+          ctx,
+          config: { baseUrl: 'https://example.org/v1', model: 'mock' },
+          apiKey: 'mock',
+          prompt: question,
+          lang: 'en',
+        });
+        expect(result.ok).toBe(true);
+        expect(content).toContain('[[' + entity + ']]');
+        expect(JSON.parse(content).story).toEqual(results[0].story.en);
+        expect(content).not.toMatch(/sql|params|SELECT|[一-鿿]/i);
+        expect(results).toHaveLength(2);
+        expect(results[1]).toEqual(results[0]);
+        expect(engine.getStateRevision()).toBe(revision);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
   it('upgrades indirect evidence, gates the gauge and rolls back', async () => {
     const r = await analyze(flood);
     expect(r.status).toBe('confirmed');
@@ -151,6 +250,12 @@ describe('PGlite root cause analysis', () => {
     await engine.evolveToV11(r.simTime);
     const direct = await analyze(flood);
     expect(direct.confidence.tier).toBe('high');
+    expect(direct.story.zh).toContain('FS-01 直测水深 38 cm');
+    expect(
+      engine.listTools().find((t) => t.toolId === 'run_root_cause_analysis')?.parametersSchema.properties
+        .caseId,
+    ).toMatchObject({ enum: Object.keys(cases) });
+    expect((await analyze(cafe)).status).toBe('confirmed');
     expect(direct.nodes.at(-1)?.metric).toContain('38');
     const off = await analyze(flood, 'iot');
     expect(off.status).toBe('source_missing');
@@ -168,6 +273,8 @@ describe('PGlite root cause analysis', () => {
       await fresh.evolveToV11(simTime);
       const r = await fresh.runRootCauseAnalysis({ caseId: flood });
       expect(r.status).toBe('mitigated');
+      expect(r.story.zh).toContain('12 cm');
+      expect(r.story.zh).not.toContain('38 cm');
       expect(r.evidence.find((e) => e.branchId === 'depth')).toMatchObject({
         origin: 'direct_observation',
         valueDisplay: '12 / 22 cm',

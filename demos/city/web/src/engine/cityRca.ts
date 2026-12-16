@@ -1,6 +1,7 @@
 import type { PgRuntime, PgTransaction } from 'vkg-browser-runtime/pgRuntime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
-import { at, dayOf, DAY, DAY_COUNT } from '../lib/city/time';
+import { at, dayOf, DAY, DAY_COUNT, DAYS, formatTime, startOfDay } from '../lib/city/time';
+import { termIn } from '../lib/geo/names';
 import { ensureDayHydrated } from './cityQueriesPg';
 import type { PlaybookId } from './playbooks';
 import type { SemanticVersionId } from './semanticBundles';
@@ -12,16 +13,25 @@ export const cases = {
     time: at(0, 18, 15),
     title: text('急救车超时与医院门口拥堵', 'ER delay and hospital gate congestion'),
     short: text('急救拥堵', 'ER delay'),
+    subtitle: text('AMB-01 超时', 'Late ambulance'),
   },
   culvert_flooding: {
     time: at(1, 17),
     title: text('暴雨下穿涵洞积水', 'Storm underpass flooding'),
     short: text('涵洞积水', 'Flooding'),
+    subtitle: text('暴雨低洼积水', 'Low underpass'),
   },
   sensor_anomaly: {
     time: at(5, 14),
     title: text('环境传感器读数异常', 'Environmental sensor anomaly'),
-    short: text('传感器异常', 'Sensor drift'),
+    short: text('传感器漂移', 'Sensor drift'),
+    subtitle: text('E05 硬件误报', 'E05 fault'),
+  },
+  footfall_surge: {
+    time: at(0, 8, 30),
+    title: text('商户客流突增核验', 'Checking a café footfall spike'),
+    short: text('客流突增', 'Footfall surge'),
+    subtitle: text('S01 真实高峰', 'S01 morning rush'),
   },
 };
 export type CaseId = keyof typeof cases;
@@ -36,7 +46,10 @@ type Origin = 'direct_observation' | 'model_inference' | 'counterfactual' | 'mis
 export interface RcaNode {
   id: string;
   entityKey: string;
-  role: 'root_cause' | 'propagation' | 'symptom' | 'excluded' | 'sensor';
+  role: 'root_cause' | 'propagation' | 'symptom' | 'excluded' | 'sensor' | 'baseline' | 'corroboration';
+  roleLabel: Label;
+  metricLabel: Label;
+  explanation: Label;
   branchStatus: Branch;
   step: number;
   metric: string;
@@ -64,6 +77,7 @@ export interface RcaResult {
   ontologyVersion: SemanticVersionId;
   stateRevision: number;
   status: Status;
+  story: Label;
   confidence: { score: number; tier: 'high' | 'medium' | 'low'; maxWeight: number; earnedWeight: number };
   sourceCoverage: { sourceId: SourceId; active: boolean; participates: boolean }[];
   nodes: RcaNode[];
@@ -78,6 +92,7 @@ export interface RcaResult {
   counterfactuals: {
     branchId: string;
     label: Label;
+    explanation: Label;
     before: number;
     after: number;
     delta: number;
@@ -90,11 +105,12 @@ export interface RcaResult {
 }
 
 // Fixed denominators. A road model earns 40% of the depth slot.
-// Corroboration, alternative scenarios and duplicated measurements earn no extra points.
+// A derived view, an alternative scenario or a repeated measurement earns no extra points.
 const weights = {
   er_congestion: { exits: 22, signal: 17, road: 13, queue: 12, eta: 18, rain: 9, devices: 9 },
   culvert_flooding: { rain: 16, road: 12, pump: 12, depth: 60 },
   sensor_anomaly: { target: 35, station: 25, neighbors: 30, trees: 10 },
+  footfall_surge: { entries: 35, pos: 30, arrivals: 20, weather: 10, proximity: 5 },
 };
 export function confidenceFor(caseId: CaseId, credits: Map<string, number>): RcaResult['confidence'] {
   const slots = Object.entries(weights[caseId]);
@@ -168,7 +184,7 @@ const neighborsSql = `WITH nearby AS (
  percentile_cont(0.5) WITHIN GROUP (ORDER BY humidity) AS humidity
  FROM nearby WHERE distance2 <= $3^2 HAVING count(*)>=2`;
 const treesSql = `SELECT id,road_id,weather_id,count(*) OVER()::int AS n FROM gis.plantings
- WHERE sensor_id=$1 AND weather_id=$2 AND kind='tree' ORDER BY id LIMIT 1`;
+ WHERE sensor_id=$1 AND weather_id=$2 AND kind='tree' AND road_id IS NOT NULL ORDER BY id LIMIT 1`;
 
 type Road = {
   node_a: number;
@@ -182,6 +198,99 @@ type Road = {
 type Reading = { temp_c: number; humidity: number };
 type Row = { sim_time?: number };
 const unknown = text('未取得有效观测', 'No valid observation');
+
+const roles = {
+  root_cause: text('根因', 'Root cause'),
+  propagation: text('传导', 'Propagation'),
+  symptom: text('表象', 'Symptom'),
+  sensor: text('监测', 'Sensor'),
+  baseline: text('对照', 'Baseline'),
+  corroboration: text('印证', 'Corroboration'),
+  excluded: text('已排除', 'Ruled out'),
+};
+const losses: Record<CaseId, Partial<Record<SourceId, Label>>> = {
+  er_congestion: {
+    hr: text(
+      '企业与门禁已断开，无法核实星河科技离场对拥堵的影响。',
+      'Access control is offline. Starlight departures cannot be verified.',
+    ),
+    traffic: text(
+      '交通时序已断开，无法判断绿灯时长是否足够。',
+      'Traffic data is offline. Green time cannot be checked.',
+    ),
+    gis: text(
+      '城市基础数据已断开，无法核实急救通道数量及通行状态。',
+      'GIS is offline. Access routes and closures are unverified.',
+    ),
+    ops: text(
+      '应急调度已断开，排队和到院时间均无法核实。',
+      'Dispatch is offline. Queue length and arrival time are unknown.',
+    ),
+    iot: text('物联网平台已断开，无法排除监测中断。', 'IoT is offline. A telemetry outage remains possible.'),
+    weather: text(
+      '气象观测已断开，无法排除强降雨干扰。',
+      'Weather data is offline. Heavy rain remains possible.',
+    ),
+  },
+  culvert_flooding: {
+    weather: text(
+      '气象观测已断开，无法核实降雨对积水的影响。',
+      'Weather data is offline. Rainfall cannot be verified.',
+    ),
+    ops: text(
+      '应急调度已断开，泵站功率与道路模型水深均不可用。',
+      'Dispatch is offline. Pump power and modeled depth are unavailable.',
+    ),
+    gis: text(
+      '城市基础数据已断开，无法核实涵洞地形与排水范围。',
+      'GIS is offline. The depression and drainage area are unverified.',
+    ),
+    iot: text(
+      '物联网平台已断开，无法读取 FS-01 的直接水深。',
+      'IoT is offline. FS-01 cannot supply a direct reading.',
+    ),
+  },
+  sensor_anomaly: {
+    weather: text(
+      '气象观测已断开，缺少 WX01 基准，无法核实漂移。',
+      'Weather data is offline. Drift cannot be verified without WX01.',
+    ),
+    iot: text(
+      '物联网平台已断开，E05 和邻域读数均不可用。',
+      'IoT is offline. E05 and nearby readings are unavailable.',
+    ),
+    gis: text(
+      '城市基础数据已断开，无法评估树木遮荫的影响。',
+      'GIS is offline. Local shade cannot be assessed.',
+    ),
+  },
+  footfall_surge: {
+    commerce: text(
+      '商户系统已断开，缺少独立收银记录，无法排除 S01 误报。',
+      'Merchant data is offline. Without independent receipts, an S01 miscount remains possible.',
+    ),
+    hr: text(
+      '企业与门禁已断开，无法核实通勤客流的贡献。',
+      'Access control is offline. The commuter explanation is unverified.',
+    ),
+    gis: text(
+      '城市基础数据已断开，无法核实门店与办公楼的距离。',
+      'GIS is offline. The distance from the office to the café is unknown.',
+    ),
+    iot: text(
+      '物联网平台已断开，无法核实 S01 进店人次。',
+      'IoT is offline. The S01 entry count cannot be checked.',
+    ),
+    weather: text(
+      '气象观测已断开，无法排除进店避雨的可能。',
+      'Weather data is offline. Visitors may have sought shelter.',
+    ),
+  },
+};
+function combine(parts: (Label | undefined | false)[]): Label {
+  const lines = parts.filter((p): p is Label => !!p);
+  return text(lines.map((p) => p.zh).join(''), lines.map((p) => p.en).join(' '));
+}
 
 class Snapshot {
   readonly credits = new Map<string, number>();
@@ -224,9 +333,21 @@ class Snapshot {
       return;
     }
     const row = (await this.tx.query<T & Row>(sql, params)).rows[0];
-    record(sources[0], { sampledAt: row?.sim_time ?? r.windowStart, valueDisplay: row ? display(row) : '—' });
+    const sample = r.caseId === 'footfall_surge' ? r.windowEnd : r.windowStart;
+    record(sources[0], { sampledAt: row?.sim_time ?? sample, valueDisplay: row ? display(row) : '—' });
     if (row && origin !== 'counterfactual') this.credits.set(id, origin === 'model_inference' ? 0.4 : 1);
     return row;
+  }
+  loss(source: SourceId) {
+    return losses[this.result.caseId][source] ?? unknown;
+  }
+  describe(...facts: (Label | undefined | false)[]) {
+    const off = new Set([...this.disconnected.values()].flat());
+    this.result.story = combine([
+      ...facts,
+      ...[...off].map((id) => this.loss(id)),
+      off.size > 0 && text('证据减少，置信度下调。', 'Missing evidence lowers confidence.'),
+    ]);
   }
   node(
     id: string,
@@ -235,14 +356,26 @@ class Snapshot {
     role: RcaNode['role'],
     status: Branch,
     label: Label,
-    metric?: string,
+    metric?: Label,
+    explanation?: Label,
   ) {
     const r = this.result,
       evidence = r.evidence.filter((e) => e.branchId === id);
     const off = this.disconnected.get(id);
     if (off) status = 'source_missing';
     if (status === 'inconclusive') this.credits.delete(id);
+    const metricLabel = off ? text('未接入', 'Offline') : (metric ?? text('暂无读数', 'No reading'));
     const item: RcaNode = {
+      metricLabel,
+      roleLabel:
+        status === 'source_missing'
+          ? text('缺源', 'Missing')
+          : status === 'mitigated'
+            ? text('已缓解', 'Mitigated')
+            : status === 'inconclusive'
+              ? text('待核实', 'Unverified')
+              : roles[role],
+      explanation: off ? combine(off.map((s) => this.loss(s))) : (explanation ?? unknown),
       id,
       entityKey,
       name,
@@ -250,7 +383,7 @@ class Snapshot {
       step: role === 'excluded' ? 0 : r.nodes.length + 1,
       branchStatus: status,
       label: off ? evidence[0].label : status === 'inconclusive' && !metric ? unknown : label,
-      metric: off ? off.join(' + ').toUpperCase() : (metric ?? evidence[0]?.valueDisplay ?? '—'),
+      metric: metricLabel.en,
       evidenceIds: evidence.map((e) => e.id),
     };
     (role === 'excluded' ? r.excludedFactors : r.nodes).push(item);
@@ -300,14 +433,15 @@ class Snapshot {
     );
     return { rain, road };
   }
-  exclude(base: RcaNode, id: string, label: Label, ok: boolean, metric: string) {
+  exclude(base: RcaNode, id: string, label: Label, ok: boolean, explanation: Label) {
     this.result.excludedFactors.push({
       ...base,
       id,
       role: 'excluded',
       step: 0,
       label,
-      metric,
+      roleLabel: roles.excluded,
+      explanation: base.branchStatus === 'source_missing' ? base.explanation : explanation,
       branchStatus:
         base.branchStatus === 'source_missing' ? 'source_missing' : ok ? 'ruled_out' : 'inconclusive',
     });
@@ -404,6 +538,10 @@ async function congestion(s: Snapshot): Promise<Status> {
         s.result.counterfactuals.push({
           branchId,
           label,
+          explanation: text(
+            `反事实推演 · 若${branchId === 'exits' ? '离场次数回到两小时前的 ' + n + ' 次' : '南北绿灯由 ' + phase.green + ' 秒延至 ' + green + ' 秒'}，预计排队溢出由 ${overflow} 辆降至 ${after} 辆。`,
+            `If ${branchId === 'exits' ? 'departures returned to ' + n : 'green time rose from ' + phase.green + ' to ' + green + ' seconds'}, estimated overflow would fall from ${overflow} to ${after} vehicles.`,
+          ),
           before: overflow,
           after,
           delta: after - overflow,
@@ -418,6 +556,19 @@ async function congestion(s: Snapshot): Promise<Status> {
       }
     }
   }
+  const window = formatTime(a) + '–' + formatTime(b);
+  const bypass = eta?.status === 'en_route';
+  const mitigated = cleared && (bypass || (phase && !short && q && !queue));
+  const confirmed =
+    delay &&
+    queue &&
+    overflow !== undefined &&
+    overflow > 0 &&
+    road?.status === 'open' &&
+    rain &&
+    rain.precipitation < 3 &&
+    monitor &&
+    monitor.healthy === monitor.total;
   const exits = s.node(
     'exits',
     'company:starlight',
@@ -425,7 +576,12 @@ async function congestion(s: Snapshot): Promise<Status> {
     'root_cause',
     surge ? 'confirmed' : 'inconclusive',
     surge ? text('集中离场', 'Departure surge') : text('未见离场高峰', 'No departure surge'),
-    flow && `${flow.exits} / 30 min`,
+    flow && text(`离场 ${flow.exits} 次`, `${flow.exits} exits`),
+    flow &&
+      text(
+        `${window} 记录到 ${flow.exits} 次离场，两小时前同期为 ${flow.normal} 次${phase && sole ? '，车流汇入医院路口' : ''}。`,
+        `${window} saw ${flow.exits} exits versus ${flow.normal} two hours earlier${phase && sole ? ', adding traffic at the hospital junction' : ''}.`,
+      ),
   );
   const signal = s.node(
     'signal',
@@ -434,7 +590,12 @@ async function congestion(s: Snapshot): Promise<Status> {
     'root_cause',
     !phase ? 'inconclusive' : short ? 'confirmed' : 'mitigated',
     short ? text('南北绿灯偏短', 'Short N–S green') : text('南北绿灯已延长', 'Extended N–S green'),
-    phase && phase.green + ' s',
+    phase && text(`绿灯 ${phase.green} s`, `${phase.green} s green`),
+    phase &&
+      text(
+        `南北绿灯每轮 ${phase.green} 秒，${overflow ? '不足以放行这批车流' : short ? '短于高峰配时的 ' + phase.peak + ' 秒' : '已达到高峰配时目标'}。`,
+        `Each cycle allows ${phase.green} seconds north–south, ${overflow ? 'too little for this surge' : short ? 'below the ' + phase.peak + ' s peak setting' : 'meeting the peak setting'}.`,
+      ),
   );
   const line = s.node(
     'road',
@@ -442,8 +603,14 @@ async function congestion(s: Snapshot): Promise<Status> {
     roadName,
     'propagation',
     sole ? 'confirmed' : 'inconclusive',
-    sole ? text('唯一急救通道', 'Only ER access') : text('急救通道核验', 'Check ER access'),
-    road && `#${road.node_a} – #${road.node_b}`,
+    text('急救通道', 'ER access'),
+    road &&
+      text(sole ? '唯一急救通道' : `${road.routes} 条通道`, sole ? 'Sole ER route' : `${road.routes} routes`),
+    road &&
+      text(
+        `路段连接 ${road.node_a} 号和 ${road.node_b} 号路口${sole ? '，入口拥堵时救护车也会受阻' : ''}。`,
+        `This road links junctions ${road.node_a} and ${road.node_b}${sole ? ', so a queue here also delays ambulances' : ''}.`,
+      ),
   );
   const wait = s.node(
     'queue',
@@ -452,7 +619,12 @@ async function congestion(s: Snapshot): Promise<Status> {
     'propagation',
     !q ? 'inconclusive' : queue ? 'confirmed' : 'mitigated',
     queue ? text('入口排队超限', 'Gate queue above limit') : text('排队未超限', 'Queue within limit'),
-    q && `${q.queue} · ${q.speed} km/h`,
+    q && text(`排队 ${q.queue} 辆`, `${q.queue} queued`),
+    q &&
+      text(
+        `入口排队 ${q.queue} 辆，${queue ? '超过' : '未超'} ${q.threshold} 辆警戒线，均速 ${q.speed} km/h。`,
+        `The queue averages ${q.queue} vehicles, ${queue ? 'above' : 'within'} the ${q.threshold}-vehicle limit. Traffic averages ${q.speed} km/h.`,
+      ),
   );
   const vehicle = s.node(
     'eta',
@@ -461,7 +633,12 @@ async function congestion(s: Snapshot): Promise<Status> {
     'symptom',
     delay ? 'confirmed' : cleared ? 'mitigated' : 'inconclusive',
     delay ? text('到达超时', 'Late arrival') : text('到达时限核验', 'Arrival check'),
-    eta && `${eta.dispatch} / ${eta.threshold} min`,
+    eta && text(`预计 ${eta.dispatch} 分钟`, `ETA ${eta.dispatch} min`),
+    eta &&
+      text(
+        `预计 ${eta.dispatch} 分钟到院，${eta.dispatch > eta.threshold ? '超过' : '符合'} ${eta.threshold} 分钟急救响应目标。`,
+        `Arrival in ${eta.dispatch} minutes ${eta.dispatch > eta.threshold ? 'exceeds' : 'meets'} the ${eta.threshold}-minute target.`,
+      ),
   );
   s.edge(exits, line, 'causes');
   s.edge(signal, line, 'causes');
@@ -474,6 +651,12 @@ async function congestion(s: Snapshot): Promise<Status> {
     'excluded',
     rain && rain.precipitation < 3 ? 'ruled_out' : 'inconclusive',
     text('强降雨干扰', 'Heavy rainfall'),
+    undefined,
+    rain &&
+      text(
+        `同期最大降水量 ${rain.precipitation} mm，${rain.precipitation < 3 ? '低于' : '达到'}大雨标准 3 mm。`,
+        `Peak precipitation was ${rain.precipitation} mm, ${rain.precipitation < 3 ? 'below' : 'at or above'} the 3 mm heavy rain threshold.`,
+      ),
   );
   s.node(
     'devices',
@@ -482,20 +665,50 @@ async function congestion(s: Snapshot): Promise<Status> {
     'excluded',
     monitor && monitor.healthy === monitor.total ? 'ruled_out' : 'inconclusive',
     text('监测中断', 'Telemetry outage'),
-  );
-  s.exclude(line, 'closure', text('道路封闭', 'Road closure'), road?.status === 'open', road?.status ?? '—');
-  if (cleared && (eta.status === 'en_route' || (!short && phase && !queue && q))) return 'mitigated';
-  return delay &&
-    queue &&
-    overflow !== undefined &&
-    overflow > 0 &&
-    road?.status === 'open' &&
-    rain &&
-    rain.precipitation < 3 &&
+    undefined,
     monitor &&
-    monitor.healthy === monitor.total
-    ? 'confirmed'
-    : 'inconclusive';
+      text(
+        `路口 200 m 内 ${monitor.total} 台设备中 ${monitor.healthy} 台正常上报，${monitor.total === monitor.healthy ? '未见断报' : '存在缺报'}。`,
+        `${monitor.healthy} of ${monitor.total} devices within 200 m reported normally, ${monitor.total === monitor.healthy ? 'ruling out an outage' : 'leaving gaps'}.`,
+      ),
+  );
+  checkClosure(s, line, road);
+  s.describe(
+    eta &&
+      text(
+        `AMB-01 预计 ${eta.dispatch} 分钟抵达市立医院，${cleared ? '已回到' : delay ? '超出' : '需核对'} ${eta.threshold} 分钟响应目标${cleared ? '以内' : ''}。`,
+        `AMB-01 needs ${eta.dispatch} minutes to reach City Hospital, ${eta.dispatch > eta.threshold ? 'over' : 'within'} the ${eta.threshold}-minute target.`,
+      ),
+    mitigated && bypass ? text('急救绿色通道已启用。', 'Ambulance priority is active.') : undefined,
+    confirmed && flow && phase
+      ? text(
+          `星河科技在 ${window} 集中离场 ${flow.exits} 次。医院路口南北绿灯仅 ${phase.green} 秒，车流排队堵住了医院西路段这条唯一急救通道。`,
+          `Starlight logged ${flow.exits} exits during ${window}. The ${phase.green}-second green could not clear the queue at West Access, the only ER route.`,
+        )
+      : combine([phase && signal.explanation, q && wait.explanation]),
+    !confirmed &&
+      !mitigated &&
+      !s.disconnected.size &&
+      text('当前证据不足以确认拥堵成因。', 'The cause remains uncertain.'),
+  );
+  return mitigated ? 'mitigated' : confirmed ? 'confirmed' : 'inconclusive';
+}
+
+function checkClosure(s: Snapshot, line: RcaNode, road?: Road) {
+  s.exclude(
+    line,
+    'closure',
+    text('道路封闭', 'Road closure'),
+    road?.status === 'open',
+    road?.status === 'open'
+      ? text('医院西路段状态为开放，车辆可通行。', 'West Access is marked open to traffic.')
+      : road
+        ? text(
+            `道路状态为 ${road.status}，需核实通行限制。`,
+            `Road status is ${road.status}. Check access restrictions.`,
+          )
+        : unknown,
+  );
 }
 
 async function flooding(s: Snapshot): Promise<Status> {
@@ -542,7 +755,13 @@ async function flooding(s: Snapshot): Promise<Status> {
     weatherName,
     'root_cause',
     wet ? 'confirmed' : 'inconclusive',
-    wet ? text('降雨汇流', 'Rainfall') : text('未见降雨', 'No rainfall'),
+    wet ? text('降雨汇流', 'Runoff') : text('未见降雨', 'Dry conditions'),
+    rain && text(`降水 ${rain.precipitation} mm`, `${rain.precipitation} mm rain`),
+    rain &&
+      text(
+        `同期最大降水量 ${rain.precipitation} mm，${wet ? '地表径流会流向低处' : '未见降雨汇流'}。`,
+        `Peak precipitation was ${rain.precipitation} mm${wet ? ', allowing runoff to collect in low areas' : ', with no rain-driven runoff'}.`,
+      ),
   );
   const power = s.node(
     'pump',
@@ -550,8 +769,13 @@ async function flooding(s: Snapshot): Promise<Status> {
     pumpName,
     'root_cause',
     !healthy ? 'inconclusive' : boosted ? 'mitigated' : 'confirmed',
-    boosted ? text('已增功排涝', 'Pump boosted') : text('低功率待机', 'Low standby power'),
-    pump && pump.power_pct + '%',
+    boosted ? text('已增功排涝', 'Pump boosted') : text('泵站负荷', 'Pump load'),
+    pump && text(`功率 ${pump.power_pct}%`, `${pump.power_pct}% power`),
+    pump &&
+      text(
+        `泵站${boosted ? '已增功至' : pump.status === 'standby' ? '以低功率待机，功率为' : '功率为'} ${pump.power_pct}%${high && healthy ? '，涵洞水深仍超限' : drained ? '，水深已回落' : ''}。`,
+        `The pump ${boosted ? 'was raised to' : pump.status === 'standby' ? 'is on standby at' : 'is at'} ${pump.power_pct}%${high ? ', with water still above the limit' : drained ? ', bringing water below the limit' : ''}.`,
+      ),
   );
   const underpass = s.node(
     'road',
@@ -559,33 +783,79 @@ async function flooding(s: Snapshot): Promise<Status> {
     roadName,
     'propagation',
     low ? 'confirmed' : 'inconclusive',
-    low ? text('低洼涵洞汇水', 'Low-lying underpass') : text('涵洞地形核验', 'Check elevation'),
-    road && '−' + road.depression_m + ' m',
+    text('涵洞地形', 'Underpass terrain'),
+    road && text(`高程 −${road.depression_m} m`, `Level −${road.depression_m} m`),
+    road &&
+      text(
+        `下穿涵洞比周围路面低 ${road.depression_m} m，雨水容易在此聚集。`,
+        `The underpass sits ${road.depression_m} m below the road, where runoff collects.`,
+      ),
   );
+  const method = direct
+    ? text('FS-01 直测', 'FS-01 measured')
+    : text('道路模型推演', 'The road model estimates');
   const water = s.node(
     'depth',
     direct ? 'flood_sensor:FS-01' : 'edge:14',
-    direct ? text('水位计 FS-01', 'FS-01') : roadName,
-    'symptom',
+    direct ? text('水位计 FS-01', 'FS-01') : text('涵洞水位推演', 'Depth estimate'),
+    direct ? 'sensor' : 'symptom',
     high ? 'confirmed' : drained ? 'mitigated' : 'inconclusive',
     high ? text('水深超过预警线', 'Depth above alert') : text('水深低于预警线', 'Below alert'),
-    depth && `${depth.depth} / ${depth.threshold} cm`,
+    depth && text(`水深 ${depth.depth} cm`, `${depth.depth} cm deep`),
+    depth &&
+      text(
+        `${method.zh}水深 ${depth.depth} cm，${high ? '超出' : '低于'} ${depth.threshold} cm 预警线 ${Math.abs(depth.depth - depth.threshold)} cm。`,
+        `${method.en} ${depth.depth} cm, ${Math.abs(depth.depth - depth.threshold)} cm ${high ? 'above' : 'below'} the ${depth.threshold} cm alert level.`,
+      ),
   );
   s.edge(storm, underpass, 'causes');
   s.edge(power, underpass, 'causes');
   s.edge(underpass, water, direct ? 'monitors' : 'propagates');
-  s.exclude(power, 'hardware', text('泵站硬件故障', 'Pump failure'), !!healthy, pump?.status ?? '—');
   s.exclude(
-    underpass,
-    'closure',
-    text('道路封闭', 'Road closure'),
-    road?.status === 'open',
-    road?.status ?? '—',
+    power,
+    'hardware',
+    text('泵站硬件故障', 'Pump failure'),
+    !!healthy,
+    pump
+      ? text(
+          `PUMP-01 ${pump.status === 'standby' ? '待机' : pump.status === 'active' ? '运行' : pump.status}，功率 ${pump.power_pct}%，${healthy ? '未报告故障' : '设备状态待查'}。`,
+          `PUMP-01 is ${pump.status === 'standby' ? 'on standby' : pump.status} at ${pump.power_pct}%${healthy ? ', with no fault reported' : '. Check its condition'}.`,
+        )
+      : unknown,
   );
+  checkClosure(s, underpass, road);
   if (model && direct)
     water.evidenceIds.push(...s.result.evidence.filter((e) => e.branchId === 'model').map((e) => e.id));
-  if (drained) return 'mitigated';
-  return high && wet && low && healthy && !boosted && road?.status === 'open' ? 'confirmed' : 'inconclusive';
+  const confirmed = high && wet && low && healthy && !boosted && road?.status === 'open';
+  s.describe(
+    wet && low
+      ? text(
+          `降水量达 ${rain.precipitation} mm，雨水汇入比路面低 ${road.depression_m} m 的医院西路段涵洞。`,
+          `${rain.precipitation} mm of rain drained into the West Access underpass, ${road.depression_m} m below road level.`,
+        )
+      : rain && storm.explanation,
+    pump &&
+      text(
+        `PUMP-01 ${boosted ? '已增功至' : pump.status === 'standby' ? '仍以低功率待机，功率为' : '功率为'} ${pump.power_pct}%。`,
+        `PUMP-01 ${boosted ? 'was boosted to' : pump.status === 'standby' ? 'remained on standby at' : 'was at'} ${pump.power_pct}%.`,
+      ),
+    depth && water.explanation,
+    !direct &&
+      text(
+        'v1.0 没有水位计，只能间接推演。演进至 v1.1 可接入 FS-01 直测。',
+        'v1.0 relies on a road model. v1.1 adds direct readings from FS-01.',
+      ),
+    direct &&
+      depth &&
+      !s.disconnected.size &&
+      (confirmed || drained) &&
+      text('v1.1 传感器直读使置信度升至高。', 'Direct sensing in v1.1 raises confidence to high.'),
+    !confirmed &&
+      !drained &&
+      !s.disconnected.size &&
+      text('当前证据不足以确认积水原因。', 'The cause remains unverified.'),
+  );
+  return drained ? 'mitigated' : confirmed ? 'confirmed' : 'inconclusive';
 }
 
 async function sensor(s: Snapshot): Promise<Status> {
@@ -628,58 +898,329 @@ async function sensor(s: Snapshot): Promise<Status> {
   // fault_kind corroborates the comparison but cannot override conflicting neighbors.
   const drift = verdict === 'drift',
     regional = verdict === 'regional';
+  const reading = (v: Reading) => `${v.temp_c.toFixed(1)} °C / ${v.humidity}%`;
   const ref = s.node(
     'station',
     'weather:WX01',
     weatherName,
-    'sensor',
+    'baseline',
     station ? 'confirmed' : 'inconclusive',
     text('气象基准', 'Station baseline'),
+    station && text(reading(station), reading(station)),
+    station &&
+      text(
+        `WX01 同期为 ${reading(station)}，用作全市气象基准。`,
+        `WX01 recorded ${reading(station)}, the citywide reference for comparison.`,
+      ),
   );
   const peers = s.node(
     'neighbors',
     near ? 'sensor:' + near.nearest : '',
     text(near?.nearest ?? '邻站', near?.nearest ?? 'Peers'),
-    'sensor',
+    'baseline',
     near ? 'confirmed' : 'inconclusive',
     text('340 m 邻域中位数', '340 m median'),
-    near && value(near),
+    near && text(`邻域 ${near.temp_c} °C`, `Median ${near.temp_c} °C`),
+    near &&
+      text(
+        `340 m 内 ${near.n} 台设备的中位数为 ${reading(near)}${drift ? '，未与 E05 同步变化' : regional ? '，与 E05 同步变化' : ''}。`,
+        `The median of ${near.n} sensors within 340 m was ${reading(near)}${drift ? ', without a similar spike' : regional ? ', tracking E05' : ''}.`,
+      ),
   );
   const green = s.node(
     'trees',
     trees ? 'tree:' + trees.id : '',
     text('附近树木', 'Nearby tree'),
-    'sensor',
+    'baseline',
     trees ? 'confirmed' : 'inconclusive',
     text('微气候背景', 'Local canopy'),
-    trees && '× ' + trees.n,
+    trees && text(`${trees.n} 棵行道树`, `${trees.n} trees`),
+    trees &&
+      text(
+        `附近 ${trees.n} 棵行道树可提供遮荫，通常有助于降温，难以解释突然升温。`,
+        `The ${trees.n} nearby street trees provide shade that tends to cool the site, making a sudden temperature jump less likely.`,
+      ),
   );
+  const diff = target && near ? target.temp_c - near.temp_c : undefined;
+  const delta = diff === undefined ? '' : ` (${diff > 0 ? '+' : ''}${diff.toFixed(1)} °C)`;
+  const verdictLabel = drift
+    ? text('单点硬件漂移，建议检修', 'Single-point drift, inspect hardware')
+    : regional
+      ? text('区域或微气候真实变化', 'Regional or microclimate event')
+      : text('异常原因待核实', 'Cause unresolved');
   const result = s.node(
     'target',
     'sensor:E05',
     text('传感器 E05', 'E05'),
     'root_cause',
     drift || regional ? 'confirmed' : 'inconclusive',
-    drift
-      ? text('单点硬件漂移，建议检修', 'Single-point drift, inspect hardware')
-      : regional
-        ? text('区域或微气候真实变化', 'Regional or microclimate event')
-        : text('异常原因待核实', 'Cause unresolved'),
-    target && value(target),
+    verdictLabel,
+    target && text(target.temp_c + ' °C' + delta, target.temp_c + ' °C' + delta),
+    target &&
+      text(
+        `E05 读数为 ${reading(target)}${diff !== undefined ? '，比邻域中位数' + (diff >= 0 ? '高' : '低') + ' ' + Math.abs(diff).toFixed(1) + ' °C' : ''}。${verdictLabel.zh}。`,
+        `E05 reads ${reading(target)}${diff !== undefined ? ', ' + Math.abs(diff).toFixed(1) + ' °C ' + (diff >= 0 ? 'above' : 'below') + ' the local median' : ''}. ${verdictLabel.en}.`,
+      ),
   );
   for (const check of [ref, peers, green]) s.edge(check, result, 'monitors');
   if (drift && target?.fault_kind !== 'drift') s.credits.set('target', 0.4);
-  if (drift || regional)
+  if ((drift || regional) && near && station && target)
     s.exclude(
       peers,
       'alternative',
       drift ? text('区域同步升温', 'Regional warming') : text('单点硬件漂移', 'Isolated drift'),
       true,
-      near ? value(near) : '—',
+      text(
+        `WX01 为 ${station.temp_c.toFixed(1)} °C，邻域中位数 ${near.temp_c} °C，${drift ? '邻域接近气象站，未出现 E05 的异常' : '多台设备与 E05 同步变化'}。`,
+        `Local median ${near.temp_c} °C versus WX01 at ${station.temp_c.toFixed(1)} °C. ${drift ? 'Neighbors track the station instead of E05' : 'Several sensors track E05 together'}.`,
+      ),
     );
+  s.describe(
+    target &&
+      text(
+        `E05 报告 ${reading(target)}${near && target.temp_c > near.temp_c && target.humidity < near.humidity ? '，比周围更热、更干' : ''}。`,
+        `E05 reported ${reading(target)}${near && target.temp_c > near.temp_c && target.humidity < near.humidity ? ', warmer and drier than nearby sensors' : ''}.`,
+      ),
+    station && text(`WX01 同期为 ${reading(station)}。`, `WX01 recorded ${reading(station)}.`),
+    near &&
+      text(`340 m 内的温度中位数为 ${near.temp_c} °C。`, `The median within 340 m was ${near.temp_c} °C.`),
+    trees && text(`附近有 ${trees.n} 棵行道树遮荫。`, `${trees.n} nearby street trees provide shade.`),
+    drift
+      ? text(
+          '邻站未同步变化，判断为 E05 单点硬件漂移，建议检修。',
+          'The spike is isolated to E05, suggesting hardware drift. Inspect the sensor.',
+        )
+      : regional
+        ? text(
+            '邻站同步变化，支持区域或微气候真实变化。',
+            'Neighbors changed together, suggesting a regional or microclimate event.',
+          )
+        : text('暂不能判定异常原因。', 'The cause remains uncertain.'),
+  );
   return drift || regional ? 'confirmed' : 'inconclusive';
 }
 
+// One counter slot. The view already projects visits, including repeat entries.
+// Receipts are a separate ledger of member transactions, never extra visitors.
+const entriesSql = `SELECT count(f.visit_id)::int AS total,
+ count(*) FILTER (WHERE f.sim_time >= $3-3600)::int AS recent,
+ count(*) FILTER (WHERE f.sim_time >= $3-7200 AND f.sim_time < $3-3600)::int AS prior,
+ count(*) FILTER (WHERE f.sim_time >= $3-1800)::int AS half,
+ d.status
+ FROM iot.devices d LEFT JOIN iot.footfall_events f
+ ON f.sensor_id=d.id AND f.day_idx=$2 AND f.sim_time < $3
+ WHERE d.id=$1 AND d.kind='footfall'
+ GROUP BY d.status`;
+const receiptsSql = `SELECT s.slug, s.building_id,
+ count(*) FILTER (WHERE p.purchase_time >= $3-1800)::int AS recent,
+ count(*) FILTER (WHERE p.purchase_time < $3-1800)::int AS prior,
+ count(p.id)::int AS hourly
+ FROM commerce.shops s LEFT JOIN commerce.member_purchases p
+ ON p.shop_id=s.id AND p.day_idx=$2 AND p.purchase_time >= $3-3600 AND p.purchase_time < $3
+ WHERE s.sensor_id=$1 GROUP BY s.slug,s.building_id`;
+const arrivalsSql = `SELECT c.building_id, count(a.event_id)::int AS n
+ FROM hr.companies c LEFT JOIN hr.access_events a ON a.company_id=c.id AND a.kind='in'
+ AND a.day_idx=$2 AND a.sim_time >= $3-1800 AND a.sim_time < $3
+ WHERE c.slug=$1 GROUP BY c.building_id`;
+const proximitySql = `SELECT round(sqrt((a.x+a.w/2-b.x-b.w/2)^2+(a.y+a.h/2-b.y-b.h/2)^2))::int AS meters
+ FROM gis.buildings a CROSS JOIN gis.buildings b WHERE a.id=$1 AND b.id=$2`;
+const weatherSql = `SELECT o.sim_time,o.temperature,o.condition_zh,o.condition_en,
+ max(o.precipitation) OVER () AS rain
+ FROM weather.stations s CROSS JOIN weather.observations o
+ WHERE s.id=$1 AND o.day_idx=$2 AND o.sim_time BETWEEN $3-3600 AND $3
+ ORDER BY o.sim_time DESC LIMIT 1`;
+
+async function footfall(s: Snapshot): Promise<Status> {
+  const { dayIdx, windowEnd: end } = s.result;
+  const half = formatTime(Math.max(startOfDay(dayIdx), end - 1800)) + '–' + formatTime(end);
+  const entries = await s.read<{
+    total: number;
+    recent: number;
+    prior: number;
+    half: number;
+    status: string;
+  }>(
+    'entries',
+    ['iot'],
+    text('S01 近一小时与前一小时进店人次', 'S01 entries this hour and previous hour'),
+    entriesSql,
+    ['S01', dayIdx, end],
+    (v) => `${v.recent} / ${v.prior} · 30 min ${v.half} · Σ ${v.total} · ${v.status}`,
+  );
+  const pos = await s.read<{
+    slug: string;
+    building_id: number;
+    recent: number;
+    prior: number;
+    hourly: number;
+  }>(
+    'pos',
+    ['commerce'],
+    text('会员收银记录', 'Member receipts'),
+    receiptsSql,
+    ['S01', dayIdx, end],
+    (v) => `${v.slug} · 30 min ${v.recent} / ${v.prior} · 1 h ${v.hourly}`,
+  );
+  const arrivals = await s.read<{ n: number; building_id: number }>(
+    'arrivals',
+    ['hr'],
+    text('星河科技入园打卡', 'Starlight check-ins'),
+    arrivalsSql,
+    ['starlight', dayIdx, end],
+    (v) => `${v.n} · ${half}`,
+  );
+  const distance = await s.read<{ meters: number }>(
+    'proximity',
+    ['gis'],
+    text('门店与办公楼直线距离', 'Café to office distance'),
+    proximitySql,
+    [1, 16],
+    (v) => v.meters + ' m',
+  );
+  const weather = await s.read<{
+    temperature: number;
+    condition_zh: string;
+    condition_en: string;
+    rain: number;
+  }>(
+    'weather',
+    ['weather'],
+    text('气象站温度与最高降水量', 'Station temperature and peak precipitation'),
+    weatherSql,
+    ['WX01', dayIdx, end],
+    (v) => `${v.temperature} °C · ${v.rain} mm`,
+  );
+  const nearby = distance && distance.meters <= 340 && arrivals?.building_id === 16 && pos?.building_id === 1;
+  const rush = end >= at(dayIdx, 7) && end <= at(dayIdx, 10);
+  const spike =
+    entries &&
+    entries.status === 'online' &&
+    entries.recent > 0 &&
+    entries.recent >= 2 * Math.max(1, entries.prior);
+  const sales = pos && pos.recent > pos.prior;
+  const supported = spike && sales && pos.hourly <= entries.recent;
+  const commuters = arrivals && arrivals.n > 0 && rush;
+  const dry = weather && weather.rain === 0;
+  const confirmed = supported && nearby && commuters && dry;
+  const office = s.node(
+    'arrivals',
+    'company:starlight',
+    text('星河科技', 'Starlight Tech'),
+    'root_cause',
+    commuters ? 'confirmed' : 'inconclusive',
+    text('通勤打卡', 'Office arrivals'),
+    arrivals && text(`入园 ${arrivals.n} 次`, `${arrivals.n} check-in${arrivals.n === 1 ? '' : 's'}`),
+    arrivals &&
+      text(
+        `${half} 有 ${arrivals.n} 次入园打卡${nearby ? '，距门店约 ' + distance.meters + ' 米' : ''}，${commuters ? '上班途中可能有人顺路买咖啡' : '尚不能归因于早高峰通勤'}。`,
+        `Starlight recorded ${arrivals.n} check-in${arrivals.n === 1 ? '' : 's'} during ${half}${nearby ? ', just ' + distance.meters + ' m from the café' : ''}.`,
+      ),
+  );
+  office.evidenceIds.push(...s.result.evidence.filter((e) => e.branchId === 'proximity').map((e) => e.id));
+  const station = s.node(
+    'weather',
+    'weather:WX01',
+    weatherName,
+    'baseline',
+    weather ? 'confirmed' : 'inconclusive',
+    text('天气核查', 'Weather check'),
+    weather &&
+      text(
+        `${weather.condition_zh} ${weather.temperature} °C`,
+        `${weather.condition_en} ${weather.temperature} °C`,
+      ),
+    weather &&
+      text(
+        `近一小时最高降水量 ${weather.rain} mm，${dry ? '不支持进店避雨的解释' : '不能排除进店避雨'}。`,
+        `Peak rainfall was ${weather.rain} mm in the past hour, ${dry ? 'ruling out shelter from rain' : 'so some visitors may have sought shelter'}.`,
+      ),
+  );
+  const till = s.node(
+    'pos',
+    'merchant:shiguang_cafe',
+    text('拾光咖啡收银', 'Café register'),
+    'corroboration',
+    sales ? 'confirmed' : 'inconclusive',
+    text('会员消费', 'Member sales'),
+    pos && text(`会员消费 ${pos.recent} 笔`, `${pos.recent} receipts`),
+    pos &&
+      text(
+        `${half} 会员消费 ${pos.recent} 笔，前半小时 ${pos.prior} 笔。仅统计会员结账，不另计入客流。`,
+        `Members made ${pos.recent} purchases during ${half} versus ${pos.prior} in the prior half-hour. Only some visitors are members.`,
+      ),
+  );
+  const counter = s.node(
+    'entries',
+    'sensor:S01',
+    text('客流计 S01', 'Counter S01'),
+    'symptom',
+    spike ? 'confirmed' : 'inconclusive',
+    spike ? text('进店人次突增', 'Entry spike') : text('进店人次核查', 'Entry count'),
+    entries && text(`近 1 小时 ${entries.recent} 人次`, `${entries.recent} entries/h`),
+    entries &&
+      text(
+        `近一小时进店 ${entries.recent} 人次，其中近半小时 ${entries.half} 人次，当日累计 ${entries.total} 人次。${supported ? '收银记录支持真实客流增长。' : '尚不能独立核实增长。'}`,
+        `S01 counted ${entries.total} visits today, ${entries.recent} in the last hour and ${entries.half} in the last half-hour.`,
+      ),
+  );
+  s.edge(office, counter, 'causes');
+  s.edge(station, counter, 'monitors');
+  s.edge(till, counter, 'monitors');
+  if (distance && distance.meters > 340) s.credits.delete('proximity');
+  s.exclude(station, 'shelter', text('避雨滞留', 'Sheltering from rain'), !!dry, station.explanation);
+  s.exclude(
+    till,
+    'miscount',
+    text('仅由客流计误报引起', 'Counter error alone'),
+    !!supported,
+    entries && pos
+      ? text(
+          `S01 记录 ${entries.recent} 人次，会员结账从 ${pos.prior} 笔变为 ${pos.recent} 笔。${supported ? '两者同步上升，单纯误报无法解释收银增长。' : '收银记录不足以排除误报。'}`,
+          `S01 recorded ${entries.recent} entries. Member receipts changed from ${pos.prior} to ${pos.recent}. ${supported ? 'A counter fault alone cannot explain both increases.' : 'A miscount remains possible.'}`,
+        )
+      : unknown,
+  );
+  s.describe(
+    entries &&
+      text(
+        `拾光咖啡的客流计 S01 近一小时记录 ${entries.recent} 人次，前一小时为 ${entries.prior} 人次。`,
+        `Shiguang Cafe’s S01 counted ${entries.recent} entries in the past hour versus ${entries.prior} the hour before.`,
+      ),
+    pos &&
+      text(
+        `近半小时会员消费${sales ? '从' : '由'} ${pos.prior} 笔${sales ? '升至' : '变为'} ${pos.recent} 笔。`,
+        `Half-hour member sales ${sales ? 'rose' : 'changed'} from ${pos.prior} to ${pos.recent}.`,
+      ),
+    confirmed
+      ? text(
+          `天气${weather.condition_zh}，气温 ${weather.temperature} °C，附近星河科技有 ${arrivals.n} 次入园打卡。收银记录印证了真实早高峰，通勤可能带动了咖啡需求。`,
+          `Receipts support a genuine morning rush. It was ${weather.condition_en.toLowerCase()} at ${weather.temperature} °C, and ${arrivals.n} nearby office check-in${arrivals.n === 1 ? ' suggests' : 's suggest'} a possible commuter link.`,
+        )
+      : supported
+        ? text(
+            '收银记录印证了真实客流增长，具体原因仍需核实。',
+            'Receipts support a genuine rise. The cause remains uncertain.',
+          )
+        : !s.disconnected.size && text('未能确认真实通勤高峰。', 'A commuter surge is unconfirmed.'),
+  );
+  return confirmed ? 'confirmed' : 'inconclusive';
+}
+
+// Keep the incident timestamp current even when the evidence bucket is cached.
+function atTime(r: RcaResult, simTime: number) {
+  const day = DAYS[r.dayIdx].label;
+  const time = formatTime(simTime);
+  return {
+    ...r,
+    simTime,
+    recommendedSimTime: simTime,
+    story: text(`${day} ${time}，${r.story.zh}`, `${termIn(day, 'en')} ${time}. ${r.story.en}`),
+  };
+}
+export function rcaBucket(id: CaseId, t: number) {
+  const interval = id === 'footfall_surge' ? 60 : 1800;
+  return Math.floor(t / interval) * interval;
+}
 export function createRcaEngine(
   pg: PgRuntime,
   activeSources: () => ReadonlySet<SourceId> = () => new Set(ALL_SOURCES),
@@ -698,8 +1239,10 @@ export function createRcaEngine(
     )
       throw Error('Invalid RCA window');
     const sources = new Set(enabledSources);
-    const dayIdx = dayOf(simTime),
-      windowStart = Math.floor(simTime / 1800) * 1800;
+    const dayIdx = dayOf(simTime);
+    const bucket = rcaBucket(caseId, simTime);
+    const rolling = caseId === 'footfall_surge';
+    const windowStart = rolling ? Math.max(startOfDay(dayIdx), bucket - 3600) : bucket;
     await ensureDayHydrated(pg, dayIdx);
     return pg.runTransaction(async (tx) => {
       await tx.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -707,15 +1250,16 @@ export function createRcaEngine(
         max(value) FILTER (WHERE key='active_version') AS ontology,
         max(value) FILTER (WHERE key='state_revision')::int AS revision FROM audit.runtime_meta`);
       const { ontology: ontologyVersion, revision: stateRevision } = meta.rows[0];
-      const key = JSON.stringify([caseId, windowStart, [...sources].sort(), ontologyVersion, stateRevision]);
+      const key = JSON.stringify([caseId, bucket, [...sources].sort(), ontologyVersion, stateRevision]);
       const hit = cache.get(key);
-      if (hit) return { ...structuredClone(hit), simTime, recommendedSimTime: simTime };
+      if (hit) return atTime(structuredClone(hit), simTime);
       const result: RcaResult = {
         caseId,
         simTime,
         dayIdx,
         windowStart,
-        windowEnd: windowStart + 1800,
+        windowEnd: rolling ? bucket : windowStart + 1800,
+        story: unknown,
         ontologyVersion,
         stateRevision,
         status: 'inconclusive',
@@ -739,14 +1283,17 @@ export function createRcaEngine(
         recommendedSimTime: simTime,
       };
       const s = new Snapshot(tx, result);
-      const status = await { er_congestion: congestion, culvert_flooding: flooding, sensor_anomaly: sensor }[
-        caseId
-      ](s);
+      const status = await {
+        er_congestion: congestion,
+        culvert_flooding: flooding,
+        sensor_anomaly: sensor,
+        footfall_surge: footfall,
+      }[caseId](s);
       result.status = s.disconnected.size ? 'source_missing' : status;
       result.confidence = confidenceFor(caseId, s.credits);
       if (cache.size >= 32) cache.delete(cache.keys().next().value!);
       cache.set(key, structuredClone(result));
-      return result;
+      return atTime(result, simTime);
     });
   };
 }

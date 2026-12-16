@@ -2179,7 +2179,7 @@ export async function createCityScene(
       const a = nodeById.get(road.a)!, b = nodeById.get(road.b)!;
       return { x: (a.x+b.x)/2, y: (a.y+b.y)/2 };
     }
-    if (target.type === 'sensor') return sensorById.get(target.id)?.at;
+    if (target.type === 'sensor') return sensorById.get(target.id)?.at ?? urbanAt(target)?.p;
     if (target.type === 'pump') return operationalOverlay?.drainagePumps.find(v => v.id === target.id);
     if (target.type === 'emergency') return operationalOverlay?.emergencyVehicles.find(v => v.id === target.id);
     if (target.type === 'flood_sensor') return operationalOverlay?.floodSensors.find(v => v.id === target.id);
@@ -2216,6 +2216,12 @@ export async function createCityScene(
         if (n.id === 'road') anchor.x -= 60;
         if (n.id === 'depth') { anchor.x -= 22; anchor.z -= 110; }
         if (n.id === 'pump') { anchor.x += 44; anchor.z += 96; }
+      }
+      if (result.caseId === 'footfall_surge') {
+        // Counter and till share a storefront. Leader lines end at the actual anchors.
+        if (n.id === 'pos') { anchor.x -= 35; anchor.z += 125; }
+        if (n.id === 'entries') { anchor.x += 118; anchor.z -= 25; }
+        if (n.id === 'arrivals') { anchor.x -= 42; anchor.y += 55; }
       }
       if (result.caseId === 'sensor_anomaly') {
         if (n.id === 'trees') anchor.z += 85;
@@ -2266,8 +2272,12 @@ export async function createCityScene(
     const box = new THREE.Box3().setFromPoints([...anchors.values()]);
     const center = box.getCenter(new THREE.Vector3());
     const span = box.getSize(new THREE.Vector3());
-    const distance = Math.max(340, Math.max(span.x, span.z)*2.18+120)*frame(1,1.8);
+    const distance = Math.max(340, Math.max(span.x, span.z)*2.35+120)*frame(1.12,2.6);
     const offset = new THREE.Vector3(0.21,0.95,0.55).normalize().multiplyScalar(distance);
+    // Place the midpoint between the two drawers, accounting for the wider RCA pane.
+    const right = new THREE.Vector3(offset.z, 0, -offset.x).normalize();
+    const unitsPerPixel = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1,container.clientHeight);
+    center.addScaledVector(right, (insets.right - insets.left) * 0.5 * unitsPerPixel);
     stage.flyToPose(center.clone().add(offset), center, 650);
   };
 

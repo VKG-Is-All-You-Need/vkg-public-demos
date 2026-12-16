@@ -2902,7 +2902,8 @@ async function verifyCityByokIsolated(browser, baseUrl, screenshotsDir) {
 }
 
 async function verifyCityRca(browser, baseUrl, screenshotsDir) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const desktop = { width: 1600, height: 1080 };
+  const page = await browser.newPage({ viewport: desktop });
   const failures = [];
   page.on('pageerror', (err) => failures.push(err.message));
   const check = (ok, label) => {
@@ -2925,9 +2926,31 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     );
   };
   const shot = async (name) => {
-    if (!screenshotsDir) return;
     await center();
-    await page.waitForTimeout(1100);
+    await page.mouse.move(4, 4);
+    await pane.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await page.waitForTimeout(1250);
+    const layout = await page.evaluate(() => {
+      const pins = [...document.querySelectorAll('.pin-rca button')];
+      const cards = [...document.querySelectorAll('.rca-chain li')];
+      return (
+        pins.length === cards.length &&
+        pins.every((p) => {
+          const r = p.getBoundingClientRect();
+          return r.width > 0 && p.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }) &&
+        cards.every(
+          (c) =>
+            c.querySelector('.rca-role')?.textContent &&
+            c.querySelector('.rca-metric')?.textContent &&
+            c.querySelector('p')?.textContent,
+        )
+      );
+    });
+    check(layout, name + ' pin placement and step descriptions');
+    if (!screenshotsDir) return;
     fs.mkdirSync(screenshotsDir, { recursive: true });
     await page.screenshot({ path: path.join(screenshotsDir, name + '.png') });
   };
@@ -2956,7 +2979,8 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     await tab('rca');
     await waitOverlay(5);
     const baseline = await confidence();
-    await shot('01-rca-case1-er-light-zh');
+    check((await pane.locator('.rca-story').innerText()).includes('6.9 分钟'), 'live ETA');
+    await shot('01-rca-er-story-zh');
     for (const selector of [
       '.pin-rca [data-wiki-jump="node:7"]',
       '.rca-chain [data-wiki-jump="company:starlight"]',
@@ -2980,7 +3004,7 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     await click('label.source:has([data-source="hr"])');
     await pane.locator('[data-branch="source_missing"]').waitFor();
     check((await confidence()) < baseline && !(await pane.innerText()).includes('集中离场'), 'HR gating');
-    await shot('02-rca-case1-source-off-degraded');
+    check((await pane.locator('.rca-story').innerText()).includes('企业与门禁已断开'), 'HR story');
     await click('label.source:has([data-source="hr"])');
     await pane.locator('[data-rca-status=confirmed]').waitFor();
     await click('[data-city-view=layers]');
@@ -3016,7 +3040,7 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     await pane.locator('[data-wiki-jump="flood_sensor:FS-01"]').waitFor();
     await waitOverlay(4);
     check((await confidence()) > indirect, 'gauge confidence');
-    await shot('03-rca-case2-flood-v11-upgraded');
+    check((await pane.locator('.rca-story').innerText()).includes('FS-01 直测水深 38 cm'), 'gauge story');
     await click('.rca [data-rca-playbook="stormwater_pump"]');
     await page.locator('[data-workbench-panel=agent] [data-proposal-approve]').waitFor();
     await waitOverlay(0);
@@ -3027,14 +3051,47 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
       .getByText(/单点硬件漂移/)
       .first()
       .waitFor();
-    await click('[data-rca-drawer=sql] summary');
-    await pane.evaluate((el) => {
-      el.scrollTop = 130;
-    });
-    await shot('04-rca-case3-sensor-e05-sql');
-    await click('[data-rca-drawer=sql] summary');
+    await shot('02-rca-sensor-e05-story-zh');
+    await choose('footfall_surge');
+    await pane.locator('[data-rca-status=confirmed]').waitFor();
+    await waitOverlay(4);
+    const story = pane.locator('.rca-story');
+    check((await story.innerText()).includes('52 人次'), 'S01 count');
+    check((await pane.locator('.rca-chain').innerText()).includes('61 人次'), 'S01 daily count');
+    const footConfidence = await confidence();
+    await shot('03-rca-footfall-s01-zh');
+    for (const id of ['iot', 'commerce', 'hr', 'weather', 'gis']) {
+      check(await page.locator('[data-source-need="' + id + '"]').isVisible(), id + ' participation');
+    }
+    for (const id of ['commerce', 'hr']) {
+      const toggle = 'label.source:has([data-source="' + id + '"])';
+      await click(toggle);
+      await pane.locator('[data-branch=source_missing]').waitFor();
+      check(
+        (await confidence()) < footConfidence &&
+          (await story.innerText()).includes(id === 'commerce' ? '无法排除 S01 误报' : '无法核实通勤'),
+        id + ' degradation',
+      );
+      await click(toggle);
+      await pane.locator('[data-rca-status=confirmed]').waitFor();
+    }
+    for (const key of ['sensor:S01', 'merchant:shiguang_cafe']) {
+      await click('.pin-rca [data-wiki-jump="' + key + '"]');
+      await page.locator('[data-active-entity-key="' + key + '"] .card-title').waitFor();
+      await waitOverlay(4);
+      await click('[data-card-close]');
+      await choose('footfall_surge');
+      await waitOverlay(4);
+    }
+    check((await pane.locator('[data-rca-playbook]').count()) === 0, 'non-mutating café handoff');
     for (const lang of ['zh', 'en']) {
-      if (lang === 'en') await click('header [data-lang-toggle]');
+      if (lang === 'en') {
+        await click('header [data-lang-toggle]');
+        await click('[data-theme-toggle]');
+        await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+        await shot('04-rca-footfall-dark-en');
+        await click('[data-theme-toggle]');
+      }
       for (const width of [1440, 1080, 400, 360]) {
         await page.setViewportSize({ width, height: width === 1080 ? 720 : 900 });
         const layout = await pane.evaluate((body) => {
@@ -3045,7 +3102,17 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
           body.querySelector('details[data-rca-drawer=sql]').open = true;
           body.scrollTop = 240;
           const after = bar.getBoundingClientRect().bottom;
+          const grid = [...body.querySelectorAll('[data-rca-case]')].map((b) => b.getBoundingClientRect());
+          const fit = [
+            ...body.querySelectorAll('button, .rca-story, .rca-chain p, .rca-metric, .rca-role'),
+          ].every((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1);
           const ok =
+            fit &&
+            grid.length === 4 &&
+            grid[0].top === grid[1].top &&
+            grid[0].left === grid[2].left &&
+            grid[2].top === grid[3].top &&
+            grid[2].top > grid[0].top &&
             tabs.length === 4 &&
             tabs.every((t) => t.scrollWidth <= t.clientWidth + 1) &&
             parent.scrollWidth <= parent.clientWidth + 1 &&
@@ -3062,10 +3129,10 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
         });
         check(layout.ok, lang + ' width ' + width + ' ' + JSON.stringify(layout));
       }
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.setViewportSize(desktop);
       await center();
     }
-    for (const id of ['sensor_anomaly', 'culvert_flooding', 'er_congestion']) {
+    for (const id of ['footfall_surge', 'sensor_anomaly', 'culvert_flooding', 'er_congestion']) {
       await choose(id);
       await pane.locator('[data-rca-confidence]').waitFor();
       assertNoCjk('RCA ' + id, await pane.textContent());
@@ -3074,6 +3141,14 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     await tab('queries');
     await click('header [data-copilot-launch]');
     const revision = await page.evaluate(() => window.__CITY_DEBUG__.getStateRevision());
+    await ask('Why is Shiguang Cafe so busy?');
+    await waitOverlay(4);
+    await page.locator('.cp-markdown [data-chat-entity="sensor:S01"]').waitFor();
+    check(
+      (await page.locator('.cp-markdown').innerText()).includes('52 entries'),
+      'Copilot footfall narrative',
+    );
+    await click('[data-chat-clear]');
     await ask('Why is the hospital gate congested?');
     await waitOverlay(5);
     await page.locator('.cp-markdown [data-chat-entity="emergency:AMB-01"]').waitFor();
@@ -3120,7 +3195,10 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     await page.locator('.cp-markdown [data-chat-entity="node:7"]').waitFor();
     await waitOverlay(5);
     assertNoCjk('City RCA Copilot', await page.locator('.cp-answer').innerText());
-    await shot('05-rca-copilot-dark-en');
+    check(
+      (await page.locator('.cp-answer .rca-story').innerText()).includes('6.9 minutes'),
+      'BYOK incident story',
+    );
     await click('.cp-answer [data-rca-playbook=emergency_bypass]');
     await page.locator('[data-workbench-panel=agent] [data-proposal-approve]').waitFor();
     await waitOverlay(0);

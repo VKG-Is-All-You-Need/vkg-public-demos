@@ -152,8 +152,8 @@ const TOOLS: RegisteredTool[] = [
   {
     toolId: 'run_root_cause_analysis', kind: 'read', minVersion: 'v1.0', applicableClasses: [],
     labelZh: '根因分析', labelEn: 'Root cause analysis',
-    descriptionZh: '分析急救拥堵、涵洞积水或传感器异常。默认使用事件时段。',
-    descriptionEn: 'Diagnose hospital gate congestion, underpass flooding or E05 drift. Omit simTime for the case window.',
+    descriptionZh: '分析急救拥堵、涵洞积水、传感器异常或商户客流突增。默认使用事件时段。',
+    descriptionEn: 'Diagnose hospital gate congestion, underpass flooding, E05 drift or an S01 café footfall surge. Omit simTime for the case window.',
     parametersSchema: { type: 'object', additionalProperties: false, required: ['caseId'],
       properties: { caseId: { type: 'string', enum: Object.keys(cases) }, simTime: { type: 'number' } } },
     validateArgs(raw) {
@@ -176,11 +176,11 @@ const TOOLS: RegisteredTool[] = [
           inconclusive:zh?'待核实':'Inconclusive', source_missing:zh?'数据源缺失':'Missing sources'}[rca.status];
         const end = rca.nodes.at(-1)!;
         const citation = end.entityKey ? '[[' + end.entityKey + ']] ' : '';
-        return '**' + status + ' · ' + rca.confidence.score + '%** · ' + citation + end.label[lang];
+        return '**' + status + ' · ' + rca.confidence.score + '%** · ' + citation + end.label[lang] + '\n\n' + rca.story[lang];
       };
       return {toolId:'run_root_cause_analysis',kind:'read',semanticVersion:rca.ontologyVersion,rca,
         summaryZh:summary('zh'),summaryEn:summary('en'),chips,rows,impactedEntities:chips.map(c=>c.key),
-        data: {caseId:rca.caseId, status:rca.status, confidence:rca.confidence, evidence:rca.evidence}};
+        data: {caseId:rca.caseId, status:rca.status, story:rca.story, confidence:rca.confidence, evidence:rca.evidence}};
     },
   },
   // ── 1. Read / Wiki / Time-Series Tools ──

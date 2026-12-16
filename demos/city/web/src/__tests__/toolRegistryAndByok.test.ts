@@ -168,7 +168,7 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     const outputs: ToolInvocationResult[] = [];
     ctx.onResult = r => outputs.push(r);
     const starterTools = ['get_traffic_overview', 'trace_person_day', 'query_venue_footfall_or_attendance',
-      'query_city_environment', 'adjust_signal_timing', 'run_root_cause_analysis', 'run_root_cause_analysis'];
+      'query_city_environment', 'adjust_signal_timing', 'run_root_cause_analysis', 'run_root_cause_analysis', 'run_root_cause_analysis'];
     for (const [index, pair] of prompts.entries()) for (const q of pair) {
       await runBuiltin(q, ctx);
       expect(outputs.at(-1)?.toolId).toBe(starterTools[index]);

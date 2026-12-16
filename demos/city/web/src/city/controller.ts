@@ -8,7 +8,7 @@
  */
 import { escapeHtml } from 'vkg-3d-layers';
 import { renderMarkersHtml } from '../appTemplate';
-import { cases, type CaseId, type RcaResult } from '../engine/cityRca';
+import { cases, rcaBucket, type CaseId, type RcaResult } from '../engine/cityRca';
 import { renderRca } from './rcaView';
 import { setupCopilot } from './copilot';
 import type { SceneCommand } from '../engine/exploration';
@@ -639,6 +639,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   const presentRca = (result: RcaResult | null) => {
     rcaResult = result;
     syncNeedBadges();
+    if (result) scene?.setInsets(insets());
     if (view === 'city' || !result) scene?.showRca(result);
     if (!rcaPane.hidden && rcaOwner) renderRca(rcaPane, rcaCase, result);
   };
@@ -648,7 +649,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     rcaKey = '';
     presentRca(null);
   };
-  const diagnosisKey = () => [rcaCase, Math.floor(t / 1800), [...activeSourcesSet].sort().join(),
+  const diagnosisKey = () => [rcaCase, rcaBucket(rcaCase,t), [...activeSourcesSet].sort().join(),
     engine?.getActiveVersion(), engine?.getStateRevision()].join('/');
   const refreshRca = async () => {
     if (!rcaOwner || !engine?.isReady() || rcaKey === diagnosisKey()) return;
@@ -1019,7 +1020,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     syncDay();
     syncHud();
     scene?.setTime(t, playing, speed);
-    if (rcaOwner && (!rcaResult || t < rcaResult.windowStart || t >= rcaResult.windowEnd)) void refreshRca();
+    if (rcaOwner && (!rcaResult || rcaBucket(rcaCase,t) !== rcaBucket(rcaCase,rcaResult.simTime))) void refreshRca();
+    else if (rcaResult && !playing && t !== rcaResult.simTime) {
+      rcaKey = '';
+      void refreshRca();
+    }
   };
 
   let frame = 0;
@@ -2385,11 +2390,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     context() {
       // A slow provider must not replace a newer case, time window or action.
       const seq = rcaReqSeq;
-      const window = Math.floor(t / 1800);
+      const submittedAt = Math.floor(t / 60);
       return {
         ...engine!.createToolContext({ simTime: t, sources: new Set(activeSourcesSet), detail }),
         scene(command) {
-          if (command.type === 'rca' && (seq !== rcaReqSeq || window !== Math.floor(t / 1800))) return;
+          if (command.type === 'rca' && (seq !== rcaReqSeq || submittedAt !== Math.floor(t / 60))) return;
           chatScene(command);
         },
       };

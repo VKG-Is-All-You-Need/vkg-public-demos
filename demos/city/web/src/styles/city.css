@@ -3560,13 +3560,42 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
   border-radius: 8px;
   color: var(--ink-2);
 }
-.rca-options button { --tone:#dc2626; }
-.rca-options button:nth-child(2) { --tone:#0284c7; }
-.rca-options button:nth-child(3) { --tone:#d97706; }
+.rca-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rca-options button {
+  --tone: #dc2626;
+  display: grid;
+  gap: 1px;
+  padding: 5px 10px;
+  border-left: 3px solid var(--tone);
+  text-align: left;
+  line-height: 1.3;
+}
+.rca-options strong { color: var(--ink); font-weight: 620; font-size: 13px; }
+.rca-options span { font-size: 11.5px; font-weight: 450; }
+.rca-options button:nth-child(2) { --tone: #0284c7; }
+.rca-options button:nth-child(3) { --tone: #d97706; }
+.rca-options button:nth-child(4) { --tone: #0d9488; }
 .rca-options [aria-pressed=true], .rca-options button:hover {
-  border-color: color-mix(in srgb,var(--tone) 55%,var(--surface));
-  background: color-mix(in srgb,var(--tone) 8%,var(--surface));
-  color: var(--ink);
+  border-color: color-mix(in srgb,var(--tone) 50%,var(--surface));
+  border-left-color: var(--tone);
+  background: color-mix(in srgb,var(--tone) 9%,var(--surface));
+}
+.rca-story {
+  padding: 8px 11px;
+  border-radius: 2px 8px 8px 2px;
+  border-left: 3px solid var(--agent-teal);
+  background: color-mix(in srgb,var(--agent-teal) 7%,var(--surface));
+  line-height: 1.56;
+  font-size: 12.5px;
+}
+.rca-story p { margin: 0; text-wrap: pretty; }
+.rca-story strong { display: block; font-size: 11.5px; margin-bottom: 2px; color: var(--agent-teal); }
+.rca-header[data-rca-status=source_missing] + .rca-story { border-color: #d97706; }
+@media (min-width: 1081px) {
+  .xp .city-stage:has(.rca:not([hidden])):not(.is-fullscreen) { height: clamp(620px, calc(100vh - 110px), 960px); }
+}
+@media (min-width: 1320px) {
+  .xp .panel-queries:has(.rca:not([hidden])) { width: clamp(346px, 26vw, 392px); }
 }
 .rca-header { display: grid; gap: 5px; }
 .rca-header h3 { font-size: 16px; font-weight: 650; line-height: 1.35; letter-spacing: -.02em; }
@@ -3608,9 +3637,26 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 }
 .rca-chip, .rca-evolve { font-weight: 600; color: var(--agent-teal); }
 .rca-chip:hover, .rca-evolve:hover { text-decoration: underline; }
-.rca-chain code { margin-left: auto; font: 550 11px var(--font-mono); }
-.rca-chain p { margin: 2px 0 0 23px; font-weight: 500; }
-.rca-chain small { display: inline-block; font-size: 11px; margin: 3px 0 0 22px; color: var(--ink-2); }
+.rca-role, .rca-metric {
+  font-size: 11px;
+  font-weight: 580;
+  padding: 1px 5px;
+  border-radius: 5px;
+  line-height: 1.5;
+}
+.rca-role {
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: color-mix(in srgb, var(--tone) 58%, var(--ink));
+}
+[data-theme="dark"] .rca-role { color: color-mix(in srgb,var(--tone) 38%,white); }
+.rca-metric {
+  margin-left: auto;
+  color: var(--ink);
+  background: color-mix(in srgb,var(--ink) 6%,transparent);
+}
+.rca-chain p { margin: 3px 0 0 23px; font-weight: 450; line-height: 1.52; text-wrap: pretty; }
+.rca-chain small { display: block; font-size: 11.5px; margin: 4px 0 1px 23px; padding-block: 4px; color: var(--ink-2); }
+.rca-chain [data-role=corroboration] { --tone: #0d9488; }
 .rca details { border-top: 1px solid var(--line); padding-top: 6px; }
 .rca details p { margin-block: 5px; }
 .rca summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }

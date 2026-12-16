@@ -16,6 +16,7 @@ export const prompts = [
   ['医院晚高峰配时方案', 'Evening signal plan for City Hospital'],
   ['为什么医院门口这么堵？', 'Why is the hospital gate congested?'],
   ['暴雨涵洞为什么积水？', 'Why is the underpass flooding?'],
+  ['拾光咖啡为什么人这么多？', 'Why is Shiguang Cafe so busy?'],
 ] as const;
 
 // Deterministic routing only. Every answer is produced by a registry call.
@@ -37,8 +38,10 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
     q.match(/\b\d{1,2}[:：]\d{2}\b/)?.[0].replace('：', ':') ??
     (/晚高峰|evening/i.test(q) ? '18:15' : /早高峰|morning/i.test(q) ? '08:30' : undefined);
   const when = { ...(day >= 0 ? { day_index: day } : {}), ...(time ? { sim_time: time } : {}) };
-  if (/为什么|根因|原因|排查|\b(?:rca|why|root cause|diagnos\w*)\b/i.test(q)) {
-    const caseId = /涵洞|积水|暴雨|排涝|underpass|flood|culvert|pump/i.test(q) ? 'culvert_flooding'
+  const cafe = /客流|拾光咖啡|S01|为什么人这么多|footfall|caf[ée]|surge/i.test(q);
+  const spike = cafe && /突增|激增|误报|人这么多|busy|surge|异常|^(?:客流|拾光咖啡|S01|footfall)$/i.test(q);
+  if (spike || /为什么|根因|原因|排查|\b(?:rca|why|root cause|diagnos\w*)\b/i.test(q)) {
+    const caseId = cafe ? 'footfall_surge' : /涵洞|积水|暴雨|排涝|underpass|flood|culvert|pump/i.test(q) ? 'culvert_flooding'
       : /E05|传感器|漂移|sensor|drift/i.test(q) ? 'sensor_anomaly' : 'er_congestion';
     return call('run_root_cause_analysis', { caseId,
       ...(day >= 0 || time ? {simTime:resolveTime(when, cases[caseId].time)} : {}) });

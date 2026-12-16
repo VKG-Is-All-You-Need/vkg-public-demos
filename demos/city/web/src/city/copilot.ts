@@ -107,7 +107,8 @@ function resultList(result: ToolInvocationResult) {
       );
       li.append(bar);
     }
-    if (r.value !== undefined) li.append(element('strong', r.value + (traffic ? tr(' 辆', ' cars') : '')));
+    const metric = result.rca?.nodes[i]?.metricLabel[currentLang()] ?? r.value;
+    if (metric !== undefined) li.append(element('strong', metric + (traffic ? tr(' 辆', ' cars') : '')));
     list.append(li);
   });
   return list;
@@ -197,7 +198,15 @@ function report(turn: Turn) {
   if (rows?.length) article.append(dataTable(rows));
   if (turn.steps.length) article.append(evidence(turn));
   const diagnosis = [...turn.results].reverse().find(r => r.rca)?.rca;
-  if (diagnosis && !turn.error && !result?.proposal) article.append(handoff(diagnosis));
+  if (diagnosis && !turn.error && !result?.proposal) {
+    const story = diagnosis.story[currentLang()];
+    if (turn.reply && !turn.reply.includes(story)) {
+      const context = element('section', undefined, 'rca-story');
+      context.append(element('strong', tr('背景与来龙去脉', 'Incident story')), element('p', story));
+      article.append(context);
+    }
+    article.append(handoff(diagnosis));
+  }
   const slot = element('div');
   slot.dataset.decision = '';
   article.append(slot);

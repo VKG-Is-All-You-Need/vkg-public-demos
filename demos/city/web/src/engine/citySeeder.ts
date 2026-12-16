@@ -485,6 +485,8 @@ export function buildCityBaseSeedSql(): string[] {
   const tsRows: string[] = [];
   const heroNodes = [2, 3, 7, 8];
   const heroEdges = [2, 6, 14, 16, 18];
+  // Use the same culvert alert level before and after gauge onboarding.
+  const culvertAlert = V11_FLOOD_SENSORS.find(sensor => sensor.id === 'FS-01')!.alertThresholdCm;
   for (let d = 0; d < DAY_COUNT; d += 1) {
     for (let sec = DAY_START; sec < DAY_END; sec += 1800) {
       const simTime = d * DAY + sec;
@@ -510,7 +512,7 @@ export function buildCityBaseSeedSql(): string[] {
         const kmh = Math.round(speedAt(edge, simTime) * 3.6 * 10) / 10;
         const depth = syntheticFloodDepthAt(eid, simTime);
         tsRows.push(`(${sqlStr(`edge:${eid}`)}, 'avg_speed_kmh', 'km/h', ${simTime}, ${kmh}, 20.0)`);
-        tsRows.push(`(${sqlStr(`edge:${eid}`)}, 'flood_depth_cm', 'cm', ${simTime}, ${depth}, 15.0)`);
+        tsRows.push(`(${sqlStr(`edge:${eid}`)}, 'flood_depth_cm', 'cm', ${simTime}, ${depth}, ${eid === HOSPITAL_LIFELINE_EDGE_ID ? culvertAlert : 15.0})`);
       }
 
       // Hero drainage pumps stormwater load %

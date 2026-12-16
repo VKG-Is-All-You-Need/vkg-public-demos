@@ -146,7 +146,7 @@ export async function toolMessage(ctx: ToolContext, result: ToolInvocationResult
     const r = result.rca;
     return JSON.stringify({
       ok: true, caseId: r.caseId, time: localTime(r.simTime, lang), version: r.ontologyVersion,
-      status: r.status, confidence: r.confidence.score,
+      status: r.status, confidence: r.confidence.score, story: r.story[lang],
       missing: r.sourceCoverage.filter(s => s.participates && !s.active).map(s => s.sourceId),
       chain: r.nodes.map(n => [n.id, n.entityKey && '[[' + n.entityKey + ']]', n.branchStatus, n.label[lang], n.metric]),
       links: r.edges.map(e => [e.fromNodeId, e.kind, e.toNodeId]),
