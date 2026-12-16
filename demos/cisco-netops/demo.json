@@ -5,55 +5,57 @@
   "defaultMode": "static",
   "i18n": {
     "zh": {
-      "title": "动态本体 × 思科双线网络与双 Agent 实测对比",
-      "subtitle": "OWL 2 RL 动态本体、Batfish 双态仿真与传统 AI Agent 对比的 3D 交互演示",
+      "title": "动态本体 × 思科骨干网络与双 Agent 输入/输出对比",
+      "subtitle": "2021 Facebook 全球 BGP/DNS 断网事故简化复现 · OWL 2 RL 动态本体与 Batfish 改前门禁 3D 演示",
       "domain": "企业网络安全与动态本体",
-      "description": "面向 5 台原生 Cisco IOS 路由器构成的企业双线网络（主链已设拦截、闲置备链 WAN-BACKUP 漏设拦截），在三维四层 VKG 舞台中通过 5 步镜头导览，直观对比「传统 AI Agent（黑盒 CLI 输出 + 主链断线直穿核心库，Batfish 2/3）」与「引入动态本体 + Batfish + Agent（OWL 公理自动识别安全边界 + 正常/断链双态改前验证，Batfish 3/3）」。",
+      "description": "基于 2021 年 10 月 Facebook 全球断网 6 小时真实事故简化复现：面向 11 台原生 Cisco IOS 路由器与 3 大依赖平面（14 节点），采用统一 Kenney CC0 三维硬件模型与 8 步平滑镜头导览，完整对比「给传统 Agent 的零散原始 .cfg 输入与盲改雪崩（0/3）」与「经 Batfish + 动态本体处理后的结构化语义输入与安全分阶段排空（3/3）」。",
       "tags": [
         "动态本体",
         "OWL 2 RL",
         "Batfish 仿真",
         "Cisco IOS",
+        "BGP/DNS 级联",
         "双 Agent 对比",
         "VKG"
       ],
       "engines": [
         "Three.js 4 层 VKG",
         "OWL 2 RL 公理推导",
-        "Batfish 双态差分",
+        "Batfish 级联差分",
         "vkg-i18n 双语引擎"
       ],
       "highlights": [
-        "三栏外置停靠 3D 工作台：左右双 Agent 对比栏位于三维图外侧且可随时收起，零遮挡观察拓扑与四层 VKG",
-        "5 步平滑镜头缩放导览：问题目标 → 聚焦闲置备链 → 传统 Agent 断链穿透脉冲 → 动态本体四层推理 → 沙箱一键加固",
-        "黑盒 CLI vs 白盒审计对比：直观呈现传统 Agent 漏改闲置备链的风险与动态本体前置校验闭环",
-        "支持实时点击任意路由器/核心资产查看四层映射详情、中英文无刷新切换与深浅双主题"
+        "14 节点真实事故架构 + 统一风格 Kenney CC0 3D 硬件模型，覆盖全球三区 BGP 对等、双权威 DNS、骨干主备与带内远程运维",
+        "8 步平滑镜头聚焦导览：事故背景 → DNS 撤路由隐患 → 运维反锁隐患 → 传统 Agent 原始输入 → 盲改雪崩脉冲 → Batfish+本体语义输入 → 改前门禁 → 应用安全排空",
+        "显式对比双 Agent 输入质量：~3,400 tokens 零散裸配置 vs ~410 tokens Batfish 解析 + OWL 公理推理结构化语义图谱",
+        "支持点击任意节点查看四层映射详情、中英文无刷新切换与深浅双主题"
       ]
     },
     "en": {
-      "title": "Dynamic Ontology × Cisco Dual-Link NetOps & Dual-Agent Benchmark",
-      "subtitle": "OWL 2 RL Dynamic Ontology, Batfish Dual-State Verification & Traditional AI Agent Comparison in 3D",
+      "title": "Dynamic Ontology × Cisco Backbone NetOps & Dual-Agent Input/Output Benchmark",
+      "subtitle": "Simplified 2021 Facebook Global BGP/DNS Outage · OWL 2 RL Dynamic Ontology & Batfish Guardrail in 3D",
       "domain": "Enterprise Network Security & Dynamic Ontology",
-      "description": "Over an enterprise dual-link topology of five native Cisco IOS routers (primary link enforces ACL while idle backup WAN-BACKUP misses one), this 5-step guided 3D 4-layer VKG showcase directly contrasts a Traditional AI Agent (black-box CLI output and N-1 failover breach, Batfish 2/3) against Dynamic Ontology + Batfish + Agent (OWL boundary inference and Normal + N-1 pre-change verification, Batfish 3/3).",
+      "description": "A simplified 14-node reproduction of the October 2021 Facebook global outage (11 native Cisco IOS routers + 3 service planes) with unified Kenney CC0 3D hardware models and an 8-step guided camera tour comparing raw fragmented .cfg input & blind bulk-shutdown cascade (0/3) against Batfish + Dynamic Ontology preprocessed semantic input & staged single-link drain (3/3).",
       "tags": [
         "Dynamic Ontology",
         "OWL 2 RL",
         "Batfish Verification",
         "Cisco IOS",
+        "BGP/DNS Cascade",
         "Dual-Agent Benchmark",
         "VKG"
       ],
       "engines": [
         "Three.js 4-Layer VKG",
         "OWL 2 RL Axiom Reasoning",
-        "Batfish Dual-State Diff",
+        "Batfish Cascade Diff",
         "vkg-i18n Live Bilingual"
       ],
       "highlights": [
-        "3-column non-obstructive 3D workspace: collapsible dual-Agent docks sit outside the Three.js viewport",
-        "5-step guided camera tour: task overview -> idle backup zoom -> crimson failover breach flow -> 4-layer OWL reasoning -> live sandbox hardening",
-        "Black-box CLI vs white-box audit comparison highlighting how OWL boundary axioms catch unguarded idle backup routers",
-        "Interactive 4-layer device inspector, live zero-reload zh/en switching, and light/dark themes"
+        "14-node realistic global backbone topology with cohesive Kenney CC0 3D hardware models (multi-region BGP, dual DNS, redundant backbone, in-band ops)",
+        "8-step guided camera walkthrough separating DNS BGP withdrawal risk, in-band ops lockout risk, Dual-Agent inputs, outage cascade, and live staged drain",
+        "Explicit Agent input comparison: ~3,400 tokens of raw fragmented .cfg text vs ~410 tokens of Batfish + OWL structured semantic constraints",
+        "Interactive 4-layer node inspector, live zero-reload zh/en switching, and light/dark themes"
       ]
     }
   }

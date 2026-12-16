@@ -55,8 +55,8 @@ function getPageCopy() {
     backTitle,
     arena,
     pageTitle: tr(
-      'VKG × 思科双线网络与动态本体 · 双 Agent 实测对比',
-      'VKG × Cisco Dual-Link NetOps & Dynamic Ontology · Dual-Agent Benchmark',
+      'VKG × 思科骨干网络与动态本体 · 双 Agent 输入/输出对比',
+      'VKG × Cisco Backbone NetOps & Dynamic Ontology · Dual-Agent Benchmark',
     ),
     brand: tr('VKG × 思科网络动态本体', 'VKG × Cisco NetOps Dynamic Ontology'),
     nav: [
@@ -66,20 +66,20 @@ function getPageCopy() {
       [tr('核心价值', 'Why Ontology'), '#points-title'],
     ] as [string, string][],
     label: tr('动态本体交互演示', 'Dynamic Ontology Interactive Demo'),
-    title: tr('VKG × 思科双线网络与动态本体', 'VKG × Cisco Dual-Link NetOps & Dynamic Ontology'),
+    title: tr('VKG × 网络运维与动态本体', 'VKG × Network Operations & Dynamic Ontology'),
     description: tr(
-      '在 5 台原生 Cisco IOS 路由器构成的企业双线网络中，外包主链路已设拦截，但平时闲置的备用链路 WAN-BACKUP 漏设拦截。通过 VKG 动态本体与 Batfish 双态仿真，直观对比传统 AI Agent 黑盒盲改（2/3）与动态本体闭环验证（3/3）。',
-      'In an enterprise dual-link topology of five native Cisco IOS routers, the active primary link enforces an ACL while idle backup WAN-BACKUP misses one. Contrast a Traditional AI Agent (2/3) against Dynamic Ontology + Batfish (3/3) directly inside the 3D 4-layer VKG workspace.',
+      '基于 2021 年 10 月 Facebook 全球断网 6 小时真实事故简化复现：在 11 台原生 Cisco IOS 路由器与 3 大依赖平面构成的 14 节点网络中，完整对比「给传统 Agent 的零散裸配置输入与盲改雪崩（0/3）」与「经 Batfish + 动态本体处理后的结构化语义输入与改前门禁（3/3）」。',
+      'A simplified 14-node reproduction of the October 2021 Facebook global outage (11 native Cisco IOS routers + 3 service planes). Compare raw fragmented .cfg input & blind bulk-shutdown cascade (0/3) against Batfish + Dynamic Ontology preprocessed semantic input & pre-change guardrail (3/3).',
     ),
     footnote: tr(
-      '场景对应 5 台原生 Cisco IOS 路由器与 Batfish 控制平面/ACL 仿真验证（0 解析警告，60 条原始三元组经 OWL 2 RL 推理扩展至 616 条）。点击「重新开始」可重放 5 步镜头聚焦导览，或随时收起/展开两侧对比栏。',
-      'Backed by five native Cisco IOS configs and Batfish verification (0 parse warnings; 60 raw triples expanded to 616 via OWL 2 RL reasoning). Click "Restart tour" to replay the 5-step guided walkthrough or collapse/expand either dock anytime.',
+      '场景基于 2021 Facebook 全球 BGP/DNS 级联断网事件简化建模（11 台思科路由器 + 3 大依赖平面，统一风格 Kenney CC0 三维模型）。点击「重新开始」可随时重放 8 步导览。',
+      'Simplified reproduction of the 2021 Facebook global BGP/DNS outage (11 Cisco routers + 3 service planes; unified Kenney CC0 3D models). Click "Restart tour" to replay all 8 guided camera steps.',
     ),
     steps: [
-      tr('任务与隐患', 'Task & Risk'),
-      tr('传统 AI Agent', 'Traditional Agent'),
-      tr('动态本体 + Batfish', 'Dynamic Ontology'),
-      tr('应用到沙箱', 'Apply to Sandbox'),
+      tr('事故与隐患', 'Incident & Risk'),
+      tr('传统 Agent 输入/盲改', 'Traditional In/Out'),
+      tr('本体+Batfish 输入/推演', 'Ontology+Batfish In/Out'),
+      tr('应用安全方案', 'Apply Safe Plan'),
     ],
     restartBtn: tr('重新开始', 'Restart tour'),
     docksHide: tr('收起两侧', 'Hide panels'),
@@ -89,8 +89,6 @@ function getPageCopy() {
     expandRight: tr('动态本体 Agent', 'Ontology Agent'),
     layers: tr('分层', 'Layers'),
     topology: tr('拓扑', 'Topology'),
-    night: tr('夜晚', 'Night'),
-    day: tr('白天', 'Day'),
     rotate: tr('自动旋转', 'Auto-rotate'),
     reset: tr('复位视角', 'Reset view'),
     fullscreen: tr('全屏', 'Full screen'),
@@ -99,24 +97,26 @@ function getPageCopy() {
     tradPending: tr('待运行', 'Ready'),
     tradRun: tr('运行传统 AI Agent', 'Run Traditional Agent'),
     tradRerun: tr('重新运行传统 Agent', 'Re-run Traditional Agent'),
+    tradInputTitle: tr('输入给传统 Agent（零散原始 .cfg 文本）', 'Input to Traditional Agent (Raw fragmented .cfg)'),
     tradEmpty: tr(
-      '点击上方按钮运行传统 AI Agent，查看其直接读取思科配置后的黑盒输出与 Batfish 验收结果。',
-      'Run the traditional AI Agent to inspect its raw CLI black-box output and Batfish dual-state audit.',
+      '点击「下一步」或上方按钮执行传统 AI Agent，观察其仅凭原始文本下发批量断链命令引发的全球断网雪崩。',
+      'Click "Next" or Run above to execute the Traditional AI Agent and see how bulk shutdown triggers a global BGP/DNS cascade.',
     ),
-    tradCliLabel: tr('返回给用户的黑盒输出（仅原始 CLI）', 'Black-box output returned to user (raw CLI only)'),
+    tradCliLabel: tr('传统 Agent 输出（黑盒批量断链 CLI）', 'Traditional Agent output (black-box bulk CLI)'),
     ontoLabel: tr('动态本体方案 · VKG + Batfish', 'Dynamic Ontology · VKG + Batfish'),
     ontoPending: tr('待运行', 'Ready'),
     ontoRun: tr('运行动态本体 Agent', 'Run Ontology Agent'),
     ontoRerun: tr('重新运行本体 Agent', 'Re-run Ontology Agent'),
-    ontoApply: tr('应用方案到沙箱', 'Apply fix to sandbox'),
-    ontoApplied: tr('已应用到沙箱（重置）', 'Applied to sandbox (Reset)'),
+    ontoApply: tr('应用安全方案到沙箱', 'Apply safe plan to sandbox'),
+    ontoApplied: tr('已应用安全方案（重置）', 'Safe plan applied (Reset)'),
+    ontoInputTitle: tr('经 Batfish + 动态本体处理后的输入（语义图谱）', 'Preprocessed Input (Batfish + Dynamic Ontology)'),
     ontoEmpty: tr(
-      '点击运行动态本体 Agent，观察 OWL 公理如何识别闲置备链并经 Batfish 双态仿真验证（3/3 通过）。',
-      'Run the Dynamic Ontology Agent to see OWL boundary reasoning and Batfish dual-state verification (3/3).',
+      '点击「下一步」或上方按钮执行动态本体 Agent，观察门禁如何拦截批量断链并生成安全单链维护方案（3/3 通过）。',
+      'Click "Next" or Run above to watch the guardrail block bulk shutdown and compile a safe staged single-link drain (3/3 PASS).',
     ),
-    ontoActionLabel: tr('OWL 推理、受控 Action 与双态验证', 'OWL inference, constrained Action & verification'),
-    ontoCliLabel: tr('自动编译下发的思科配置', 'Compiled Cisco IOS config'),
-    checksTitle: tr('Batfish 双态验收（3 项）', 'Batfish dual-state checks (3)'),
+    ontoActionLabel: tr('改前门禁拦截、受控 Action 与 Batfish 差分', 'Guardrail block, constrained Action & Batfish diff'),
+    ontoCliLabel: tr('自动编译的安全单链排空配置（仅 BACKBONE-A）', 'Compiled safe graceful-drain CLI (BACKBONE-A only)'),
+    checksTitle: tr('Batfish 改前级联验收（3 项）', 'Batfish cascade checks (3)'),
     passTag: tr('通过', 'PASS'),
     tourSkip: tr('跳过导览', 'Skip tour'),
     tourPrev: tr('上一步', 'Back'),
@@ -124,43 +124,43 @@ function getPageCopy() {
     tourFinish: tr('完成导览', 'Finish tour'),
     mappingTitle: tr('映射与动态本体', 'Mappings & Dynamic Ontology'),
     mappingDesc: tr(
-      'OBDA 映射保留原生思科配置与 Batfish 协议表不迁移；OWL 2 RL 本体定义安全边界角色公理、核心资产类层次与跨跳业务依赖。',
-      'OBDA mappings keep native Cisco configs and Batfish tables in place while OWL 2 RL defines boundary axioms, critical asset classes, and business chains.',
+      'OBDA 映射保留原生思科配置与 Batfish 协议表不迁移；OWL 2 RL 本体显式建模骨干冗余对、权威 DNS 自动撤路由触发器与远程运维带内传递依赖。',
+      'OBDA mappings keep native Cisco configs and Batfish tables in place while OWL 2 RL models redundant backbone pairs, DNS BGP triggers, and transitive in-band ops lockout chains.',
     ),
     mappingLabel: tr('OBDA 映射规则（节选）', 'OBDA mapping rules (excerpt)'),
     ontologyLabel: tr('动态本体定义（Turtle）', 'Dynamic ontology (Turtle)'),
     mappingNote: tr(
-      '当新增核心资产（如密钥库）声明为 :CriticalDataAsset 子类时，无需修改查询或脚本即可自动纳入安全边界隔离保护。',
-      'Any new asset declared as a subclass of :CriticalDataAsset automatically inherits boundary isolation without modifying queries or scripts.',
+      '先由 Batfish 算清协议真相，再经 OWL 公理压缩为高密度语义输入——新增任何依赖核心机房的边缘节点都会自动纳入级联爆炸半径分析。',
+      'Batfish resolves control-plane truth first and OWL distills compact semantic input—any new dependent edge node automatically inherits cascade checks.',
     ),
-    dataTitle: tr('底层源数据（5 台思科路由器与核心资产区）', 'Underlying source data (5 Cisco routers & core assets)'),
+    dataTitle: tr('底层源数据（11 台思科路由器与 3 大依赖平面）', 'Underlying source data (11 Cisco routers & 3 service planes)'),
     dataDesc: tr(
-      '底层物理设备与 CMDB 表中不存在“安全边界”或“跨跳业务影响”字段，这些高层语义由动态本体实时推理补齐。',
-      'Raw device configs and CMDB tables contain no "SecurityBoundary" or "multi-hop business impact" columns; they are inferred dynamically by OWL axioms.',
+      '原始思科配置文件中只有分散在不同文件里的 BGP neighbor 与 ip sla / track 语句，不存在“不可同时切断的冗余骨干对”或“带内运维反锁链”字段——这些全局语义由 Batfish 与动态本体实时补齐。',
+      'Raw Cisco configs only hold scattered BGP neighbor and ip sla / track lines; redundancy pairs and in-band lockout chains are inferred dynamically by Batfish and OWL.',
     ),
-    routersCap: tr('思科路由器与边界策略', 'Cisco routers & boundary policies'),
-    assetsCap: tr('核心资产区与业务依赖', 'Core assets & business dependencies'),
-    pointsTitle: tr('为什么需要动态本体？', 'Why Dynamic Ontology?'),
+    routersCap: tr('思科骨干与权威 DNS 路由器', 'Cisco backbone & authoritative DNS routers'),
+    assetsCap: tr('业务入口、核心机房与远程运维平面', 'Public entry, core DC & remote ops planes'),
+    pointsTitle: tr('为什么需要动态本体 + Batfish？', 'Why Dynamic Ontology + Batfish?'),
     points: [
       [
-        tr('统一业务语义抽象', 'Unified business semantics'),
+        tr('重构给 Agent 的语义输入', 'Semantic input distilled for Agents'),
         tr(
-          '消除底层离散 IP、端口与 CLI 的语义鸿沟，对象化建模安全边界、核心资产与业务依赖链，对齐人机认知。',
-          'Bridges raw IPs, ports and CLI lines by modeling security boundaries, critical assets and business chains.',
+          '把分散在 11 台设备、上千 token 的零散 .cfg 裸文本，经 Batfish 协议解析与 OWL 公理推理压缩为高密度语义图谱，让 Agent 一眼看清冗余约束与禁区。',
+          'Replaces ~3,400 tokens of raw .cfg lines with a ~410-token Batfish-parsed & OWL-inferred graph highlighting redundancy rules and lockout hazards.',
         ),
       ],
       [
-        tr('变更影响白盒可解释', 'White-box auditable impact'),
+        tr('跨设备级联爆炸半径推演', 'Cross-device cascade prediction'),
         tr(
-          '替代传统 AI 仅吐出原始配置片段的黑盒模式，清晰呈现受控边界变化与业务受影响面，决策全程可审计。',
-          'Replaces raw CLI black-box replies with transparent boundary changes and business impact checks.',
+          '通过 :AutoBGPWithdrawTrigger 与传递属性 :dependsOn+，改前即可推演出“骨干全断 -> DNS 自动撤路由 -> 远程运维反锁”的多米诺骨牌链。',
+          'Models :AutoBGPWithdrawTrigger and transitive :dependsOn+ to expose the exact domino chain before deployment.',
         ),
       ],
       [
-        tr('公理补盲与事前预验证', 'Axiom discovery & pre-change check'),
+        tr('受控 Action 与改前仿真门禁', 'Constrained Action & pre-change gate'),
         tr(
-          '自动识别平时无流量的隐蔽备链与新增核心资产，结合 Batfish 在生效前完成正常态与断链切换态双态仿真验证。',
-          'Flags idle unguarded backup links automatically and enforces Batfish Normal + N-1 verification before deployment.',
+          '彻底告别黑盒批量下发 CLI：在生效前用 Batfish 控制平面差分拦截危险变更，自动转为安全分阶段单链排空并输出白盒可审计结论。',
+          'Blocks bulk shutdown pre-change with Batfish BGP/reachability diff and automatically compiles a safe single-link graceful drain.',
         ),
       ],
     ] as [string, string][],
@@ -170,32 +170,32 @@ function getPageCopy() {
     ),
     colInterface: tr('动态本体接口', 'Ontology interface'),
     colEngine: tr('Batfish 底层能力', 'Batfish engine'),
-    colMeaning: tr('语义与运维价值', 'Operational value'),
+    colMeaning: tr('语义与防雪崩价值', 'Cascade-prevention value'),
     functions: [
       [
-        'fn:AuditSecurityBoundaries()',
-        'bgpSessionStatus + interfaceProperties',
-        tr('结合 OWL 角色公理自动揪出漏设拦截的闲置备链', 'Uses OWL axioms to catch idle unguarded backup boundaries'),
+        'fn:ResolveBackboneRedundancy()',
+        'bgpSessionStatus + bgpRib',
+        tr('结合 OWL 存在量词公理识别 :CriticalBackboneNode 冗余对，强制 minActive >= 1', 'Infers :CriticalBackboneNode pairs via OWL and enforces minActive >= 1'),
       ],
       [
-        'fn:VerifyDualStateDiff()',
-        'fork_snapshot (N-1) + traceroute',
-        tr('改前仿真验证正常态与主链断线切换态，防断链穿透', 'Simulates normal and link-failure states before deployment'),
+        'fn:DetectBGPWithdrawCascade()',
+        'routePolicies + reachability',
+        tr('关联 ip sla / track 探活与 BGP 宣告策略，改前预警双权威 DNS 自动撤路由风险', 'Links ip sla / track probes to BGP export rules to predict DNS withdrawal pre-change'),
       ],
       [
-        'fn:TraceBusinessImpact()',
+        'fn:TraceManagementLockout()',
         'differentialReachability + dependsOn+',
-        tr('跨跳追踪核心业务依赖链，确保门户与线上支付零中断', 'Traces multi-hop business chains to ensure zero downtime'),
+        tr('跨跳追踪远程运维通道依赖链，防止带内耦合导致工程师被锁在系统门外', 'Traces multi-hop remote ops dependencies so engineers are never locked out'),
       ],
       [
-        'act:HardenSecurityBoundary()',
-        tr('受控模板编译 → Cisco IOS ACL', 'Constrained compiler -> Cisco IOS ACL'),
-        tr('前置本体校验 + 双态验证通过后，自动生成标准思科隔离配置', 'Compiles verified Cisco isolation configs only after checks pass'),
+        'act:DrainBackboneLink()',
+        tr('受控模板编译 -> Cisco Graceful Drain', 'Constrained compiler -> Cisco Graceful Drain'),
+        tr('前置本体校验 + Batfish 3/3 级联门禁通过后，仅对单条链路编译优雅排空配置', 'Compiles single-link graceful BGP drain only after ontology & 3/3 checks pass'),
       ],
     ] as [string, string, string][],
     footerNote: tr(
-      'VKG 工业数字孪生演示 · 思科双线网络与动态本体对比',
-      'VKG Industrial Demos · Cisco Dual-Link NetOps & Dynamic Ontology',
+      'VKG 工业数字孪生演示 · 思科骨干网络与动态本体输入/输出对比',
+      'VKG Industrial Demos · Cisco Backbone NetOps & Dynamic Ontology',
     ),
   };
 }
@@ -207,47 +207,83 @@ function getTourSteps() {
       leftOpen: false,
       rightOpen: false,
       focus: 'overview' as const,
-      marker: tr('保护目标：核心数据库与风控库', 'Target: Protect Core DB & Risk Cache'),
-      title: tr('任务目标：禁止外包访问核心库，保障业务零中断', 'Task: Block partner from Core DB with zero downtime'),
+      marker: tr('例行维护任务：评估骨干网容量', 'Routine task: Backbone capacity maintenance'),
+      title: tr('真实事件背景：2021 Facebook 全球断网 6 小时简化复现', 'Real Incident: 2021 Facebook 6-Hour Global Outage (Simplified)'),
       text: tr(
-        '这是一套 5 台原生思科路由器组成的企业双线网络：外包商经由主备双线接入机房网关（DC-GW），右侧是门户网站、核心数据库与支撑线上支付的风控库。本次任务要求彻底阻断外包访问核心库，同时确保门户与线上支付零中断。',
-        'Five native Cisco IOS routers connect an external partner over primary and backup WAN links to DC-GW and core assets. The goal: block partner access to core databases while keeping the portal and online payment running.',
+        '2021 年 10 月 4 日，一次常规的骨干网容量评估维护意外切断了连接核心机房的全部骨干链路，导致 Facebook / Instagram / WhatsApp 从互联网消失 6 小时。本场景用 11 台思科路由器与 3 大平面复现这一经典运维任务：安全下线骨干链路维护，同时确保业务不断、运维不失联。',
+        'On Oct 4, 2021, a routine backbone capacity maintenance cut all backbone links to core data centers, erasing Facebook/Instagram/WhatsApp for 6 hours. This 14-node Cisco network reproduces the exact operational challenge: perform backbone maintenance with zero global outage or lockout.',
       ),
     },
     {
       stageIdx: 0,
       leftOpen: false,
       rightOpen: false,
-      focus: 'backup-risk' as const,
-      marker: tr('闲置备链 · 漏设拦截', 'Idle backup · Missing ACL'),
-      title: tr('隐蔽风险：主链已拦截，闲置备链 WAN-BACKUP 漏设防', 'Hidden risk: Idle WAN-BACKUP is missing ACL'),
+      focus: 'cascade-risk' as const,
+      marker: tr('DNS-EDGE：骨干全断即撤销公网 BGP', 'DNS-EDGE: Auto-withdraws BGP on backbone loss'),
+      title: tr('隐患 ①：骨干全断 → 双权威 DNS 自动撤销公网 BGP', 'Risk ①: Backbone Cut -> Dual DNS Withdraws Public BGP'),
       text: tr(
-        '镜头聚焦左侧双线边界：主链路 EDGE-PRIMARY 平时走流且已配置拦截；但备用链路 WAN-BACKUP 平时没有流量且漏设了 ACL。一旦主链断线切换，外包流量就会经闲置备链直穿核心数据库。',
-        'Zooming into the dual-WAN edge: primary link EDGE-PRIMARY carries live traffic with an ACL, whereas idle backup WAN-BACKUP has no traffic and no ACL. On failover, partner traffic bypasses directly into the core database.',
+        '镜头聚焦骨干与边缘区：双权威 DNS（DNS-EDGE-01 / 02）配置了自动健康探活——一旦主备骨干（BACKBONE-A 与 BACKBONE-B）同时断开、连不到核心机房，它们就会自动撤销公网 BGP 路由宣告，让全球三区用户瞬间“找不到”网站。',
+        'Zooming into the backbone & DNS edge: DNS-EDGE-01 and 02 run automated health probes—if both BACKBONE-A and BACKBONE-B lose connectivity to the core data centers, they automatically withdraw public BGP routes, erasing the service globally.',
+      ),
+    },
+    {
+      stageIdx: 0,
+      leftOpen: false,
+      rightOpen: false,
+      focus: 'mgmt-lockout' as const,
+      marker: tr('远程运维：共用生产骨干，断网即被反锁', 'Remote Ops: Shares backbone -> lockout risk'),
+      title: tr('隐患 ②：带内耦合反锁 → 远程运维通道随之失联', 'Risk ②: In-Band Coupling -> Remote Ops Locked Out'),
+      text: tr(
+        '镜头转向右下角「远程运维通道」：它并非独立带外网络，而是与生产业务共用同一张骨干网与权威 DNS。一旦骨干全断并触发 DNS 撤路由，工程师的远程登录与回滚通道也会同步中断，彻底被锁在系统门外。',
+        'Panning to Remote Ops Mgmt on the bottom-right: it is not truly out-of-band—it shares the same backbone and DNS. Once both backbones are severed and BGP is withdrawn, remote recovery is cut off and engineers are locked out.',
       ),
     },
     {
       stageIdx: 1,
       leftOpen: true,
       rightOpen: false,
-      focus: 'trad-breach' as const,
-      marker: tr('断链直穿核心数据库！', 'Failover breaches Core DB!'),
-      title: tr('传统 AI Agent：黑盒 CLI 输出 + 漏改备链（2/3）', 'Traditional AI Agent: Black-box CLI & failover breach (2/3)'),
+      focus: 'trad-input' as const,
+      marker: tr('传统 Agent 仅见零散 .cfg 裸文本', 'Traditional Agent sees raw .cfg lines only'),
+      title: tr('输入 ①：给传统 AI Agent 的原始输入（零散 .cfg 裸文本）', 'Input ①: Raw Input to Traditional AI Agent'),
       text: tr(
-        '左侧展开传统 AI Agent：它只读取零散文本和活跃路径，看到主链已有拦截就误判达标，只返回几行原始 CLI 片段，用户看不出改了什么、有没有隐患。三维场景中红点实时演示：主链断线后外包直穿核心库！',
-        'The Traditional AI Agent opens on the left outside the 3D scene: it reads raw configs, sees the active primary ACL, and stops—returning raw CLI lines operators cannot audit while failover traffic breaches the core DB.',
+        '请看左侧亮框中的「INPUT」：传统 AI Agent 拿到的只是自然语言维护工单 + 分散在 11 份思科文件里的原始配置行（约 3,400 tokens）。这些裸文本里没有任何“主备骨干不可同断”“双 DNS 自动撤路由”或“运维同网耦合”的高层语义关联。',
+        'Look at the highlighted INPUT box on the left: the Traditional AI Agent receives only a plain-text ticket plus raw Cisco CLI lines scattered across 11 files (~3,400 tokens), with zero semantic link between redundancy, dual DNS BGP withdrawal, or ops lockout.',
+      ),
+    },
+    {
+      stageIdx: 1,
+      leftOpen: true,
+      rightOpen: false,
+      focus: 'trad-outage' as const,
+      marker: tr('DNS 自动撤销 BGP · 全球失联 + 运维反锁！', 'DNS withdrew BGP · Blackout & lockout!'),
+      title: tr('传统 AI Agent 执行结果：盲改批量断链引发全网雪崩（0/3）', 'Traditional AI Agent Execution: Bulk Shutdown Triggers Outage (0/3)'),
+      text: tr(
+        '传统 Agent 看到工单要求“下线骨干 BGP”，便直接生成批量 shutdown 脚本同时切断 BACKBONE-A 与 BACKBONE-B！三维场景中的红色脉冲实时重演当年惨剧：骨干全断 -> DNS 自动撤销公网 BGP -> 全球失联且远程运维彻底反锁（Batfish 0/3 全挂）。',
+        'Following the literal ticket, the Traditional Agent shuts down both BACKBONE-A and BACKBONE-B together. Crimson pulses replay the 2021 catastrophe in 3D: both backbones severed -> DNS withdraws public BGP -> global blackout & remote ops locked out (0/3).',
       ),
     },
     {
       stageIdx: 2,
       leftOpen: false,
       rightOpen: true,
-      focus: 'onto-layers' as const,
-      marker: tr('OWL 公理自动识别安全边界', 'OWL axiom flags WAN-BACKUP'),
-      title: tr('动态本体 + Batfish + Agent：公理补盲 + 双态验证（3/3）', 'Dynamic Ontology + Batfish: Axiom discovery & 3/3 check'),
+      focus: 'onto-input' as const,
+      marker: tr('Batfish 解析 + OWL 公理生成结构化输入', 'Batfish + OWL distills structured input'),
+      title: tr('输入 ②：经 Batfish + 动态本体处理后的输入（结构化语义图谱）', 'Input ②: Batfish + Dynamic Ontology Preprocessed Input'),
       text: tr(
-        '右侧展开动态本体方案：三维场景自动展开为四层 VKG 结构，顶层 OWL 公理自动揪出闲置备链 WAN-BACKUP，调用受控加固 Action 并经 Batfish 改前验证正常态与断链双态，全部 3/3 通过并输出清晰的白盒结论。',
-        'The Dynamic Ontology panel opens on the right while the 3D scene unfolds into four VKG layers: OWL axioms flag idle WAN-BACKUP, invoke a constrained hardening Action, and pass all 3/3 Batfish checks.',
+        '现在看右侧亮框中的「VKG + BATFISH」输入，同时三维图展开为四层 VKG 结构：Batfish 先把 11 份思科配置算清全网 BGP 最小割与 SLA 探活规则，再经 OBDA 映射与 OWL 2 RL 公理推导，压缩成约 410 tokens 的强语义输入——明确标出“骨干最小冗余 >= 1”“双 DNS 自动撤路由触发器”和“运维传递反锁链”！',
+        'Now look at the highlighted VKG + BATFISH input on the right as the 3D view unfolds into 4 VKG layers: Batfish resolves real BGP cutsets & SLA probes across 11 routers, and OWL 2 RL distills them into ~410 tokens of explicit constraints.',
+      ),
+    },
+    {
+      stageIdx: 2,
+      leftOpen: false,
+      rightOpen: true,
+      focus: 'onto-safe' as const,
+      marker: tr('门禁拦截全量断链 · 仅排空 BACKBONE-A（3/3）', 'Bulk cut blocked · Drain BACKBONE-A only'),
+      title: tr('动态本体 + Batfish + Agent：改前门禁拦截与安全单链排空（3/3）', 'Dynamic Ontology + Batfish Execution: Guardrail & Staged Drain (3/3)'),
+      text: tr(
+        '基于这份高质量语义输入，Agent 拒绝并发断链，自动调用受约束动作 act:DrainBackboneLink 仅对 BACKBONE-A 做优雅排空并锁定 BACKBONE-B 兜底承载；Batfish 改前级联差分验证 3/3 全部通过，输出白盒可审计结论与标准思科配置。',
+        'Armed with this structured input, the Agent rejects bulk shutdown and invokes constrained act:DrainBackboneLink to gracefully drain BACKBONE-A while locking BACKBONE-B active. Batfish pre-change cascade diff passes 3/3 with a white-box audit trail.',
       ),
     },
     {
@@ -256,11 +292,11 @@ function getTourSteps() {
       rightOpen: true,
       showApply: true,
       focus: 'repaired' as const,
-      marker: tr('点击按钮应用方案到沙箱', 'Ready to apply fix to sandbox'),
-      title: tr('一键应用到沙箱：实时加固与双 Agent 闭环对比', 'Apply to sandbox: Live hardening & side-by-side audit'),
+      marker: tr('点击按钮应用安全单链排空方案', 'Click to apply safe staged drain'),
+      title: tr('左右完整对比 & 一键应用安全方案到沙箱', 'Full Side-by-Side Comparison & Apply Safe Plan to Sandbox'),
       text: tr(
-        '左右对比栏现已并排展开在三维图外侧。点击「应用到沙箱」即可将编译好的思科隔离配置实时下发到沙箱：观察 WAN-BACKUP 由红转绿。你也可以随时收起任意侧栏，或点击左下角「重新开始」从头再走一遍。',
-        'Both comparison panels sit cleanly outside the 3D canvas. Click "Apply to sandbox" to deploy the compiled Cisco ACL and watch WAN-BACKUP turn emerald. Collapse either panel or click "Restart tour" anytime.',
+        '左右两侧现已并排展开在三维图外侧，可直观对比双 Agent 的「输入差异」与「输出/验收差异」。点击「应用安全方案到沙箱」，观察三维网络进入安全分阶段维护态：BACKBONE-A 琥珀色排空、BACKBONE-B 与权威 DNS、远程运维全部绿色畅通！',
+        'Both panels now sit side-by-side outside the 3D scene so you can compare both Input and Output directly. Click "Apply safe plan" to watch BACKBONE-A drain in amber while BACKBONE-B, DNS-EDGE and Remote Ops stay green and online.',
       ),
     },
   ];
@@ -308,7 +344,7 @@ function renderStaticHtml(): string {
           <div class="netops-workspace" data-netops-workspace>
             <!-- Left Dock -->
             <aside class="dock dock-left" data-dock="left">
-              <div class="dock-inner">
+              <div class="dock-inner" data-left-scroll>
                 <div class="dock-topbar">
                   <p class="panel-label">${escapeHtml(c.tradLabel)}</p>
                   <button type="button" class="dock-collapse" data-toggle-left>‹ ${escapeHtml(c.collapse)}</button>
@@ -322,6 +358,15 @@ function renderStaticHtml(): string {
                     <span data-label>${escapeHtml(c.tradRun)}</span>
                   </button>
                 </div>
+                <section class="io-card io-card-raw" data-trad-input-card>
+                  <div class="io-head">
+                    <span class="io-step-tag tag-raw">INPUT</span>
+                    <p class="io-title">${escapeHtml(c.tradInputTitle)}</p>
+                  </div>
+                  <p class="io-meta">${escapeHtml(c.arena.traditional.inputMeta)}</p>
+                  <pre><code>${escapeHtml(c.arena.traditional.rawInput)}</code></pre>
+                  <p class="io-note io-note-risk">${escapeHtml(c.arena.traditional.inputFlaw)}</p>
+                </section>
                 <p class="agent-empty" data-trad-empty>${escapeHtml(c.tradEmpty)}</p>
                 <div class="agent-body" data-trad-body hidden>
                   <div class="verdict verdict-risk">
@@ -391,7 +436,6 @@ function renderStaticHtml(): string {
                   <button type="button" class="tour-trigger" data-netops-restart>${escapeHtml(c.restartBtn)}</button>
                   <button type="button" data-toggle-both aria-pressed="false"><span data-label>${escapeHtml(c.docksShow)}</span></button>
                   <button type="button" data-netops-view aria-pressed="false"><span data-label>${escapeHtml(c.topology)}</span></button>
-                  <button type="button" data-netops-mode aria-pressed="true"><span data-label>${escapeHtml(c.night)}</span></button>
                   <button type="button" data-netops-rotate aria-pressed="false">${escapeHtml(c.rotate)}</button>
                   <button type="button" data-netops-reset>${escapeHtml(c.reset)}</button>
                   <button type="button" data-netops-fullscreen aria-pressed="false">${escapeHtml(c.fullscreen)}</button>
@@ -399,14 +443,14 @@ function renderStaticHtml(): string {
 
                 <figure class="planbox netops-planbox">
                   <canvas data-netops-plan data-geo-plan role="img"></canvas>
-                  <figcaption>${escapeHtml(c.planCaption)} <span>5 IOS</span></figcaption>
+                  <figcaption>${escapeHtml(c.planCaption)} <span>11 IOS</span></figcaption>
                 </figure>
               </div>
             </div>
 
             <!-- Right Dock -->
             <aside class="dock dock-right" data-dock="right">
-              <div class="dock-inner">
+              <div class="dock-inner" data-right-scroll>
                 <div class="dock-topbar">
                   <p class="panel-label">${escapeHtml(c.ontoLabel)}</p>
                   <button type="button" class="dock-collapse" data-toggle-right>${escapeHtml(c.collapse)} ›</button>
@@ -420,6 +464,15 @@ function renderStaticHtml(): string {
                     <button type="button" class="agent-btn agent-btn-primary" data-run-onto><span data-label>${escapeHtml(c.ontoRun)}</span></button>
                     <button type="button" class="agent-btn agent-btn-ok" data-apply-sandbox disabled><span data-label>${escapeHtml(c.ontoApply)}</span></button>
                   </div>
+                  <section class="io-card io-card-onto" data-onto-input-card>
+                    <div class="io-head">
+                      <span class="io-step-tag tag-onto">VKG + BATFISH</span>
+                      <p class="io-title">${escapeHtml(c.ontoInputTitle)}</p>
+                    </div>
+                    <p class="io-meta">${escapeHtml(c.arena.ontology.inputMeta)}</p>
+                    <pre><code>${escapeHtml(c.arena.ontology.processedInput)}</code></pre>
+                    <p class="io-note io-note-ok">${escapeHtml(c.arena.ontology.inputStrength)}</p>
+                  </section>
                   <p class="agent-empty" data-onto-empty>${escapeHtml(c.ontoEmpty)}</p>
                   <div class="agent-body" data-onto-body hidden>
                     <div class="verdict verdict-ok">
@@ -505,7 +558,7 @@ function renderStaticHtml(): string {
             <figure class="table-card">
               <figcaption>${escapeHtml(c.assetsCap)} <span>${assets.length}</span></figcaption>
               <table>
-                <thead><tr><th>asset</th><th>endpoint</th><th>inferred_class</th><th>policy</th></tr></thead>
+                <thead><tr><th>plane</th><th>endpoint</th><th>inferred_class</th><th>risk / policy</th></tr></thead>
                 <tbody>
                   ${assets
                     .map(
@@ -557,7 +610,6 @@ function renderStaticHtml(): string {
   `;
 }
 
-// Persistent app state across zero-reload zh <-> en re-renders
 let activeScene: NetopsScene | null = null;
 let mountAbort: AbortController | null = null;
 let savedState = {
@@ -565,11 +617,11 @@ let savedState = {
   tradDone: false,
   ontoDone: false,
   repaired: false,
+  outageShown: false,
   leftOpen: false,
   rightOpen: false,
   sceneView: 'topology' as View,
   tourIndex: 0,
-  userMode: null as Mode | null,
 };
 
 function mountApp(): void {
@@ -603,16 +655,18 @@ function mountApp(): void {
   const expandLeftBtn = root.querySelector<HTMLButtonElement>('[data-expand-left]')!;
   const expandRightBtn = root.querySelector<HTMLButtonElement>('[data-expand-right]')!;
   const toggleBothBtn = root.querySelector<HTMLButtonElement>('[data-toggle-both]')!;
+  const leftScroll = root.querySelector<HTMLElement>('[data-left-scroll]')!;
+  const rightScroll = root.querySelector<HTMLElement>('[data-right-scroll]')!;
 
   const restartBtn = root.querySelector<HTMLButtonElement>('[data-netops-restart]')!;
   const viewBtn = root.querySelector<HTMLButtonElement>('[data-netops-view]')!;
-  const modeBtn = root.querySelector<HTMLButtonElement>('[data-netops-mode]')!;
   const rotateBtn = root.querySelector<HTMLButtonElement>('[data-netops-rotate]')!;
   const resetBtn = root.querySelector<HTMLButtonElement>('[data-netops-reset]')!;
   const fsBtn = root.querySelector<HTMLButtonElement>('[data-netops-fullscreen]')!;
 
   const tradBadge = root.querySelector<HTMLElement>('[data-trad-badge]')!;
   const runTradBtn = root.querySelector<HTMLButtonElement>('[data-run-trad]')!;
+  const tradInputCard = root.querySelector<HTMLElement>('[data-trad-input-card]')!;
   const tradEmpty = root.querySelector<HTMLElement>('[data-trad-empty]')!;
   const tradBody = root.querySelector<HTMLElement>('[data-trad-body]')!;
 
@@ -620,6 +674,7 @@ function mountApp(): void {
   const ontoBadge = root.querySelector<HTMLElement>('[data-onto-badge]')!;
   const runOntoBtn = root.querySelector<HTMLButtonElement>('[data-run-onto]')!;
   const applySandboxBtn = root.querySelector<HTMLButtonElement>('[data-apply-sandbox]')!;
+  const ontoInputCard = root.querySelector<HTMLElement>('[data-onto-input-card]')!;
   const ontoEmpty = root.querySelector<HTMLElement>('[data-onto-empty]')!;
   const ontoBody = root.querySelector<HTMLElement>('[data-onto-body]')!;
   const info = root.querySelector<HTMLElement>('[data-netops-info]')!;
@@ -640,7 +695,6 @@ function mountApp(): void {
 
   const themeMode = (): Mode =>
     document.documentElement.dataset.theme === 'light' ? 'day' : 'night';
-  const currentMode = () => savedState.userMode ?? themeMode();
 
   const setActiveStage = (idx: number) => {
     stepButtons.forEach((btn, i) => {
@@ -658,6 +712,13 @@ function mountApp(): void {
     toggleBothBtn.setAttribute('aria-pressed', String(any));
     const lbl = toggleBothBtn.querySelector<HTMLElement>('[data-label]');
     if (lbl) lbl.textContent = any ? copy.docksHide : copy.docksShow;
+  };
+
+  const setInputHighlight = (which: 'trad' | 'onto' | null) => {
+    tradInputCard.classList.toggle('is-focus-box', which === 'trad');
+    ontoInputCard.classList.toggle('is-focus-box', which === 'onto');
+    if (which === 'trad') leftScroll.scrollTop = 0;
+    if (which === 'onto') rightScroll.scrollTop = 0;
   };
 
   const syncViewUi = (v: View) => {
@@ -683,7 +744,7 @@ function mountApp(): void {
     const css = getComputedStyle(root);
     const color = (name: string) => css.getPropertyValue(name).trim();
     const pad = 10;
-    const scale = Math.min((width - pad * 2) / 860, (height - pad * 2) / 430);
+    const scale = Math.min((width - pad * 2) / 990, (height - pad * 2) / 470);
     const ox = width / 2;
     const oy = height / 2;
     const toPlan = (x: number, z: number) => ({ x: ox + x * scale, y: oy + z * scale });
@@ -698,29 +759,61 @@ function mountApp(): void {
       ctx.lineTo((pa.x + pb.x) / 2, pa.y);
       ctx.lineTo((pa.x + pb.x) / 2, pb.y);
       ctx.lineTo(pb.x, pb.y);
-      const isBackup = link.kind === 'backup';
-      ctx.strokeStyle = isBackup
-        ? savedState.repaired
-          ? '#2fb67c'
-          : '#e24c58'
-        : color('--line-strong');
-      ctx.lineWidth = isBackup ? 1.8 : 1.1;
-      ctx.setLineDash(isBackup ? [3, 2] : []);
+      const isDashed = link.kind === 'healthcheck' || link.kind === 'mgmt';
+      if (savedState.repaired) {
+        ctx.strokeStyle =
+          link.kind === 'backbone-a'
+            ? '#f2b35e'
+            : link.kind === 'backbone-b' || link.kind === 'public' || isDashed
+              ? '#2fb67c'
+              : color('--line-strong');
+      } else if (savedState.outageShown && link.kind !== 'core') {
+        ctx.strokeStyle = '#e24c58';
+      } else {
+        ctx.strokeStyle =
+          link.kind === 'healthcheck'
+            ? '#f2b35e'
+            : link.kind === 'mgmt'
+              ? '#e24c58'
+              : color('--line-strong');
+      }
+      ctx.lineWidth = isDashed ? 1.6 : 1.1;
+      ctx.setLineDash(isDashed ? [3, 2] : []);
       ctx.stroke();
     }
     ctx.setLineDash([]);
 
     for (const node of NET_NODES) {
       const p = toPlan(node.pos[0], node.pos[1]);
-      const isBackup = node.role === 'backup';
-      ctx.fillStyle = isBackup
-        ? savedState.repaired
-          ? '#2fb67c'
-          : '#e24c58'
-        : node.id === savedState.selected
-          ? color('--accent')
-          : color('--muted');
-      const r = node.id === savedState.selected ? 4.8 : 3.5;
+      let fill = color('--muted');
+      if (savedState.repaired) {
+        if (node.id === 'bb-a') fill = '#f2b35e';
+        else if (
+          node.id === 'bb-b' ||
+          node.id === 'dns-01' ||
+          node.id === 'dns-02' ||
+          node.id === 'opsmgmt'
+        ) {
+          fill = '#2fb67c';
+        }
+      } else if (
+        savedState.outageShown &&
+        (node.id === 'bb-a' ||
+          node.id === 'bb-b' ||
+          node.id === 'dns-01' ||
+          node.id === 'dns-02' ||
+          node.id === 'opsmgmt')
+      ) {
+        fill = '#e24c58';
+      } else if (node.id === savedState.selected) {
+        fill = color('--accent');
+      } else if (node.role === 'dns') {
+        fill = '#f2b35e';
+      } else if (node.id === 'opsmgmt') {
+        fill = '#e24c58';
+      }
+      ctx.fillStyle = fill;
+      const r = node.id === savedState.selected ? 4.8 : 3.3;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -728,8 +821,8 @@ function mountApp(): void {
 
     if (view) {
       const p = toPlan(
-        Math.max(-430, Math.min(430, view.x)),
-        Math.max(-215, Math.min(215, view.z)),
+        Math.max(-495, Math.min(495, view.x)),
+        Math.max(-235, Math.min(235, view.z)),
       );
       ctx.save();
       ctx.translate(Math.max(6, Math.min(width - 6, p.x)), Math.max(6, Math.min(height - 6, p.y)));
@@ -811,16 +904,23 @@ function mountApp(): void {
 
   const syncSandboxState = (nextRepaired: boolean, flyToRepaired = false) => {
     savedState.repaired = nextRepaired;
+    if (nextRepaired) savedState.outageShown = false;
+
     sandboxPill.dataset.state = nextRepaired ? 'ok' : 'risk';
     sandboxText.textContent = nextRepaired
       ? tr(
-          '沙箱状态：主备双路已设防 · 外包 0 穿透 · 门户与线上支付零中断',
-          'Sandbox: Primary & backup hardened · Zero breach · Zero downtime',
+          '沙箱状态：BACKBONE-A 安全单链排空 · BACKBONE-B 全量承载 · DNS 与运维零中断',
+          'Sandbox: BACKBONE-A safely drained · BACKBONE-B active · DNS & Ops online',
         )
-      : tr(
-          '沙箱状态：WAN-BACKUP 漏设拦截 · 断链直穿核心库',
-          'Sandbox: WAN-BACKUP missing ACL · Failover exposes Core DB',
-        );
+      : savedState.outageShown
+        ? tr(
+            '灾难演示：骨干主备全断 -> DNS 撤销公网 BGP -> 全球失联且运维被反锁！',
+            'Outage: Both backbones cut -> DNS withdrew BGP -> Global blackout & ops locked out!',
+          )
+        : tr(
+            '沙箱状态：待执行骨干网容量维护（存在全网级联断网与运维反锁风险）',
+            'Sandbox: Pending backbone maintenance (cascading outage & lockout risk)',
+          );
 
     applySandboxBtn.disabled = !savedState.ontoDone;
     applySandboxBtn.setAttribute('aria-pressed', String(nextRepaired));
@@ -831,15 +931,18 @@ function mountApp(): void {
     if (tourApplyLbl) {
       tourApplyLbl.textContent = nextRepaired
         ? tr('已应用（重置）', 'Applied (Reset)')
-        : tr('应用到沙箱', 'Apply to sandbox');
+        : tr('应用安全方案到沙箱', 'Apply safe plan');
     }
 
     activeScene?.setRepaired(nextRepaired);
     syncSceneQuery();
     if (flyToRepaired && nextRepaired) {
       setActiveStage(3);
-      syncViewUi('layers');
-      activeScene?.focusTour('repaired', tr('已加固 · 主备双路 0 穿透', 'Hardened · Zero breach'));
+      syncViewUi('topology');
+      activeScene?.focusTour(
+        'repaired',
+        tr('安全分阶段维护 · BACKBONE-B 稳定承载', 'Staged maintenance · BACKBONE-B active'),
+      );
     }
     renderInfo();
     drawPlan();
@@ -849,16 +952,31 @@ function mountApp(): void {
     selectNode(null);
     setActiveStage(1);
     savedState.tradDone = true;
+    savedState.outageShown = !savedState.repaired;
     tradBadge.dataset.state = 'risk';
-    tradBadge.textContent = 'Batfish 2/3';
+    tradBadge.textContent = 'Batfish 0/3';
     tradEmpty.hidden = true;
     tradBody.hidden = false;
     const lbl = runTradBtn.querySelector<HTMLElement>('[data-label]');
     if (lbl) lbl.textContent = copy.tradRerun;
-    if (savedState.repaired) syncSandboxState(false);
+    if (savedState.repaired) syncSandboxState(false, false);
+    else {
+      sandboxPill.dataset.state = 'risk';
+      sandboxText.textContent = tr(
+        '灾难演示：骨干主备全断 -> DNS 撤销公网 BGP -> 全球失联且运维被反锁！',
+        'Outage: Both backbones cut -> DNS withdrew BGP -> Global blackout & ops locked out!',
+      );
+    }
     if (withFocus) {
+      setInputHighlight(null);
       syncViewUi('topology');
-      activeScene?.focusTour('trad-breach', tr('断链直穿核心数据库！', 'Failover breaches Core DB!'));
+      activeScene?.focusTour(
+        'trad-outage',
+        tr('DNS 自动撤销 BGP · 全球失联 + 运维反锁！', 'DNS withdrew BGP · Blackout & lockout!'),
+      );
+      requestAnimationFrame(() => {
+        tradBody.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+      });
     }
     drawPlan();
   };
@@ -867,6 +985,7 @@ function mountApp(): void {
     selectNode(null);
     setActiveStage(2);
     savedState.ontoDone = true;
+    savedState.outageShown = false;
     ontoBadge.dataset.state = 'ok';
     ontoBadge.textContent = 'Batfish 3/3';
     ontoEmpty.hidden = true;
@@ -874,10 +993,24 @@ function mountApp(): void {
     applySandboxBtn.disabled = false;
     const lbl = runOntoBtn.querySelector<HTMLElement>('[data-label]');
     if (lbl) lbl.textContent = copy.ontoRerun;
+    if (!savedState.repaired) {
+      sandboxPill.dataset.state = 'risk';
+      sandboxText.textContent = tr(
+        'Batfish 改前门禁通过（3/3）：已拦截全量断链，可一键应用安全单链排空方案',
+        'Batfish gate passed (3/3): Bulk cut blocked — ready to apply staged drain',
+      );
+    }
     if (withFocus) {
+      setInputHighlight(null);
       syncViewUi('layers');
       syncSceneQuery();
-      activeScene?.focusTour('onto-layers', tr('OWL 公理自动识别安全边界', 'OWL axiom flags WAN-BACKUP'));
+      activeScene?.focusTour(
+        'onto-safe',
+        tr('门禁拦截全量断链 · 仅排空 BACKBONE-A（3/3）', 'Bulk cut blocked · Drain BACKBONE-A only'),
+      );
+      requestAnimationFrame(() => {
+        ontoBody.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+      });
     }
     drawPlan();
   };
@@ -897,32 +1030,70 @@ function mountApp(): void {
     const isLast = savedState.tourIndex === steps.length - 1;
     tourNextBtn.textContent = isLast ? copy.tourFinish : copy.tourNext;
 
-    if (savedState.tourIndex <= 1) {
+    if (savedState.tourIndex <= 2) {
       selectNode(null);
+      setInputHighlight(null);
       setActiveStage(0);
+      savedState.outageShown = false;
       syncViewUi('topology');
       activeScene?.focusTour(step.focus, step.marker);
-    } else if (savedState.tourIndex === 2) {
-      runTraditional(true);
+      drawPlan();
     } else if (savedState.tourIndex === 3) {
+      selectNode(null);
+      setActiveStage(1);
+      savedState.outageShown = false;
+      if (!savedState.tradDone) {
+        tradEmpty.hidden = false;
+        tradBody.hidden = true;
+      }
+      setInputHighlight('trad');
+      syncViewUi('topology');
+      activeScene?.focusTour('trad-input', step.marker);
+      drawPlan();
+    } else if (savedState.tourIndex === 4) {
+      runTraditional(true);
+    } else if (savedState.tourIndex === 5) {
+      selectNode(null);
+      setActiveStage(2);
+      savedState.outageShown = false;
+      if (!savedState.ontoDone) {
+        ontoEmpty.hidden = false;
+        ontoBody.hidden = true;
+      }
+      if (!savedState.repaired) {
+        sandboxPill.dataset.state = 'risk';
+        sandboxText.textContent = tr(
+          'Batfish + OWL 语义解析完成：已识别骨干冗余约束、DNS 撤路由与运维反锁链',
+          'Batfish + OWL context ready: Backbone redundancy, DNS trigger & ops lockout exposed',
+        );
+      }
+      setInputHighlight('onto');
+      syncViewUi('layers');
+      syncSceneQuery();
+      activeScene?.focusTour('onto-input', step.marker);
+      drawPlan();
+    } else if (savedState.tourIndex === 6) {
       runOntology(true);
     } else {
+      setInputHighlight(null);
       if (!savedState.tradDone) runTraditional(false);
       if (!savedState.ontoDone) runOntology(false);
       setActiveStage(savedState.repaired ? 3 : 2);
-      syncViewUi('layers');
+      syncViewUi(savedState.repaired ? 'topology' : 'layers');
       activeScene?.focusTour(
-        savedState.repaired ? 'repaired' : 'onto-layers',
+        savedState.repaired ? 'repaired' : 'onto-safe',
         savedState.repaired
-          ? tr('已加固 · 主备双路 0 穿透', 'Hardened · Zero breach')
+          ? tr('安全分阶段维护 · 全网与运维零中断', 'Staged maintenance · Zero outage')
           : step.marker,
       );
+      drawPlan();
     }
   };
 
   const endTour = () => {
     savedState.tourIndex = -1;
     tourBox.hidden = true;
+    setInputHighlight(null);
     activeScene?.focusTour(null);
     activeScene?.resetView();
   };
@@ -932,6 +1103,7 @@ function mountApp(): void {
     savedState.tradDone = false;
     savedState.ontoDone = false;
     savedState.repaired = false;
+    savedState.outageShown = false;
 
     tradBadge.dataset.state = 'idle';
     tradBadge.textContent = copy.tradPending;
@@ -949,8 +1121,10 @@ function mountApp(): void {
     const ontoLbl = runOntoBtn.querySelector<HTMLElement>('[data-label]');
     if (ontoLbl) ontoLbl.textContent = copy.ontoRun;
 
+    setInputHighlight(null);
     info.hidden = true;
     ontoPane.hidden = false;
+    activeScene?.setOutage(false);
     activeScene?.focusTour(null);
     syncSandboxState(false, false);
     setActiveStage(0);
@@ -975,14 +1149,8 @@ function mountApp(): void {
         localStorage.setItem('theme', next);
       } catch {}
       themeBtn.textContent = getCommonString(next === 'light' ? 'themeLight' : 'themeDark', getLocale());
-      if (!savedState.userMode) {
-        const m: Mode = next === 'light' ? 'day' : 'night';
-        modeBtn.setAttribute('aria-pressed', String(m === 'night'));
-        const lbl = modeBtn.querySelector<HTMLElement>('[data-label]');
-        if (lbl) lbl.textContent = m === 'night' ? copy.night : copy.day;
-        activeScene?.setMode(m);
-        drawPlan();
-      }
+      activeScene?.setMode(next === 'light' ? 'day' : 'night');
+      drawPlan();
     },
     { signal },
   );
@@ -994,7 +1162,7 @@ function mountApp(): void {
   });
   tourNextBtn.addEventListener(
     'click',
-    () => (savedState.tourIndex >= 4 ? endTour() : showTourStep(savedState.tourIndex + 1)),
+    () => (savedState.tourIndex >= getTourSteps().length - 1 ? endTour() : showTourStep(savedState.tourIndex + 1)),
     { signal },
   );
   tourApplyBtn.addEventListener(
@@ -1059,12 +1227,12 @@ function mountApp(): void {
       'click',
       () => {
         if (i === 0) resetAll(true);
-        else if (i === 1) showTourStep(2);
-        else if (i === 2) showTourStep(3);
+        else if (i === 1) showTourStep(3);
+        else if (i === 2) showTourStep(5);
         else {
           if (!savedState.tradDone) runTraditional(false);
           if (!savedState.ontoDone) runOntology(false);
-          showTourStep(4);
+          showTourStep(7);
           syncSandboxState(true, true);
         }
       },
@@ -1078,20 +1246,6 @@ function mountApp(): void {
       const next: View = savedState.sceneView === 'layers' ? 'topology' : 'layers';
       syncViewUi(next);
       activeScene?.setView(next);
-    },
-    { signal },
-  );
-
-  modeBtn.addEventListener(
-    'click',
-    () => {
-      savedState.userMode = currentMode() === 'night' ? 'day' : 'night';
-      const isNight = savedState.userMode === 'night';
-      modeBtn.setAttribute('aria-pressed', String(isNight));
-      const lbl = modeBtn.querySelector<HTMLElement>('[data-label]');
-      if (lbl) lbl.textContent = isNight ? copy.night : copy.day;
-      activeScene?.setMode(savedState.userMode);
-      drawPlan();
     },
     { signal },
   );
@@ -1131,7 +1285,7 @@ function mountApp(): void {
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
       const pad = 10;
-      const scale = Math.min((rect.width - pad * 2) / 860, (rect.height - pad * 2) / 430);
+      const scale = Math.min((rect.width - pad * 2) / 990, (rect.height - pad * 2) / 470);
       const ox = rect.width / 2;
       const oy = rect.height / 2;
       let best: string | null = null;
@@ -1148,17 +1302,13 @@ function mountApp(): void {
     { signal },
   );
 
-  // Restore saved state & mount 3D scene
   syncViewUi(savedState.sceneView);
   setDocks(savedState.leftOpen, savedState.rightOpen);
-  const initMode = currentMode();
-  modeBtn.setAttribute('aria-pressed', String(initMode === 'night'));
-  const mLbl = modeBtn.querySelector<HTMLElement>('[data-label]');
-  if (mLbl) mLbl.textContent = initMode === 'night' ? copy.night : copy.day;
+  const initMode = themeMode();
 
   if (savedState.tradDone) {
     tradBadge.dataset.state = 'risk';
-    tradBadge.textContent = 'Batfish 2/3';
+    tradBadge.textContent = 'Batfish 0/3';
     tradEmpty.hidden = true;
     tradBody.hidden = false;
   }
