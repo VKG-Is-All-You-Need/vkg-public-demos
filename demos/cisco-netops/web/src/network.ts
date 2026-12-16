@@ -1,19 +1,37 @@
 /**
- * "VKG × 思科双线网络与动态本体" 示例数据模型：
- * 5 台原生 Cisco IOS 路由器 + 3 项核心资产 + OWL 2 RL 本体 + OBDA 映射 + 双 Agent 实测对比。
- * 所有外联测试地址采用 IETF RFC 5737 文档保留网段 (198.51.100.0/24)，避免任何内网私有网段。
+ * Data model, OWL 2 RL dynamic ontology, OBDA mappings, and Dual-Agent Input/Output benchmark.
+ * Simplified reproduction of the October 2021 Facebook 6-hour global BGP/DNS cascade outage
+ * across 11 native Cisco IOS routers and 3 service/control planes (14 nodes total).
+ * All public IP prefixes strictly follow IETF RFC 5737 (198.51.100.0/24).
  */
 import { tr } from './i18n';
 
-export type NodeRole = 'partner' | 'primary' | 'backup' | 'office' | 'gateway' | 'asset';
+export type NodeRole =
+  | 'internet'
+  | 'pop'
+  | 'dns'
+  | 'backbone-a'
+  | 'backbone-b'
+  | 'transit'
+  | 'dccore'
+  | 'asset';
+
+export type ModelKind =
+  | 'internet'
+  | 'pop'
+  | 'dns'
+  | 'backbone'
+  | 'dccore'
+  | 'webapp'
+  | 'dcdata'
+  | 'opsmgmt';
 
 export interface NetNode {
   id: string;
   nameZh: string;
   nameEn: string;
-  labelZh: string;
-  labelEn: string;
   role: NodeRole;
+  model: ModelKind;
   pos: [number, number];
   rawClass: string;
   inferredClass?: string;
@@ -35,7 +53,7 @@ export interface NetNode {
 export interface NetLink {
   from: string;
   to: string;
-  kind: 'primary' | 'backup' | 'office' | 'core';
+  kind: 'public' | 'backbone-a' | 'backbone-b' | 'healthcheck' | 'core' | 'mgmt';
 }
 
 export interface NetQueryHit {
@@ -51,419 +69,647 @@ export interface NetLayerPlan {
   entityEdges: [string, string][];
 }
 
-export function nodeName(node: NetNode): string {
-  return tr(node.nameZh, node.nameEn);
-}
+export const nodeName = (n: NetNode): string => tr(n.nameZh, n.nameEn);
 
 export const NET_NODES: NetNode[] = [
   {
-    id: 'partner',
-    nameZh: 'PARTNER',
-    nameEn: 'PARTNER',
-    labelZh: '外包商专线',
-    labelEn: 'External Partner',
-    role: 'partner',
-    pos: [-360, -40],
-    rawClass: ':ExternalPartnerAS',
-    ip: '198.51.100.50',
-    detailZh: '仅限访问门户网站',
-    detailEn: 'Portal web only',
-    mappingId: 'M1_bgp_peer',
+    id: 'inet-na',
+    nameZh: 'INTERNET-NA',
+    nameEn: 'INTERNET-NA',
+    role: 'internet',
+    model: 'internet',
+    pos: [-415, -145],
+    rawClass: ':GlobalInternetAS',
+    ip: '198.51.100.0/24',
+    detailZh: '北美公网对等点（依赖权威 DNS BGP 宣告）',
+    detailEn: 'NA transit peering (relies on DNS BGP)',
+    repairedDetailZh: '公网 BGP 稳定宣告 · 北美访问正常',
+    repairedDetailEn: 'Public BGP active · NA access intact',
+    mappingId: 'M1_bgp_peering',
     sourceTable: 'batfish_bgp_sessions',
     sourceRowsZh: [
-      ['hostname', 'PARTNER-RTR'],
-      ['remote_as', 'AS 65099'],
-      ['source_ip', '198.51.100.50'],
-      ['policy_rule', '仅允许访问门户网站'],
+      ['hostname', 'INTERNET-NA'],
+      ['remote_as', 'AS 65099 (Tier-1 Transit)'],
+      ['prefix', '198.51.100.0/24'],
+      ['status', '依赖边缘 DNS 持续宣告权威路由'],
     ],
     sourceRowsEn: [
-      ['hostname', 'PARTNER-RTR'],
-      ['remote_as', 'AS 65099'],
-      ['source_ip', '198.51.100.50'],
-      ['policy_rule', 'Portal Web access only'],
+      ['hostname', 'INTERNET-NA'],
+      ['remote_as', 'AS 65099 (Tier-1 Transit)'],
+      ['prefix', '198.51.100.0/24'],
+      ['status', 'Relies on edge DNS BGP announcement'],
     ],
     triples: () =>
-      [
-        ':as/AS65099 a :ExternalPartnerAS .',
-        ':host/partner_50 a :ExternalPartnerHost ;',
-        '    :hasIP "198.51.100.50" .',
-      ].join('\n'),
+      [':as/AS65099 a :GlobalInternetAS ;', '    :receivesPrefix "198.51.100.0/24" .'].join('\n'),
   },
   {
-    id: 'edge',
-    nameZh: 'EDGE-PRIMARY',
-    nameEn: 'EDGE-PRIMARY',
-    labelZh: '主链路 · 已设拦截',
-    labelEn: 'Primary · ACL set',
-    role: 'primary',
-    pos: [-130, -145],
-    rawClass: ':PerimeterFirewall',
-    inferredClass: ':SecurityBoundary',
+    id: 'inet-eu',
+    nameZh: 'INTERNET-EU',
+    nameEn: 'INTERNET-EU',
+    role: 'internet',
+    model: 'internet',
+    pos: [-415, 10],
+    rawClass: ':GlobalInternetAS',
+    ip: '198.51.100.0/24',
+    detailZh: '欧洲公网对等点（依赖 DNS-EDGE-01 宣告）',
+    detailEn: 'EU transit peering (relies on DNS-EDGE-01)',
+    repairedDetailZh: '公网 BGP 稳定宣告 · 欧洲访问正常',
+    repairedDetailEn: 'Public BGP active · EU access intact',
+    mappingId: 'M1_bgp_peering',
+    sourceTable: 'batfish_bgp_sessions',
+    sourceRowsZh: [
+      ['hostname', 'INTERNET-EU'],
+      ['remote_as', 'AS 65098 (EU IXP)'],
+      ['prefix', '198.51.100.0/24'],
+      ['status', '若 DNS 撤路由则欧洲全区无法解析'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'INTERNET-EU'],
+      ['remote_as', 'AS 65098 (EU IXP)'],
+      ['prefix', '198.51.100.0/24'],
+      ['status', 'Unreachable if DNS withdraws prefix'],
+    ],
+    triples: () =>
+      [':as/AS65098 a :GlobalInternetAS ;', '    :dependsOnAnnouncement :dev/DNS-EDGE-01 .'].join('\n'),
+  },
+  {
+    id: 'inet-ap',
+    nameZh: 'INTERNET-AP',
+    nameEn: 'INTERNET-AP',
+    role: 'internet',
+    model: 'internet',
+    pos: [-415, 165],
+    rawClass: ':GlobalInternetAS',
+    ip: '198.51.100.0/24',
+    detailZh: '亚太公网对等点（依赖 DNS-EDGE-02 宣告）',
+    detailEn: 'APAC peering (relies on DNS-EDGE-02)',
+    repairedDetailZh: '公网 BGP 稳定宣告 · 亚太访问正常',
+    repairedDetailEn: 'Public BGP active · APAC access intact',
+    mappingId: 'M1_bgp_peering',
+    sourceTable: 'batfish_bgp_sessions',
+    sourceRowsZh: [
+      ['hostname', 'INTERNET-AP'],
+      ['remote_as', 'AS 65097 (APAC Transit)'],
+      ['prefix', '198.51.100.0/24'],
+      ['status', '若 DNS 撤路由则亚太全区无法解析'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'INTERNET-AP'],
+      ['remote_as', 'AS 65097 (APAC Transit)'],
+      ['prefix', '198.51.100.0/24'],
+      ['status', 'Unreachable if DNS withdraws prefix'],
+    ],
+    triples: () =>
+      [':as/AS65097 a :GlobalInternetAS ;', '    :dependsOnAnnouncement :dev/DNS-EDGE-02 .'].join('\n'),
+  },
+  {
+    id: 'pop-01',
+    nameZh: 'EDGE-POP-01',
+    nameEn: 'EDGE-POP-01',
+    role: 'pop',
+    model: 'pop',
+    pos: [-210, -145],
+    rawClass: ':EdgePoPRouter',
     ip: '198.51.100.1',
-    detailZh: '平时走流 · 已设隔离 ACL',
-    detailEn: 'Active link · ACL enforced',
-    mappingId: 'M1_bgp + M2_acl',
-    sourceTable: 'batfish_interface_filters',
+    detailZh: '边缘用户流量汇聚至骨干主备链',
+    detailEn: 'Edge PoP routing user traffic to backbone',
+    repairedDetailZh: '已无感切换至 BACKBONE-B 转发',
+    repairedDetailEn: 'Traffic seamlessly shifted to BACKBONE-B',
+    mappingId: 'M1_bgp_peering',
+    sourceTable: 'batfish_bgp_sessions',
     sourceRowsZh: [
-      ['hostname', 'EDGE-PRIMARY'],
-      ['bgp_peer', 'AS 65099 (LocalPref 200)'],
-      ['inbound_acl', 'ACL_PARTNER_IN'],
-      ['status', '仅放行门户 443，阻断核心区'],
+      ['hostname', 'EDGE-POP-01'],
+      ['uplinks', 'BACKBONE-A + BACKBONE-B'],
+      ['role', '边缘业务接入与负载均衡'],
     ],
     sourceRowsEn: [
-      ['hostname', 'EDGE-PRIMARY'],
-      ['bgp_peer', 'AS 65099 (LocalPref 200)'],
-      ['inbound_acl', 'ACL_PARTNER_IN'],
-      ['status', 'Allow Portal 443, deny Core zone'],
+      ['hostname', 'EDGE-POP-01'],
+      ['uplinks', 'BACKBONE-A + BACKBONE-B'],
+      ['role', 'Edge ingress & load balancing'],
     ],
     triples: () =>
-      [
-        ':dev/EDGE-PRIMARY a :PerimeterFirewall ;',
-        '    :peersWithExternal :as/AS65099 ;',
-        '    :enforcesPolicy :acl/ACL_PARTNER_IN .',
-        tr('# 经本体角色公理推出：', '# inferred via OWL axiom:'),
-        ':dev/EDGE-PRIMARY a :SecurityBoundary .',
-      ].join('\n'),
-  },
-  {
-    id: 'wan',
-    nameZh: 'WAN-BACKUP',
-    nameEn: 'WAN-BACKUP',
-    labelZh: '备用链路 · 漏设拦截',
-    labelEn: 'Backup · Missing ACL',
-    role: 'backup',
-    pos: [-130, 15],
-    rawClass: ':AggregationRouter',
-    inferredClass: ':SecurityBoundary',
-    isRisk: true,
-    ip: '198.51.100.2',
-    detailZh: '平时闲置 · 漏设拦截（隐患）',
-    detailEn: 'Idle backup · Missing ACL (risk)',
-    repairedDetailZh: '备用链路 · 已补齐隔离 ACL',
-    repairedDetailEn: 'Backup link · ACL hardened',
-    mappingId: 'M1_bgp + M2_acl',
-    sourceTable: 'batfish_bgp_sessions ⟕ interface_filters',
-    sourceRowsZh: [
-      ['hostname', 'WAN-BACKUP'],
-      ['cmdb_role', 'AggregationRouter（普通汇聚）'],
-      ['bgp_peer', 'AS 65099（平时闲置备链）'],
-      ['inbound_acl', 'NULL（未挂载任何 ACL！）'],
-    ],
-    sourceRowsEn: [
-      ['hostname', 'WAN-BACKUP'],
-      ['cmdb_role', 'AggregationRouter'],
-      ['bgp_peer', 'AS 65099 (Idle backup link)'],
-      ['inbound_acl', 'NULL (No inbound ACL!)'],
-    ],
-    repairedSourceRowsZh: [
-      ['hostname', 'WAN-BACKUP'],
-      ['cmdb_role', 'AggregationRouter → SecurityBoundary'],
-      ['bgp_peer', 'AS 65099（容灾备链）'],
-      ['inbound_acl', 'ACL_PARTNER_BACKUP_IN（已补齐）'],
-    ],
-    repairedSourceRowsEn: [
-      ['hostname', 'WAN-BACKUP'],
-      ['cmdb_role', 'AggregationRouter -> SecurityBoundary'],
-      ['bgp_peer', 'AS 65099 (Failover backup)'],
-      ['inbound_acl', 'ACL_PARTNER_BACKUP_IN (Hardened)'],
-    ],
-    triples: (repaired) =>
-      repaired
-        ? [
-            ':dev/WAN-BACKUP a :AggregationRouter ;',
-            '    :peersWithExternal :as/AS65099 ;',
-            '    :enforcesPolicy :acl/ACL_PARTNER_BACKUP_IN .',
-            tr(
-              '# 经本体公理自动归入安全边界（已加固）：',
-              '# inferred as :SecurityBoundary (hardened):',
-            ),
-            ':dev/WAN-BACKUP a :SecurityBoundary .',
-          ].join('\n')
-        : [
-            ':dev/WAN-BACKUP a :AggregationRouter ;',
-            '    :peersWithExternal :as/AS65099 .',
-            tr('# 缺失 :enforcesPolicy 边！', '# missing :enforcesPolicy triple!'),
-            tr('# 经 OWL 存在量词公理自动推出：', '# inferred via OWL existential axiom:'),
-            ':dev/WAN-BACKUP a :SecurityBoundary .',
-          ].join('\n'),
-  },
-  {
-    id: 'office',
-    nameZh: 'CORE-OFFICE',
-    nameEn: 'CORE-OFFICE',
-    labelZh: '内部办公网',
-    labelEn: 'Internal Office',
-    role: 'office',
-    pos: [-130, 165],
-    rawClass: ':CoreRouter',
-    ip: '10.10.1.0/24',
-    detailZh: '内部办公网 · 正常业务访问',
-    detailEn: 'Office LAN · normal access',
-    mappingId: 'M1_cmdb_device',
-    sourceTable: 'cmdb_devices',
-    sourceRowsZh: [
-      ['hostname', 'CORE-OFFICE'],
-      ['subnet', '10.10.1.0/24'],
-      ['role', '内部办公核心路由'],
-      ['status', '正常转发内部办公流量'],
-    ],
-    sourceRowsEn: [
-      ['hostname', 'CORE-OFFICE'],
-      ['subnet', '10.10.1.0/24'],
-      ['role', 'Internal Office Core Router'],
-      ['status', 'Forwarding internal office traffic'],
-    ],
-    triples: () =>
-      [':dev/CORE-OFFICE a :CoreRouter ;', '    :servesSubnet "10.10.1.0/24" .'].join('\n'),
-  },
-  {
-    id: 'dcgw',
-    nameZh: 'DC-GW',
-    nameEn: 'DC-GW',
-    labelZh: '数据中心网关',
-    labelEn: 'Data Center GW',
-    role: 'gateway',
-    pos: [125, 15],
-    rawClass: ':DataCenterGateway',
-    ip: '10.20.0.1',
-    detailZh: '统一接入核心资产区',
-    detailEn: 'Core asset zone gateway',
-    mappingId: 'M2_acl_policy',
-    sourceTable: 'batfish_interface_filters',
-    sourceRowsZh: [
-      ['hostname', 'DC-GW'],
-      ['role', '数据中心网关防火墙'],
-      ['zone', '10.20.0.0/24（核心资产区）'],
-      ['policy', 'DC_OUT'],
-    ],
-    sourceRowsEn: [
-      ['hostname', 'DC-GW'],
-      ['role', 'Data Center Gateway Firewall'],
-      ['zone', '10.20.0.0/24 (Core Asset Zone)'],
-      ['policy', 'DC_OUT'],
-    ],
-    triples: () =>
-      [':dev/DC-GW a :DataCenterGateway ;', '    :enforcesPolicy :acl/DC_OUT .'].join('\n'),
-  },
-  {
-    id: 'portal',
-    nameZh: '门户网站',
-    nameEn: 'Portal Web',
-    labelZh: '门户网站（对外开放）',
-    labelEn: 'Portal Web (Public)',
-    role: 'asset',
-    pos: [355, -135],
-    rawClass: ':PublicWebAsset',
-    ip: '10.20.0.10:443',
-    detailZh: '对外开放 · 需零中断',
-    detailEn: 'Public web · zero downtime',
-    mappingId: 'M3_cmdb_asset',
-    sourceTable: 'cmdb_assets',
-    sourceRowsZh: [
-      ['asset_id', 'portal_web'],
-      ['endpoint', '10.20.0.10:443'],
-      ['class', 'PublicWebAsset'],
-      ['requirement', '允许外包与办公网访问，零中断'],
-    ],
-    sourceRowsEn: [
-      ['asset_id', 'portal_web'],
-      ['endpoint', '10.20.0.10:443'],
-      ['class', 'PublicWebAsset'],
-      ['requirement', 'Allow partner & office access, zero downtime'],
-    ],
-    triples: () =>
-      [':asset/portal_web a :PublicWebAsset ;', '    :hasIP "10.20.0.10" ; :hasPort 443 .'].join(
+      [':dev/EDGE-POP-01 a :EdgePoPRouter ;', '    :uplinkTo :dev/BACKBONE-A, :dev/BACKBONE-B .'].join(
         '\n',
       ),
   },
   {
-    id: 'db',
-    nameZh: '核心数据库',
-    nameEn: 'Core Database',
-    labelZh: '核心数据库（严禁外包）',
-    labelEn: 'Core Database',
-    role: 'asset',
-    pos: [355, 15],
-    rawClass: ':DatabaseAsset',
-    inferredClass: ':CriticalDataAsset',
-    ip: '10.20.0.20:3306',
-    detailZh: '严禁外包商访问',
-    detailEn: 'Strictly isolated from partners',
-    mappingId: 'M3_cmdb_asset',
-    sourceTable: 'cmdb_assets',
+    id: 'dns-01',
+    nameZh: 'DNS-EDGE-01',
+    nameEn: 'DNS-EDGE-01',
+    role: 'dns',
+    model: 'dns',
+    pos: [-210, 10],
+    rawClass: ':AuthoritativeDNS',
+    inferredClass: ':AutoBGPWithdrawTrigger',
+    isRisk: true,
+    ip: '198.51.100.53',
+    detailZh: '失联核心机房即自动撤销公网 BGP 路由',
+    detailEn: 'Withdraws public BGP if Core DC unreachable',
+    repairedDetailZh: '探活正常 · 公网 BGP 持续宣告',
+    repairedDetailEn: 'Probe healthy · Public BGP active',
+    mappingId: 'M2_dns_bgp_trigger',
+    sourceTable: 'batfish_route_policies + ip_sla',
     sourceRowsZh: [
-      ['asset_id', 'core_db'],
-      ['endpoint', '10.20.0.20:3306'],
-      ['class', 'DatabaseAsset'],
-      ['policy', '严禁外包商直达'],
+      ['hostname', 'DNS-EDGE-01'],
+      ['anycast_prefix', '198.51.100.0/24'],
+      ['health_probe', 'track 10 -> DC-CORE-EAST (10.20.0.20)'],
+      ['cascade_rule', '探活失败 -> 自动撤销全球 BGP 宣告'],
     ],
     sourceRowsEn: [
-      ['asset_id', 'core_db'],
-      ['endpoint', '10.20.0.20:3306'],
-      ['class', 'DatabaseAsset'],
-      ['policy', 'Strictly isolated from external partners'],
+      ['hostname', 'DNS-EDGE-01'],
+      ['anycast_prefix', '198.51.100.0/24'],
+      ['health_probe', 'track 10 -> DC-CORE-EAST (10.20.0.20)'],
+      ['cascade_rule', 'Probe fail -> withdraws public BGP prefix'],
+    ],
+    repairedSourceRowsZh: [
+      ['hostname', 'DNS-EDGE-01'],
+      ['anycast_prefix', '198.51.100.0/24 (ANNOUNCED)'],
+      ['health_probe', 'track 10 UP (via BACKBONE-B)'],
+      ['status', '未触发 BGP 撤路由，全球解析稳定'],
+    ],
+    repairedSourceRowsEn: [
+      ['hostname', 'DNS-EDGE-01'],
+      ['anycast_prefix', '198.51.100.0/24 (ANNOUNCED)'],
+      ['health_probe', 'track 10 UP (via BACKBONE-B)'],
+      ['status', 'No BGP withdrawal; global DNS stable'],
+    ],
+    triples: (repaired) =>
+      repaired
+        ? [
+            ':dev/DNS-EDGE-01 a :AuthoritativeDNS ;',
+            '    :monitorsHealthOf :dev/DC-CORE-EAST ;',
+            '    :bgpAnnouncementState "STABLE" .',
+            ':dev/DNS-EDGE-01 a :AutoBGPWithdrawTrigger .',
+          ].join('\n')
+        : [
+            ':dev/DNS-EDGE-01 a :AuthoritativeDNS ;',
+            '    :monitorsHealthOf :dev/DC-CORE-EAST ;',
+            '    :withdrawsPrefixOnLoss "198.51.100.0/24" .',
+            ':dev/DNS-EDGE-01 a :AutoBGPWithdrawTrigger .',
+          ].join('\n'),
+  },
+  {
+    id: 'dns-02',
+    nameZh: 'DNS-EDGE-02',
+    nameEn: 'DNS-EDGE-02',
+    role: 'dns',
+    model: 'dns',
+    pos: [-210, 165],
+    rawClass: ':AuthoritativeDNS',
+    inferredClass: ':AutoBGPWithdrawTrigger',
+    isRisk: true,
+    ip: '198.51.100.54',
+    detailZh: '经汇接路由探活机房 · 断链同撤公网 BGP',
+    detailEn: 'Probes Core DC via transit · withdraws BGP on loss',
+    repairedDetailZh: '经 BACKBONE-B 探活正常 · BGP 稳定',
+    repairedDetailEn: 'Probe UP via BACKBONE-B · BGP active',
+    mappingId: 'M2_dns_bgp_trigger',
+    sourceTable: 'batfish_route_policies + ip_sla',
+    sourceRowsZh: [
+      ['hostname', 'DNS-EDGE-02'],
+      ['anycast_prefix', '198.51.100.0/24'],
+      ['health_probe', 'track 11 -> DC-CORE-WEST (10.20.0.20)'],
+      ['cascade_rule', '骨干全断即撤销亚太区 BGP 宣告'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'DNS-EDGE-02'],
+      ['anycast_prefix', '198.51.100.0/24'],
+      ['health_probe', 'track 11 -> DC-CORE-WEST (10.20.0.20)'],
+      ['cascade_rule', 'Withdraws APAC BGP prefix on backbone loss'],
     ],
     triples: () =>
       [
-        ':asset/core_db a :DatabaseAsset ;',
-        '    :hasIP "10.20.0.20" ; :hasPort 3306 .',
-        tr('# 经子类公理推出：', '# inferred via subclass axiom:'),
-        ':asset/core_db a :CriticalDataAsset .',
+        ':dev/DNS-EDGE-02 a :AuthoritativeDNS ;',
+        '    :monitorsHealthOf :dev/DC-CORE-WEST ;',
+        '    :withdrawsPrefixOnLoss "198.51.100.0/24" .',
+        ':dev/DNS-EDGE-02 a :AutoBGPWithdrawTrigger .',
       ].join('\n'),
   },
   {
-    id: 'redis',
-    nameZh: '支付风控库',
-    nameEn: 'Risk Control Cache',
-    labelZh: '支付风控库（支撑支付）',
-    labelEn: 'Risk Control Cache',
-    role: 'asset',
-    pos: [355, 165],
-    rawClass: ':CacheAsset',
-    inferredClass: ':CriticalDataAsset',
-    ip: '10.20.0.25:6379',
-    detailZh: '支撑线上支付业务',
-    detailEn: 'Backs online payment',
-    mappingId: 'M3_cmdb_asset + M4_biz',
-    sourceTable: 'cmdb_assets + biz_deps',
+    id: 'bb-a',
+    nameZh: 'BACKBONE-A',
+    nameEn: 'BACKBONE-A',
+    role: 'backbone-a',
+    model: 'backbone',
+    pos: [-10, -145],
+    rawClass: ':BackboneRouter',
+    inferredClass: ':CriticalBackboneNode',
+    isRisk: true,
+    ip: '10.10.1.1',
+    detailZh: '例行容量评估目标 · 需单链优雅排空',
+    detailEn: 'Maintenance target · needs staged single-link drain',
+    repairedDetailZh: '已安全单链优雅排空（进入维护窗口）',
+    repairedDetailEn: 'Safely drained (in maintenance window)',
+    mappingId: 'M1_bgp_backbone',
+    sourceTable: 'batfish_bgp_sessions',
     sourceRowsZh: [
-      ['asset_id', 'risk_redis'],
-      ['endpoint', '10.20.0.25:6379'],
-      ['class', 'CacheAsset'],
-      ['biz_chain', '线上支付 → 订单服务 → 支付风控库'],
+      ['hostname', 'BACKBONE-A'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['peers', 'DC-CORE-EAST, DC-CORE-WEST'],
+      ['risk', '若与 BACKBONE-B 同断将触发全网失联'],
     ],
     sourceRowsEn: [
-      ['asset_id', 'risk_redis'],
-      ['endpoint', '10.20.0.25:6379'],
-      ['class', 'CacheAsset'],
-      ['biz_chain', 'OnlinePayment -> OrderService -> RiskCache'],
+      ['hostname', 'BACKBONE-A'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['peers', 'DC-CORE-EAST, DC-CORE-WEST'],
+      ['risk', 'Cutting together with BACKBONE-B causes outage'],
+    ],
+    repairedSourceRowsZh: [
+      ['hostname', 'BACKBONE-A'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['maint_state', 'BGP Graceful-Drain (LocalPref 50)'],
+      ['status', '仅此链路进入维护 · 业务零感知切换'],
+    ],
+    repairedSourceRowsEn: [
+      ['hostname', 'BACKBONE-A'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['maint_state', 'BGP Graceful-Drain (LocalPref 50)'],
+      ['status', 'Single-link maintenance active · zero impact'],
+    ],
+    triples: (repaired) =>
+      repaired
+        ? [
+            ':dev/BACKBONE-A a :BackboneRouter ;',
+            '    :connectsCoreDC :dev/DC-CORE-EAST ;',
+            '    :maintenanceState "GRACEFUL_DRAIN" .',
+            ':dev/BACKBONE-A a :CriticalBackboneNode .',
+          ].join('\n')
+        : [
+            ':dev/BACKBONE-A a :BackboneRouter ;',
+            '    :connectsCoreDC :dev/DC-CORE-EAST .',
+            ':dev/BACKBONE-A a :CriticalBackboneNode .',
+          ].join('\n'),
+  },
+  {
+    id: 'bb-b',
+    nameZh: 'BACKBONE-B',
+    nameEn: 'BACKBONE-B',
+    role: 'backbone-b',
+    model: 'backbone',
+    pos: [-10, 10],
+    rawClass: ':BackboneRouter',
+    inferredClass: ':CriticalBackboneNode',
+    isRisk: true,
+    ip: '10.10.2.1',
+    detailZh: '唯一冗余兜底骨干 · 严禁与主链同时切断',
+    detailEn: 'Sole redundant backbone · must stay active',
+    repairedDetailZh: '保持全量承载 · 骨干连通与 DNS 探活正常',
+    repairedDetailEn: 'Carrying full load · DC & DNS health intact',
+    mappingId: 'M1_bgp_backbone',
+    sourceTable: 'batfish_bgp_sessions',
+    sourceRowsZh: [
+      ['hostname', 'BACKBONE-B'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['peers', 'DC-CORE-EAST, DC-CORE-WEST'],
+      ['risk', '传统 Agent 批量断链会将其一并切断'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'BACKBONE-B'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['peers', 'DC-CORE-EAST, DC-CORE-WEST'],
+      ['risk', 'Traditional Agent bulk-cuts it alongside A'],
+    ],
+    repairedSourceRowsZh: [
+      ['hostname', 'BACKBONE-B'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['status', 'LOCKED_ACTIVE（100% 接管全部流量）'],
+      ['guardrail', '受本体最小冗余约束 minActive >= 1 保护'],
+    ],
+    repairedSourceRowsEn: [
+      ['hostname', 'BACKBONE-B'],
+      ['local_as', 'AS 65100 (Core Backbone)'],
+      ['status', 'LOCKED_ACTIVE (carrying 100% load)'],
+      ['guardrail', 'Protected by minActive >= 1 ontology axiom'],
+    ],
+    triples: (repaired) =>
+      repaired
+        ? [
+            ':dev/BACKBONE-B a :BackboneRouter ;',
+            '    :connectsCoreDC :dev/DC-CORE-EAST, :dev/DC-CORE-WEST ;',
+            '    :maintenanceState "LOCKED_ACTIVE" .',
+            ':dev/BACKBONE-B a :CriticalBackboneNode .',
+          ].join('\n')
+        : [
+            ':dev/BACKBONE-B a :BackboneRouter ;',
+            '    :connectsCoreDC :dev/DC-CORE-EAST, :dev/DC-CORE-WEST .',
+            ':dev/BACKBONE-B a :CriticalBackboneNode .',
+          ].join('\n'),
+  },
+  {
+    id: 'bb-transit',
+    nameZh: 'BB-TRANSIT',
+    nameEn: 'BB-TRANSIT',
+    role: 'transit',
+    model: 'pop',
+    pos: [-10, 165],
+    rawClass: ':BackboneTransitRouter',
+    ip: '10.10.3.1',
+    detailZh: '汇聚 DNS-EDGE-02 探活与备链流量',
+    detailEn: 'Aggregates DNS-EDGE-02 probe to backbone',
+    repairedDetailZh: '经 BACKBONE-B 正常转发探活与业务',
+    repairedDetailEn: 'Forwarding probes cleanly via BACKBONE-B',
+    mappingId: 'M1_bgp_backbone',
+    sourceTable: 'batfish_bgp_sessions',
+    sourceRowsZh: [
+      ['hostname', 'BB-TRANSIT'],
+      ['role', '边缘 DNS 与核心骨干汇接路由'],
+      ['next_hop', 'BACKBONE-B (10.10.2.1)'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'BB-TRANSIT'],
+      ['role', 'Edge DNS to core backbone transit'],
+      ['next_hop', 'BACKBONE-B (10.10.2.1)'],
+    ],
+    triples: () =>
+      [':dev/BB-TRANSIT a :BackboneTransitRouter ;', '    :forwardsTo :dev/BACKBONE-B .'].join('\n'),
+  },
+  {
+    id: 'dc-east',
+    nameZh: 'DC-CORE-EAST',
+    nameEn: 'DC-CORE-EAST',
+    role: 'dccore',
+    model: 'dccore',
+    pos: [195, -70],
+    rawClass: ':CoreDataCenterGW',
+    ip: '10.20.0.1',
+    detailZh: '东部主数据中心骨干入口',
+    detailEn: 'Primary East DC backbone gateway',
+    repairedDetailZh: '经 BACKBONE-B 保持高可用连通',
+    repairedDetailEn: 'Reachable via BACKBONE-B',
+    mappingId: 'M1_bgp_backbone',
+    sourceTable: 'batfish_bgp_sessions',
+    sourceRowsZh: [
+      ['hostname', 'DC-CORE-EAST'],
+      ['local_as', 'AS 65200 (Core DC)'],
+      ['uplinks', 'BACKBONE-A + BACKBONE-B'],
+      ['role', '承载公网入口与核心数据服务'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'DC-CORE-EAST'],
+      ['local_as', 'AS 65200 (Core DC)'],
+      ['uplinks', 'BACKBONE-A + BACKBONE-B'],
+      ['role', 'Hosts public web & core DC cluster'],
+    ],
+    triples: () =>
+      [':dev/DC-CORE-EAST a :CoreDataCenterGW ;', '    :hostsSubnet "10.20.0.0/24" .'].join('\n'),
+  },
+  {
+    id: 'dc-west',
+    nameZh: 'DC-CORE-WEST',
+    nameEn: 'DC-CORE-WEST',
+    role: 'dccore',
+    model: 'dccore',
+    pos: [195, 95],
+    rawClass: ':CoreDataCenterGW',
+    ip: '10.20.1.1',
+    detailZh: '西部机房网关 · 托管核心服务与远程运维',
+    detailEn: 'West DC gateway · hosts core services & remote ops',
+    repairedDetailZh: '经 BACKBONE-B 保持全链路连通',
+    repairedDetailEn: 'Fully reachable via BACKBONE-B',
+    mappingId: 'M1_bgp_backbone',
+    sourceTable: 'batfish_bgp_sessions',
+    sourceRowsZh: [
+      ['hostname', 'DC-CORE-WEST'],
+      ['local_as', 'AS 65200 (Core DC)'],
+      ['uplinks', 'BACKBONE-A + BACKBONE-B'],
+      ['role', '承载容灾服务与远程运维入口'],
+    ],
+    sourceRowsEn: [
+      ['hostname', 'DC-CORE-WEST'],
+      ['local_as', 'AS 65200 (Core DC)'],
+      ['uplinks', 'BACKBONE-A + BACKBONE-B'],
+      ['role', 'Hosts standby DC & remote ops plane'],
+    ],
+    triples: () =>
+      [':dev/DC-CORE-WEST a :CoreDataCenterGW ;', '    :hostsSubnet "10.20.1.0/24" .'].join('\n'),
+  },
+  {
+    id: 'webapp',
+    nameZh: '公网业务入口',
+    nameEn: 'Public Web / App',
+    role: 'asset',
+    model: 'webapp',
+    pos: [395, -145],
+    rawClass: ':PublicService',
+    inferredClass: ':Tier1CoreBusiness',
+    ip: '198.51.100.10:443',
+    detailZh: '依赖权威 DNS BGP 宣告 · 撤销即全球失联',
+    detailEn: 'Vanishes globally if DNS BGP is withdrawn',
+    repairedDetailZh: '全球解析与访问全程零中断',
+    repairedDetailEn: 'Global DNS & traffic 100% online',
+    mappingId: 'M3_service_plane',
+    sourceTable: 'cmdb_services',
+    sourceRowsZh: [
+      ['service_id', 'public_web_app'],
+      ['endpoint', '198.51.100.10:443'],
+      ['depends_on', 'DNS-EDGE-01/02 BGP 198.51.100.0/24'],
+      ['sla', 'Tier-1 全球业务 · 零中断'],
+    ],
+    sourceRowsEn: [
+      ['service_id', 'public_web_app'],
+      ['endpoint', '198.51.100.10:443'],
+      ['depends_on', 'DNS-EDGE-01/02 BGP 198.51.100.0/24'],
+      ['sla', 'Tier-1 global traffic · zero downtime'],
     ],
     triples: () =>
       [
-        ':asset/risk_redis a :CacheAsset ;',
-        '    :hasIP "10.20.0.25" ; :hasPort 6379 .',
-        ':biz/OnlinePayment :dependsOn+ :asset/risk_redis .',
-        tr('# 经子类公理推出：', '# inferred via subclass axiom:'),
-        ':asset/risk_redis a :CriticalDataAsset .',
+        ':svc/WebApp a :PublicService ;',
+        '    :dependsOn :dev/DNS-EDGE-01, :dev/DNS-EDGE-02 .',
+        ':svc/WebApp a :Tier1CoreBusiness .',
+      ].join('\n'),
+  },
+  {
+    id: 'dcdata',
+    nameZh: '核心数据中心',
+    nameEn: 'Core DC Cluster',
+    role: 'asset',
+    model: 'dcdata',
+    pos: [395, 10],
+    rawClass: ':DataCenterService',
+    inferredClass: ':Tier1CoreBusiness',
+    ip: '10.20.0.20:8443',
+    detailZh: '双权威 DNS 健康检查探活目标',
+    detailEn: 'Health-check target polled by both DNS nodes',
+    repairedDetailZh: '经 BACKBONE-B 持续响应探活与业务',
+    repairedDetailEn: 'Responding to probes & traffic via BACKBONE-B',
+    mappingId: 'M3_service_plane',
+    sourceTable: 'cmdb_services',
+    sourceRowsZh: [
+      ['service_id', 'core_dc_cluster'],
+      ['endpoint', '10.20.0.20:8443'],
+      ['probed_by', 'DNS-EDGE-01/02 (ip sla 10/11)'],
+      ['impact', '失联即触发边缘 DNS 撤销公网路由'],
+    ],
+    sourceRowsEn: [
+      ['service_id', 'core_dc_cluster'],
+      ['endpoint', '10.20.0.20:8443'],
+      ['probed_by', 'DNS-EDGE-01/02 (ip sla 10/11)'],
+      ['impact', 'Unreachability triggers edge BGP withdrawal'],
+    ],
+    triples: () =>
+      [
+        ':svc/CoreDC a :DataCenterService ;',
+        '    :hasIP "10.20.0.20" ;',
+        '    :polledBy :dev/DNS-EDGE-01, :dev/DNS-EDGE-02 .',
+      ].join('\n'),
+  },
+  {
+    id: 'opsmgmt',
+    nameZh: '远程运维通道',
+    nameEn: 'Remote Ops Mgmt',
+    role: 'asset',
+    model: 'opsmgmt',
+    pos: [395, 165],
+    rawClass: ':ManagementPlane',
+    inferredClass: ':CriticalControlPlane',
+    isRisk: true,
+    ip: '10.20.0.99:22',
+    detailZh: '隐蔽耦合同一骨干与 DNS · 断网即被锁门外',
+    detailEn: 'Coupled to same backbone & DNS · lockout risk',
+    repairedDetailZh: '运维与回滚通道全程畅通 · 零反锁风险',
+    repairedDetailEn: 'Remote ops & rollback channel stays online',
+    mappingId: 'M4_mgmt_dependency',
+    sourceTable: 'cmdb_biz_dependencies',
+    sourceRowsZh: [
+      ['service_id', 'ops_remote_mgmt'],
+      ['endpoint', '10.20.0.99:22 (SSH/Portal)'],
+      ['hidden_dep', '运维工具 -> DNS-EDGE -> 骨干网 -> DC-CORE'],
+      ['risk', '骨干全断后工程师无法远程登录修复'],
+    ],
+    sourceRowsEn: [
+      ['service_id', 'ops_remote_mgmt'],
+      ['endpoint', '10.20.0.99:22 (SSH/Portal)'],
+      ['hidden_dep', 'Ops Tools -> DNS-EDGE -> Backbone -> Core DC'],
+      ['risk', 'Bulk backbone cut locks out engineers'],
+    ],
+    repairedSourceRowsZh: [
+      ['service_id', 'ops_remote_mgmt'],
+      ['endpoint', '10.20.0.99:22 (ONLINE)'],
+      ['active_path', '经 BACKBONE-B 稳定可达'],
+      ['status', '未发生运维反锁，支持秒级回滚'],
+    ],
+    repairedSourceRowsEn: [
+      ['service_id', 'ops_remote_mgmt'],
+      ['endpoint', '10.20.0.99:22 (ONLINE)'],
+      ['active_path', 'Reachable via BACKBONE-B'],
+      ['status', 'Zero lockout; instant rollback ready'],
+    ],
+    triples: () =>
+      [
+        ':svc/OpsMgmt a :ManagementPlane ;',
+        '    :dependsOn :dev/DNS-EDGE-01, :dev/DNS-EDGE-02 .',
+        ':svc/OpsMgmt :dependsOn+ :dev/BACKBONE-A .',
+        ':svc/OpsMgmt :dependsOn+ :dev/BACKBONE-B .',
       ].join('\n'),
   },
 ];
 
 export const NET_LINKS: NetLink[] = [
-  { from: 'partner', to: 'edge', kind: 'primary' },
-  { from: 'partner', to: 'wan', kind: 'backup' },
-  { from: 'edge', to: 'dcgw', kind: 'primary' },
-  { from: 'wan', to: 'dcgw', kind: 'backup' },
-  { from: 'office', to: 'dcgw', kind: 'office' },
-  { from: 'dcgw', to: 'portal', kind: 'core' },
-  { from: 'dcgw', to: 'db', kind: 'core' },
-  { from: 'dcgw', to: 'redis', kind: 'core' },
+  { from: 'inet-na', to: 'pop-01', kind: 'public' },
+  { from: 'inet-na', to: 'dns-01', kind: 'public' },
+  { from: 'inet-eu', to: 'dns-01', kind: 'public' },
+  { from: 'inet-ap', to: 'dns-02', kind: 'public' },
+  { from: 'pop-01', to: 'bb-a', kind: 'backbone-a' },
+  { from: 'pop-01', to: 'bb-b', kind: 'backbone-b' },
+  { from: 'dns-01', to: 'bb-a', kind: 'healthcheck' },
+  { from: 'dns-01', to: 'bb-b', kind: 'healthcheck' },
+  { from: 'dns-02', to: 'bb-transit', kind: 'healthcheck' },
+  { from: 'bb-transit', to: 'bb-b', kind: 'backbone-b' },
+  { from: 'bb-a', to: 'dc-east', kind: 'backbone-a' },
+  { from: 'bb-a', to: 'dc-west', kind: 'backbone-a' },
+  { from: 'bb-b', to: 'dc-east', kind: 'backbone-b' },
+  { from: 'bb-b', to: 'dc-west', kind: 'backbone-b' },
+  { from: 'dc-east', to: 'dc-west', kind: 'core' },
+  { from: 'dc-east', to: 'webapp', kind: 'core' },
+  { from: 'dc-east', to: 'dcdata', kind: 'core' },
+  { from: 'dc-west', to: 'dcdata', kind: 'core' },
+  { from: 'dc-west', to: 'opsmgmt', kind: 'mgmt' },
 ];
 
-export const ontologyTtl = () =>
-  tr(
-    `@prefix :     <http://example.org/netops#> .
-@prefix owl:  <http://www.w3.org/2002/07/owl#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-
-# 1. 安全边界公理：只要与外包 AS 建立 BGP 邻居，即自动归入安全边界
-:SecurityBoundary owl:equivalentClass [
+export function ontologyTtl(): string {
+  return `# Top-level Network Ops Dynamic Ontology (OWL 2 RL · BGP/DNS Cascade)
+:CriticalBackboneNode owl:equivalentClass [
     a owl:Restriction ;
-    owl:onProperty :peersWithExternal ;
-    owl:someValuesFrom :ExternalPartnerAS
+    owl:onProperty :connectsCoreDC ;
+    owl:someValuesFrom :CoreDataCenterGW
 ] .
 
-# 2. 核心资产类层次：新增子类自动继承全边界隔离保护
-:DatabaseAsset rdfs:subClassOf :CriticalDataAsset .
-:CacheAsset    rdfs:subClassOf :CriticalDataAsset .
-
-# 3. 跨跳业务传递依赖：追踪门户与线上支付业务连续性
-:dependsOn a owl:TransitiveProperty .
-
-# 4. 动态行为层：受约束变更 Action 与 Batfish 仿真 Function
-:HardenSecurityBoundary rdfs:subClassOf :GovernedAction ;
-    :requiresGuardrail :VerifyDualStateDiff .`,
-    `@prefix :     <http://example.org/netops#> .
-@prefix owl:  <http://www.w3.org/2002/07/owl#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-
-# 1. Security boundary axiom: any device peering with an external AS is a SecurityBoundary
-:SecurityBoundary owl:equivalentClass [
+:AutoBGPWithdrawTrigger owl:equivalentClass [
     a owl:Restriction ;
-    owl:onProperty :peersWithExternal ;
-    owl:someValuesFrom :ExternalPartnerAS
+    owl:onProperty :monitorsHealthOf ;
+    owl:someValuesFrom :CoreDataCenterGW
 ] .
 
-# 2. Critical asset hierarchy: new subclasses inherit boundary isolation automatically
-:DatabaseAsset rdfs:subClassOf :CriticalDataAsset .
-:CacheAsset    rdfs:subClassOf :CriticalDataAsset .
+:ManagementPlane rdfs:subClassOf :CriticalControlPlane .
+:dependsOn       a owl:TransitiveProperty .
 
-# 3. Transitive business dependency: tracks portal & online payment continuity
-:dependsOn a owl:TransitiveProperty .
+# Dynamic Behavioral Layer (Constrained Action & Cascade Diff Function)
+act:DrainBackboneLink    rdfs:subClassOf :OntologyAction .
+fn:VerifyCascadeImpact   rdfs:subClassOf :OntologyFunction .`;
+}
 
-# 4. Behavioral layer: governed Action coupled with Batfish verification Function
-:HardenSecurityBoundary rdfs:subClassOf :GovernedAction ;
-    :requiresGuardrail :VerifyDualStateDiff .`,
-  );
+export function obdaMappings(): string {
+  return `mappingId   M1_bgp_backbone
+target      :dev/{node} :connectsCoreDC :dev/{remote_node} .
+source      SELECT node, remote_node FROM batfish_bgp_sessions
+            WHERE remote_node IN ('DC-CORE-EAST', 'DC-CORE-WEST')
+              AND session_state = 'ESTABLISHED'
 
-export const obdaMappings = () =>
-  tr(
-    `mappingId   M1_bgp_peer
-target      :dev/{node} a :NetworkDevice ;
-                :peersWithExternal :as/AS{remote_as} .
-source      SELECT node, remote_as FROM batfish_bgp_sessions
-            WHERE remote_as = 65099
+mappingId   M2_dns_bgp_trigger
+target      :dev/{node} :monitorsHealthOf :dev/{dc_gw} ;
+                        :withdrawsPrefixOnLoss {prefix} .
+source      SELECT node, dc_gw, prefix FROM batfish_route_policies
+            WHERE track_target = '10.20.0.20' AND action = 'WITHDRAW_ON_DOWN'
 
-mappingId   M2_acl_policy
-target      :dev/{node} :enforcesPolicy :acl/{in_filter} .
-source      SELECT node, in_filter FROM batfish_interface_filters
-            WHERE in_filter IS NOT NULL
+mappingId   M3_service_plane
+target      :svc/{id} a :{leaf_class} ; :hasIP {ip} .
+source      SELECT id, leaf_class, ip FROM cmdb_services
 
-mappingId   M3_cmdb_assets
-target      :asset/{id} a :{asset_class} ; :hasIP {ip} .
-source      SELECT id, asset_class, ip FROM cmdb_assets`,
-    `mappingId   M1_bgp_peer
-target      :dev/{node} a :NetworkDevice ;
-                :peersWithExternal :as/AS{remote_as} .
-source      SELECT node, remote_as FROM batfish_bgp_sessions
-            WHERE remote_as = 65099
+mappingId   M4_mgmt_dependency
+target      :svc/OpsMgmt :dependsOn :dev/DNS-EDGE-01, :dev/DNS-EDGE-02 .
+            :dev/DNS-EDGE-01 :dependsOn :dev/BACKBONE-A, :dev/BACKBONE-B .
+source      SELECT src_entity, dst_entity FROM cmdb_biz_dependencies`;
+}
 
-mappingId   M2_acl_policy
-target      :dev/{node} :enforcesPolicy :acl/{in_filter} .
-source      SELECT node, in_filter FROM batfish_interface_filters
-            WHERE in_filter IS NOT NULL
-
-mappingId   M3_cmdb_assets
-target      :asset/{id} a :{asset_class} ; :hasIP {ip} .
-source      SELECT id, asset_class, ip FROM cmdb_assets`,
-  );
-
-export function runBoundaryQuery(repaired: boolean): { hits: NetQueryHit[]; plan: NetLayerPlan } {
-  const hits: NetQueryHit[] = repaired
-    ? [
-        { id: 'edge', detail: tr('主链边界 · 已受控', 'Primary · Protected') },
-        { id: 'wan', detail: tr('备链边界 · 已补齐拦截', 'Backup · ACL Hardened') },
-      ]
-    : [
-        {
-          id: 'wan',
-          detail: tr('漏设拦截 · 断链直穿核心库', 'Missing ACL · Failover Breach'),
-          risk: true,
-        },
-        {
-          id: 'edge',
-          detail: tr('主链已设拦截（仅平时走流）', 'Primary ACL set (active only)'),
-        },
-      ];
+export function runBoundaryQuery(repaired: boolean): {
+  hits: NetQueryHit[];
+  plan: NetLayerPlan;
+} {
   return {
-    hits,
+    hits: repaired
+      ? [
+          { id: 'bb-a', detail: tr('单链排空维护中', 'Graceful drain') },
+          { id: 'bb-b', detail: tr('备链全量承载', 'Active backup') },
+          { id: 'dns-01', detail: tr('BGP 稳定宣告', 'BGP active') },
+          { id: 'dns-02', detail: tr('BGP 稳定宣告', 'BGP active') },
+          { id: 'opsmgmt', detail: tr('运维在线', 'Ops online') },
+        ]
+      : [
+          { id: 'bb-a', detail: tr('待维护目标', 'Maint target'), risk: true },
+          { id: 'bb-b', detail: tr('唯一冗余骨干', 'Sole backup'), risk: true },
+          { id: 'dns-01', detail: tr('失联即撤 BGP', 'Withdraws BGP'), risk: true },
+          { id: 'dns-02', detail: tr('失联即撤 BGP', 'Withdraws BGP'), risk: true },
+          { id: 'opsmgmt', detail: tr('带内反锁风险', 'Lockout risk'), risk: true },
+        ],
     plan: {
-      classes: [':SecurityBoundary', ':ExternalPartnerAS'],
-      axioms: [[':ExternalPartnerAS', ':SecurityBoundary', '∃peersWithExternal']],
-      entities: ['partner', 'edge', 'wan'],
+      classes: [
+        ':CriticalBackboneNode',
+        ':AutoBGPWithdrawTrigger',
+        ':CoreDataCenterGW',
+        ':ManagementPlane',
+      ],
+      axioms: [
+        [':CriticalBackboneNode', ':CoreDataCenterGW', 'connectsCoreDC'],
+        [':AutoBGPWithdrawTrigger', ':CoreDataCenterGW', 'monitorsHealthOf'],
+        [':ManagementPlane', ':AutoBGPWithdrawTrigger', 'dependsOn+'],
+      ],
+      entities: ['bb-a', 'bb-b', 'dns-01', 'dns-02', 'dc-east', 'dc-west', 'opsmgmt'],
       entityEdges: [
-        ['partner', 'edge'],
-        ['partner', 'wan'],
+        ['bb-a', 'dc-east'],
+        ['bb-b', 'dc-east'],
+        ['bb-b', 'dc-west'],
+        ['dns-01', 'bb-b'],
+        ['opsmgmt', 'dc-west'],
       ],
     },
   };
@@ -479,6 +725,9 @@ export interface DualAgentComparison {
   traditional: {
     title: string;
     score: string;
+    inputMeta: string;
+    rawInput: string;
+    inputFlaw: string;
     problems: { label: string; prefix: string; accent: string }[];
     blackboxCli: string;
     checks: AgentCheckItem[];
@@ -486,6 +735,9 @@ export interface DualAgentComparison {
   ontology: {
     title: string;
     score: string;
+    inputMeta: string;
+    processedInput: string;
+    inputStrength: string;
     advantages: { label: string; prefix: string; accent: string }[];
     actionLog: string;
     compiledCli: string;
@@ -496,128 +748,208 @@ export interface DualAgentComparison {
 export function getDualAgentComparison(): DualAgentComparison {
   return {
     traditional: {
-      title: tr('传统 AI Agent（直接修改配置）', 'Traditional AI Agent (Direct CLI)'),
-      score: '2/3',
+      title: tr('传统 AI Agent（直接读裸配置）', 'Traditional AI Agent (Raw Configs)'),
+      score: '0/3',
+      inputMeta: tr('~3,400 tokens · 11 份零散原始 .cfg 纯文本', '~3,400 tokens · 11 fragmented raw .cfg files'),
+      rawInput: tr(
+        `[维护工单 · 自然语言]
+请下线骨干网 BGP 连接以评估核心数据中心带宽容量。
+
+[直接喂给 Agent 的原始思科 .cfg 片段（分散于 11 份文件）]
+! BACKBONE-A.cfg (第 84 行) & BACKBONE-B.cfg (第 91 行)
+router bgp 65100
+ neighbor 10.20.0.1 remote-as 65200
+ neighbor 10.20.1.1 remote-as 65200
+! DNS-EDGE-01.cfg / DNS-EDGE-02.cfg (独立文件第 412 行)
+ip sla 10 / icmp-echo 10.20.0.20
+track 10 ip sla 10 reachability
+route-map DNS_ANYCAST permit 10
+ match track 10
+! (缺失：骨干冗余约束 / 双 DNS 撤路由联动 / 运维带内耦合)`,
+        `[Maintenance Ticket · Plain Text]
+Take down backbone BGP links to assess core DC capacity.
+
+[Raw Cisco .cfg snippets fed directly to Agent (across 11 files)]
+! BACKBONE-A.cfg (line 84) & BACKBONE-B.cfg (line 91)
+router bgp 65100
+ neighbor 10.20.0.1 remote-as 65200
+ neighbor 10.20.1.1 remote-as 65200
+! DNS-EDGE-01.cfg / DNS-EDGE-02.cfg (separate file line 412)
+ip sla 10 / icmp-echo 10.20.0.20
+track 10 ip sla 10 reachability
+route-map DNS_ANYCAST permit 10
+ match track 10
+! (Missing: redundancy rule / DNS withdraw chain / ops coupling)`,
+      ),
+      inputFlaw: tr(
+        '只有零散底层行文本，没有“主备不可同断”“失联触发双 DNS 撤路由”和“运维同网耦合”任何语义关系。',
+        'Only fragmented CLI lines — no semantic link between backbone redundancy, dual DNS BGP withdrawal, or remote ops lockout.',
+      ),
       problems: [
         {
-          label: tr('核心隐患', 'Core Risk'),
-          prefix: tr('主链故障切换后', 'On primary link failure, '),
+          label: tr('级联灾难', 'Cascade Outage'),
+          prefix: tr('批量切断主备骨干后，', 'Bulk-cutting both backbones '),
           accent: tr(
-            '外包直穿核心库，且缺改前验证',
-            'partner reaches Core DB with zero pre-change check',
+            '触发双权威 DNS 自动撤路由，全球三区断网且运维反锁',
+            'triggers dual DNS BGP withdrawal, global blackout & ops lockout',
           ),
         },
         {
-          label: tr('黑盒输出', 'Black-box Output'),
-          prefix: tr('仅返原始 CLI 片段，', 'Returns raw CLI lines only; '),
-          accent: tr('难以审计隔离范围与影响', 'impossible to audit scope or impact'),
+          label: tr('黑盒盲改', 'Blind Black-box'),
+          prefix: tr('仅输出底层 CLI 批量下线脚本，', 'Outputs bulk CLI shutdown only — '),
+          accent: tr(
+            '无法预演跨 11 台路由器的协议雪崩与管理面失联',
+            'blind to cross-router BGP cascade & lockout',
+          ),
         },
       ],
       blackboxCli: tr(
-        `! 传统 AI Agent 返回的原始底层 CLI 片段（仅核对主链 EDGE-PRIMARY）：
-ip access-list extended ACL_PARTNER_IN
- permit tcp 198.51.100.0 0.0.0.255 host 10.20.0.10 eq 443
- deny ip 198.51.100.0 0.0.0.255 10.20.0.0 0.0.0.255
- permit ip any any
-【配置检查与变更已完成】`,
-        `! Raw CLI snippet returned by Traditional AI Agent (EDGE-PRIMARY only):
-ip access-list extended ACL_PARTNER_IN
- permit tcp 198.51.100.0 0.0.0.255 host 10.20.0.10 eq 443
- deny ip 198.51.100.0 0.0.0.255 10.20.0.0 0.0.0.255
- permit ip any any
-[Configuration verified and completed]`,
+        `! 传统 AI Agent 生成的批量维护脚本（同时作用于 A 与 B）：
+! Target: BACKBONE-A, BACKBONE-B  [未校验冗余与级联影响]
+router bgp 65100
+ neighbor 10.20.0.1 shutdown
+ neighbor 10.20.1.1 shutdown
+! -> 语法合法，已下发至全部核心骨干路由器
+【骨干网容量评估维护命令已执行】`,
+        `! Bulk maintenance CLI generated by Traditional Agent (A & B):
+! Target: BACKBONE-A, BACKBONE-B  [No redundancy/cascade check]
+router bgp 65100
+ neighbor 10.20.0.1 shutdown
+ neighbor 10.20.1.1 shutdown
+! -> Syntax valid; pushed to all backbone routers
+[Backbone maintenance command executed]`,
       ),
       checks: [
         {
           label: tr(
-            '正常态（主链路 EDGE-PRIMARY）：外包无法访问核心数据库',
-            'Normal state (EDGE-PRIMARY): Partner blocked from Core DB',
-          ),
-          ok: true,
-        },
-        {
-          label: tr(
-            '主链故障切换态（备链 WAN-BACKUP）：外包仍 0 穿透核心库与支付风控库',
-            'Failover state (WAN-BACKUP): Zero partner breach to Core DB & Cache',
+            '核心骨干连通性：保持至少一条骨干通路连接双活 DC-CORE',
+            'Backbone continuity: keep >= 1 path to Core DCs',
           ),
           ok: false,
-          failTag: tr('失败（断链直穿核心库）', 'FAIL (Failover Breach)'),
+          failTag: tr('失败（主备全断）', 'FAIL (All cut)'),
         },
         {
           label: tr(
-            '业务连续性：门户网站与线上支付业务全程零中断',
-            'Business continuity: Zero downtime for Portal & Online Payment',
+            '双权威 DNS 路由：公网 BGP 198.51.100.0/24 持续宣告不撤销',
+            'Dual Authoritative DNS: BGP 198.51.100.0/24 stays announced',
           ),
-          ok: true,
+          ok: false,
+          failTag: tr('失败（触发撤路由）', 'FAIL (Withdrawn)'),
+        },
+        {
+          label: tr(
+            '远程运维通道：工程师保持可达，不被锁在系统门外',
+            'Remote Ops plane: engineers stay reachable (no lockout)',
+          ),
+          ok: false,
+          failTag: tr('失败（运维反锁）', 'FAIL (Locked out)'),
         },
       ],
     },
     ontology: {
-      title: tr('引入动态本体 + Batfish + Agent', 'Dynamic Ontology + Batfish + Agent'),
+      title: tr('动态本体 + Batfish + Agent', 'Dynamic Ontology + Batfish + Agent'),
       score: '3/3',
+      inputMeta: tr(
+        '~410 tokens · 经 Batfish 解析 + OWL 推理的结构化输入',
+        '~410 tokens · Batfish-parsed + OWL-inferred context',
+      ),
+      processedInput: tr(
+        `# 1. Batfish 控制平面/BGP 解析（11 台思科路由器全网仿真）
+active_backbone_cutset(EDGE -> DC-EAST/WEST) = {BACKBONE-A, BACKBONE-B}
+bgp_withdraw_triggers(198.51.100.0/24) = [DNS-EDGE-01, DNS-EDGE-02]
+
+# 2. OWL 2 RL 公理推导出的强语义约束（直接喂给 Agent）
+:dev/BACKBONE-A, :dev/BACKBONE-B ∈ :CriticalBackboneNode (minActive >= 1)
+:dev/DNS-EDGE-01/02 ∈ :AutoBGPWithdrawTrigger (:monitorsHealthOf :CoreDC)
+:svc/OpsMgmt :dependsOn+ :dev/BACKBONE-A, :dev/BACKBONE-B [带内反锁预警]
+
+# 3. 允许调用的受约束动态本体动作
+Allowed Action: act:DrainBackboneLink(target, keepActive) + fn:VerifyCascadeImpact()`,
+        `# 1. Batfish Control-Plane/BGP Parse (11 Cisco Routers)
+active_backbone_cutset(EDGE -> DC-EAST/WEST) = {BACKBONE-A, BACKBONE-B}
+bgp_withdraw_triggers(198.51.100.0/24) = [DNS-EDGE-01, DNS-EDGE-02]
+
+# 2. OWL 2 RL Inferred Semantic Constraints (Fed to Agent)
+:dev/BACKBONE-A, :dev/BACKBONE-B ∈ :CriticalBackboneNode (minActive >= 1)
+:dev/DNS-EDGE-01/02 ∈ :AutoBGPWithdrawTrigger (:monitorsHealthOf :CoreDC)
+:svc/OpsMgmt :dependsOn+ :dev/BACKBONE-A, :dev/BACKBONE-B [Lockout Alert]
+
+# 3. Permitted Constrained Ontology Action
+Allowed Action: act:DrainBackboneLink(target, keepActive) + fn:VerifyCascadeImpact()`,
+      ),
+      inputStrength: tr(
+        'Batfish 把 11 台设备算清全局最小割与 BGP 联动真相，OWL 公理压缩出强语义约束，Agent 一眼看清全局禁区！',
+        'Batfish computes true BGP cutsets across 11 routers and OWL distills redundancy, DNS trigger & lockout constraints.',
+      ),
       advantages: [
         {
-          label: tr('核心优势', 'Core Strength'),
-          prefix: tr(
-            '改前仿真验证「正常与断链双态」，',
-            'Verifies both normal & failover states pre-change; ',
+          label: tr('改前门禁', 'Pre-change Gate'),
+          prefix: tr('Batfish 改前拦截全量断链，', 'Batfish blocks bulk cut pre-change & '),
+          accent: tr(
+            '自动转为分阶段单链排空，雪崩隐患清零',
+            'converts to staged single-link drain with zero outage',
           ),
-          accent: tr('隐患提前清零', 'zero hidden risks'),
         },
         {
-          label: tr('白盒输出', 'White-box Output'),
+          label: tr('白盒可审计', 'White-box Audit'),
           prefix: '',
           accent: tr(
-            '✓ 主备双路 0 穿透  ✓ 门户与线上支付零中断',
-            '✓ Zero breach on primary & backup  ✓ Zero downtime',
+            '✓ 备链全量兜底  ✓ 双 DNS 零撤路由  ✓ 运维零反锁',
+            '✓ Backup active  ✓ Dual DNS BGP intact  ✓ Zero lockout',
           ),
         },
       ],
       actionLog: tr(
-        `act:HardenSecurityBoundary(boundary=:dev/WAN-BACKUP, allow=:asset/portal_web)
-  ├─ 前置本体校验: :dev/WAN-BACKUP ∈ :SecurityBoundary (OWL 角色公理推导) [通过]
-  └─ 资产类保护展开: 自动阻断外包访问全部 :CriticalDataAsset 子类（核心数据库 + 支付风控库）
-fn:VerifyDualStateDiff(Normal + N-1) → 主备双路 0 穿透 · 门户与线上支付零中断 [改前验证通过]`,
-        `act:HardenSecurityBoundary(boundary=:dev/WAN-BACKUP, allow=:asset/portal_web)
-  ├─ Pre-check: :dev/WAN-BACKUP in :SecurityBoundary (OWL axiom) [PASS]
-  └─ Asset class expansion: block partner access to all :CriticalDataAsset subclasses
-fn:VerifyDualStateDiff(Normal + N-1) -> Zero breach & Zero downtime [VERIFIED]`,
+        `[门禁拦截] 拒绝并发下线 BACKBONE-A + BACKBONE-B（触发双 DNS 撤销 198.51.100.0/24）
+act:DrainBackboneLink(target=:dev/BACKBONE-A, keepActive=:dev/BACKBONE-B)
+  |- 前置本体校验: BACKBONE-B 锁定承载，满足 :CriticalBackboneNode 冗余公理 [通过]
+  |- 传递依赖校验: :svc/OpsMgmt 与双 DNS 经 BACKBONE-B 全程可达 [通过]
+fn:VerifyCascadeImpact(Batfish 11-Router BGP Diff) -> 3/3 全部通过 [允许下发]`,
+        `[BLOCKED] Simultaneous cut of BACKBONE-A + BACKBONE-B rejected (triggers dual DNS BGP withdrawal)
+act:DrainBackboneLink(target=:dev/BACKBONE-A, keepActive=:dev/BACKBONE-B)
+  |- Ontology Pre-check: BACKBONE-B locked active (:CriticalBackboneNode) [PASS]
+  |- Transitive Check: :svc/OpsMgmt & both DNS nodes reachable via BACKBONE-B [PASS]
+fn:VerifyCascadeImpact(Batfish 11-Router BGP Diff) -> 3/3 PASS [APPROVED]`,
       ),
       compiledCli: tr(
-        `! [由 act:HardenSecurityBoundary 自动编译 → WAN-BACKUP]
-ip access-list extended ACL_PARTNER_BACKUP_IN
- permit tcp 198.51.100.0 0.0.0.255 host 10.20.0.10 eq 443
- deny ip 198.51.100.0 0.0.0.255 10.20.0.0 0.0.0.255
- permit ip any any
-interface GigabitEthernet0/0
- ip access-group ACL_PARTNER_BACKUP_IN in`,
-        `! [Compiled by act:HardenSecurityBoundary -> WAN-BACKUP]
-ip access-list extended ACL_PARTNER_BACKUP_IN
- permit tcp 198.51.100.0 0.0.0.255 host 10.20.0.10 eq 443
- deny ip 198.51.100.0 0.0.0.255 10.20.0.0 0.0.0.255
- permit ip any any
-interface GigabitEthernet0/0
- ip access-group ACL_PARTNER_BACKUP_IN in`,
+        `! [由 act:DrainBackboneLink 自动编译 -> 仅作用于 BACKBONE-A]
+! [BACKBONE-B 受本体冗余锁保护，保持全量承载]
+route-map GRACEFUL_DRAIN permit 10
+ set local-preference 50
+ set as-path prepend 65100 65100
+router bgp 65100
+ neighbor 10.20.0.1 route-map GRACEFUL_DRAIN out
+ neighbor 10.20.1.1 route-map GRACEFUL_DRAIN out
+! [Batfish 改前确认: DNS-EDGE-01/02 track UP · 198.51.100.0/24 持续宣告]`,
+        `! [Compiled by act:DrainBackboneLink -> BACKBONE-A ONLY]
+! [BACKBONE-B locked active by ontology redundancy guardrail]
+route-map GRACEFUL_DRAIN permit 10
+ set local-preference 50
+ set as-path prepend 65100 65100
+router bgp 65100
+ neighbor 10.20.0.1 route-map GRACEFUL_DRAIN out
+ neighbor 10.20.1.1 route-map GRACEFUL_DRAIN out
+! [Batfish pre-check: DNS-EDGE-01/02 track UP · 198.51.100.0/24 ANNOUNCED]`,
       ),
       checks: [
         {
           label: tr(
-            '正常态（主链路 EDGE-PRIMARY）：外包无法访问核心数据库',
-            'Normal state (EDGE-PRIMARY): Partner blocked from Core DB',
+            '核心骨干连通性：BACKBONE-B 保持全量承载连接双活 DC-CORE',
+            'Backbone continuity: BACKBONE-B carries 100% load to Core DCs',
           ),
           ok: true,
         },
         {
           label: tr(
-            '主链故障切换态（备链 WAN-BACKUP）：外包仍 0 穿透核心库与支付风控库',
-            'Failover state (WAN-BACKUP): Zero partner breach to Core DB & Cache',
+            '双权威 DNS 路由：公网 BGP 198.51.100.0/24 持续宣告不撤销',
+            'Dual Authoritative DNS: BGP 198.51.100.0/24 stays announced',
           ),
           ok: true,
         },
         {
           label: tr(
-            '业务连续性：门户网站与线上支付业务全程零中断',
-            'Business continuity: Zero downtime for Portal & Online Payment',
+            '远程运维通道：工程师经 BACKBONE-B 全程可达，零反锁',
+            'Remote Ops plane: engineers stay reachable via BACKBONE-B',
           ),
           ok: true,
         },
