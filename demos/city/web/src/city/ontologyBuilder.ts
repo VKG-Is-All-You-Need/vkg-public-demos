@@ -5,7 +5,7 @@ import type { SourceId } from '../lib/city/sources';
 import type { CityEngine } from '../engine/cityEngine';
 import type { CaseId } from '../engine/rcaCases';
 import { semanticKey } from '../engine/graphWiki';
-import { layoutGraph, readBuilderGraph, renderGraph, stageClasses, type BuilderData } from './builderGraph';
+import { readBuilderGraph, renderGraph, stageDelta, stageClasses, type BuilderData } from './builderGraph';
 import { renderWikiDossierHtml, populateGraphText } from './wikiView';
 
 export async function showSample(
@@ -50,6 +50,38 @@ const subtitles = () => [
   'OWL-Time · PROV-O · SHACL',
   'v1.1 · MQTT · FS-01',
 ];
+function story(step: number, active: boolean) {
+  const { sources, classes, links } = stageDelta(step);
+  const description = [
+    tr(
+      '接入 GeoJSON，以建筑、道路和路口为骨架，连接公园、湖泊与行道树。',
+      'GeoJSON connects streets and buildings with parks, lakes and trees.',
+    ),
+    tr(
+      '接入企业与商户 PostgreSQL、交通时序库，可跨库查询在岗人员与路口排队情况。',
+      'Join business and traffic data to check staffing and intersection queues.',
+    ),
+    tr(
+      '接入 MQTT 与气象、出行 API，可用邻近设备和气象站核验异常读数。',
+      'Check MQTT readings against nearby sensors and weather data.',
+    ),
+    tr(
+      '关联应急预案、市民工单与四类事件，按时间追溯候选根因和处置动作。',
+      'Trace four incidents to possible causes, reports, playbooks and actions.',
+    ),
+    active
+      ? tr(
+          'v1.1 已接入 FS-01 和水深校验规则。可直接读取涵洞水位，原有查询继续运行。',
+          'FS-01 supplies direct depth readings with SHACL checks. Existing queries stay live.',
+        )
+      : tr(
+          '升级至 v1.1 即可接入 FS-01 水位数据与 SHACL 校验规则，原有查询不中断。',
+          'Add FS-01 depth readings and SHACL checks without interrupting queries.',
+        ),
+  ][step - 1];
+  return `<div class="ob-metrics"><span>+${sources} ${tr('个数据源', sources === 1 ? 'source' : 'sources')}</span>
+  <span>+${classes} ${tr('个本体类', 'classes')}</span><span>+${links} ${tr('条关系', 'relations')}</span></div><p>${description}</p>`;
+}
 const defaults = [
   'building:10',
   'company:starlight',
@@ -68,6 +100,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
     revision = '',
     selected = defaults[0],
     sample = '',
+    focused = '',
     busy = false;
   let data: BuilderData | undefined;
   const get = (selector: string) => el.querySelector<HTMLElement>(selector)!;
@@ -151,27 +184,17 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
       host.engine()!,
       host.context().simTime,
       connected(src),
-      selected,
+      selected.startsWith('class:') ? data?.keys[selected.slice(6)] : selected,
     );
   }
   function draw() {
     const sources = Object.values(sourceCatalog).filter((s) => s.stage <= step);
-    const graph = data ? layoutGraph(data, step, filter) : null;
     const buttons = [
       tr('全部', 'All'),
       tr('本体骨架', 'Classes'),
       tr('根因与事件', 'Causes & events'),
       tr('时间与动作', 'Time & actions'),
     ];
-    const rule =
-      step === 4
-        ? tr(
-            'SHACL · 时间区间起点早于终点，动作须有审计哈希',
-            'SHACL · Ordered intervals and audited actions',
-          )
-        : step === 5
-          ? tr('SHACL · 水深非负，关联泵站可用', 'SHACL · Nonnegative depth and an operational pump')
-          : subtitles()[step - 1];
     const focus = (document.activeElement as HTMLElement)?.dataset;
     el.innerHTML = `<div class="ob-heading"><div><small>VKG / 0${step} — 05</small><h1>${tr('本体构造与图谱', 'Ontology Builder')}</h1></div>
  <div class="ob-controls"><button data-control="reset">↺ ${tr('重置演示', 'Reset')}</button>
@@ -195,9 +218,9 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
    .join('')}
  <footer>${offlineNote()}</footer></aside>
  <section class="ob-canvas"><div class="ob-filter">${buttons.map((b, i) => `<button data-filter="${i}" ${i > 1 && step < 4 ? 'disabled' : ''} aria-pressed="${filter === i}">${b}</button>`).join('')}</div>
- <div class="ob-rule">${rule} ${step === 5 ? `<button data-control="evolve" ${active() || busy || !data ? 'disabled' : ''}>${active() ? '✓ v1.1 · FS-01' : busy ? '…' : tr('演进至 v1.1', 'Evolve to v1.1')}</button>` : ''}</div>
- <div class="ob-map">${graph ? renderGraph(graph, step, selected) : `<p role="status">${tr('正在加载本地图谱…', 'Loading the local graph…')}</p>`}</div>
- <div class="ob-preview" hidden></div><footer>${tr('实线 · 关联　虚线 · 候选根因　点击节点查看档案', 'Solid · Link　Dashed · Candidate cause　Select a node for its Wiki')}</footer>
+ <div class="ob-rule">${story(step, active())} ${step === 5 ? `<button data-control="evolve" ${active() || busy || !data ? 'disabled' : ''}>${active() ? '✓ v1.1 · FS-01' : busy ? '…' : tr('演进至 v1.1', 'Evolve to v1.1')}</button>` : ''}</div>
+ <div class="ob-map">${data ? renderGraph(data, step, filter, focused) : `<p role="status">${tr('正在加载本地图谱…', 'Loading the local graph…')}</p>`}</div>
+ <div class="ob-preview" hidden></div><footer>${step < 4 ? tr('点击节点查看示例档案和相邻关系，再次点击恢复全图。', 'Select a class to inspect an example and its neighbors. Select again to clear.') : tr('实线 · 关联　虚线 · 候选根因　点击节点查看档案', 'Solid · Link　Dashed · Candidate cause　Select a node for its Wiki')}</footer>
  </section><aside class="ob-detail" aria-live="polite"></aside></div>`;
     if (focus)
       for (const prop of ['step', 'filter', 'control', 'preview'])
@@ -243,22 +266,27 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
       }, 1200);
   }
   function advance(next: number) {
-    if (next !== step) get('.ob-map')?.scrollTo(0, 0);
     step = Math.max(1, Math.min(next, 5));
     filter = 0;
     sample = '';
     if (step === 5) stop();
+    focused = '';
     selected = active() ? 'flood_sensor:FS-01' : defaults[step - 1];
     draw();
   }
   function choose(key: string) {
+    focused = focused === key ? '' : key;
     selected = key;
     if (data) {
       const map = get('.ob-map');
       const restoreFocus = map.contains(document.activeElement);
-      map.innerHTML = renderGraph(layoutGraph(data, step, filter), step, selected);
-      if (restoreFocus) map.querySelector<SVGElement>('[aria-pressed=true]')?.focus({preventScroll:true});
+      map.innerHTML = renderGraph(data, step, filter, focused);
+      if (restoreFocus)
+        map
+          .querySelector<SVGElement>('[data-node="' + CSS.escape(key) + '"]')
+          ?.focus({ preventScroll: true });
     }
+    if (sample) preview();
     void details().catch(error);
   }
   el.addEventListener(
@@ -286,6 +314,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
       }
       if (d.filter) {
         filter = Number(d.filter);
+        focused = '';
         draw();
         return;
       }
@@ -334,6 +363,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
           try {
             await host.evolve();
             if (active()) {
+              focused = '';
               selected = 'flood_sensor:FS-01';
               sample = '';
             }

@@ -10,7 +10,7 @@ import { runByokAgentTurn } from '../engine/byokClient';
 import { runBuiltin } from '../engine/builtinAssistant';
 import { layerMask } from '../city/layerFocus';
 import { shouldRender } from 'vkg-3d-layers/stage';
-import { layoutGraph, readBuilderGraph } from '../city/builderGraph';
+import { layoutGraph, readBuilderGraph, renderGraph, stageDelta } from '../city/builderGraph';
 import { setLang } from '../i18n/runtime';
 
 const engine = createCityEngine();
@@ -252,3 +252,104 @@ it('isolates each layer and routes localized Copilot requests without changing t
   expect(shouldRender(false, false, false)).toBe(false);
   expect(shouldRender(false, false, true)).toBe(true);
 });
+
+it('keeps all five stages planar and localized in every Builder filter', async () => {
+  await engine.evolveToV11(opts.simTime);
+  try {
+    const data = await readBuilderGraph(engine, opts.sources, true, opts.simTime);
+    const activity = renderGraph(data, 5, 0, '');
+    expect(activity).toContain('class="ob-actions"');
+    for (const op of data.actions) expect(activity).toContain('data-node="' + op.key + '"');
+    const masked = await readBuilderGraph(engine, opts.sources, false, opts.simTime);
+    expect(masked.keys.Person).toBe('');
+    for (const lang of ['zh', 'en'] as const) {
+      setLang(lang);
+      for (const step of [1, 2, 3, 4, 5])
+        for (const filter of [0, 1, 2, 3]) {
+          const {
+            nodes,
+            links,
+            cardWidth: w,
+            cardHeight: h,
+            width,
+            height,
+          } = layoutGraph(data, step, filter);
+          const where = lang + ' stage ' + step + ' filter ' + filter;
+          expect(links.length, where).toBeGreaterThan(0);
+          if (filter === 1) {
+            const prev = step === 1 ? 0 : layoutGraph(data, step - 1, 1).links.length;
+            expect(stageDelta(step).links).toBe(links.length - prev);
+            expect(stageDelta(step).classes).toBe(nodes.filter((n) => n.stage === step).length);
+          }
+          const ports = new Set<string>();
+          const segments: { left: number; right: number; top: number; bottom: number }[] = [];
+          for (const [i, n] of nodes.entries()) {
+            expect(n.label + ' ' + n.subtitle, where).not.toMatch(/building:|person:|merchant:/);
+            expect(n.x >= w / 2 && n.x <= width - w / 2 && n.y >= h / 2 && n.y <= height - h / 2, where).toBe(
+              true,
+            );
+            for (const m of nodes.slice(i + 1))
+              expect(
+                Math.abs(n.x - m.x) >= w || Math.abs(n.y - m.y) >= h,
+                where + ' ' + n.key + ' ' + m.key,
+              ).toBe(true);
+          }
+          for (const { src, dst, label, points } of links) {
+            const edge = where + ' ' + src + ' → ' + dst;
+            expect(label, edge).toMatch(lang === 'zh' ? /[\u4e00-\u9fff]/ : /^[a-z ]+$/i);
+            const first = points[0],
+              last = points.at(-1)!;
+            if (step >= 4 && filter !== 1) expect(first.x, edge).toBe(last.x);
+            for (const [key, port] of [
+              [src, first],
+              [dst, last],
+            ] as const) {
+              const center = nodes.find((n) => n.key === key)!;
+              const side =
+                port.y === center.y
+                  ? port.x < center.x
+                    ? 'left'
+                    : 'right'
+                  : port.y < center.y
+                    ? 'top'
+                    : 'bottom';
+              const anchor = [key, side, port.y === center.y ? port.y : port.x].join('/');
+              expect(ports.has(anchor), edge + ' ' + anchor).toBe(false);
+              ports.add(anchor);
+            }
+            // Rounded elbows stay inside the 7-unit clearance around these orthogonal segments.
+            const route = points.slice(1).map((b, i) => {
+              const a = points[i];
+              const left = Math.min(a.x, b.x),
+                right = Math.max(a.x, b.x),
+                top = Math.min(a.y, b.y),
+                bottom = Math.max(a.y, b.y);
+              return { left, right, top, bottom };
+            });
+            for (const { left, right, top, bottom } of route) {
+              expect(left === right || top === bottom, edge).toBe(true);
+              for (const n of nodes)
+                if (n.key !== src && n.key !== dst) {
+                  expect(
+                    right + 7 < n.x - w / 2 ||
+                      left - 7 > n.x + w / 2 ||
+                      bottom + 7 < n.y - h / 2 ||
+                      top - 7 > n.y + h / 2,
+                    edge + ' through ' + n.key,
+                  ).toBe(true);
+                }
+              for (const s of segments)
+                expect(
+                  right < s.left || left > s.right || bottom < s.top || top > s.bottom,
+                  edge + ' crosses a wire',
+                ).toBe(true);
+            }
+            segments.push(...route);
+          }
+        }
+    }
+  } finally {
+    setLang('en');
+    await engine.switchVersion('v1.0', opts.simTime);
+  }
+}, 30000);
