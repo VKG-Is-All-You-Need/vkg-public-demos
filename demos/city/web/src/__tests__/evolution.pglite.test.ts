@@ -12,6 +12,7 @@ import {
 } from '../engine/cityEvolutionPacks';
 import { ALL_SOURCES } from '../lib/city/sources';
 import { at } from '../lib/city/time';
+import { SHOP_RADIUS } from '../engine/evolutionData';
 import { queryCitySql } from '../engine/reader';
 import { sha256Hex } from 'vkg-browser-runtime/provChain';
 import { cityPrompt, liveContext } from '../engine/modelContext';
@@ -101,19 +102,47 @@ it('gates public views, preserves observations and joins pre-aggregates at half-
   const wiki = async () => JSON.stringify((await db.getEntityWiki('building:10', opts)).facts);
   expect(await wiki()).toContain('Emergency capacity');
   expect((await db.runQuery('erCapacity', { ...opts, t: time })).summary).toContain('4');
+  // The hospital reports its own code and occupied beds; the view resolves and derives.
+  const capacity = await pg.query<{ observed_at: number; available: number; beds: number; facility_code: string }>(
+    'SELECT observed_at,available,beds,facility_code FROM evolution.er_capacity WHERE observed_at < $1 ORDER BY observed_at',
+    [at(1, 0)],
+  );
+  expect(capacity.rows.map((r) => [r.available, r.beds, r.facility_code])).toEqual([
+    [11, 32, 'CH-ER'],
+    [7, 32, 'CH-ER'],
+    [4, 32, 'CH-ER'],
+  ]);
+  // Bed count and ETA come from the same instant, not the static vehicle column.
+  const eta = await pg.query<{ value: number }>(
+    `SELECT value FROM ops.entity_observations_ts WHERE entity_id='emergency:AMB-01' AND metric='dispatch_eta_min'
+     AND sim_time<=$1 ORDER BY sim_time DESC LIMIT 1`,
+    [time],
+  );
+  const wikiCapacity = (await db.getEntityWiki('building:10', opts)).facts.find((f) => f.capacity)?.capacity;
+  expect(wikiCapacity).toMatchObject({ available: 4, beds: 32, eta_minutes: eta.rows[0].value });
   expect(await liveContext(db.createToolContext(opts), 'en')).toContain('evolution.er_capacity');
   const sql = (query: string) => queryCitySql(pg, query, db.getActiveVersion(), false);
   expect((await sql('select * from evolution.er_capacity')).rows).toHaveLength(21);
+  await expect(sql('SELECT * FROM evolution.ontology_links WHERE predicate=\'receivesFrom\'')).resolves.toMatchObject({
+    rows: [],
+  });
   const start = at(0, 18);
   const data = await sql('SELECT * FROM evolution.tidal_hotspot WHERE window_start=' + start);
   expect(data.rows).toHaveLength(1);
   const counts = await pg.query(
     `SELECT
  (SELECT count(*)::int FROM hr.access_events a JOIN hr.companies c ON c.id=a.company_id WHERE c.slug='starlight' AND kind='out' AND sim_time >= $1 AND sim_time < $1+1800) departures,
- (SELECT count(*)::int FROM commerce.member_purchases WHERE purchase_time >= $1 AND purchase_time < $1+1800) purchases`,
-    [start],
+ (SELECT count(*)::int FROM commerce.member_purchases p JOIN commerce.shops s ON s.id=p.shop_id
+   JOIN gis.buildings b ON b.id=s.building_id JOIN gis.intersections i ON i.id=7
+   WHERE (i.x-(b.x+b.w/2))^2+(i.y-(b.y+b.h/2))^2 <= $2^2 AND purchase_time >= $1 AND purchase_time < $1+1800) purchases,
+ (SELECT count(*)::int FROM commerce.member_purchases WHERE purchase_time >= $1 AND purchase_time < $1+1800) citywide`,
+    [start, SHOP_RADIUS],
   );
-  expect(data.rows[0]).toMatchObject({ ...counts.rows[0], road_key: 'edge:14', intersection_key: 'node:7' });
+  const { citywide, ...local } = counts.rows[0] as { citywide: number; purchases: number; departures: number };
+  // Only shops near the junction load this corridor.
+  expect(local.purchases).toBeLessThan(citywide);
+  expect(data.rows[0]).toMatchObject({ ...local, road_key: 'edge:14', intersection_key: 'node:7' });
+  expect((await db.runQuery('tidalHotspot', { ...opts, t: time })).rows[0].title).toContain('梧桐路');
   expect((await db.runQuery('tidalHotspot', { ...opts, t: time })).highlights.map((h) => h.type)).toEqual([
     'edge',
     'node',
@@ -128,11 +157,11 @@ it('gates public views, preserves observations and joins pre-aggregates at half-
   for (const v of [
     'evolution.er_capacity',
     'evolution.tidal_hotspot',
-    'er_ext.observations',
+    'er_ext.bed_reports',
     'hydro_ext.flood_sensors',
   ])
     await expect(sql('SELECT * FROM ' + v)).rejects.toThrow();
-  expect((await pg.query('SELECT * FROM er_ext.observations')).rows).toHaveLength(21);
+  expect((await pg.query('SELECT * FROM er_ext.bed_reports')).rows).toHaveLength(21);
   expect(await legacy()).toEqual(before);
   expect((await db.listAudit()).verification.valid).toBe(true);
 }, 60000);

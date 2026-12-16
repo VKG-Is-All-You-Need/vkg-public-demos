@@ -7,22 +7,32 @@ import type { PgTransaction, PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { ER, TIDAL, packs, readPacks, type PackId } from './cityEvolutionPacks';
 import { at } from '../lib/city/time';
 
-// Simulated REST payload, local to the demo. Keep historical observations through unloads.
+// Simulated hospital REST payload, local to the demo. The hospital reports its own
+// facility code and occupied beds; the mapping resolves the code and derives free beds.
+// Historical reports survive unloads.
 const simulatedResponse = Array.from({ length: 7 }, (_, day) => [
-  { hospital_id: 10, observed_at: at(day, 0), beds: 32, available: 11 },
-  { hospital_id: 10, observed_at: at(day, 12), beds: 32, available: 7 },
-  { hospital_id: 10, observed_at: at(day, 18), beds: 32, available: 4 },
+  { facility_code: 'CH-ER', observed_at: at(day, 0), total_beds: 32, occupied_beds: 21 },
+  { facility_code: 'CH-ER', observed_at: at(day, 12), total_beds: 32, occupied_beds: 25 },
+  { facility_code: 'CH-ER', observed_at: at(day, 18), total_beds: 32, occupied_beds: 28 },
 ]).flat();
 
-// Assign each shop to its closest monitored junction once. Each fact stream
-// produces at most one row per window and corridor before the final join.
-const hotspotSql = `CREATE OR REPLACE VIEW evolution.tidal_hotspot AS
+// Count only shops within walking distance of a monitored corridor junction, so
+// sales elsewhere in the city never load this corridor. Each fact stream produces
+// at most one row per window and corridor before the final join.
+export const SHOP_RADIUS = 160;
+// Resolve the hospital's own code to the building record and derive free beds.
+export const capacityViewSql = `CREATE OR REPLACE VIEW evolution.er_capacity AS
+ SELECT f.building_id AS hospital_id,r.observed_at,r.total_beds AS beds,r.total_beds-r.occupied_beds AS available,
+ r.facility_code,'capacity:'||f.building_id||':'||r.observed_at capacity_key
+ FROM er_ext.bed_reports r JOIN er_ext.facility_codes f USING(facility_code)`;
+export const hotspotSql = `CREATE OR REPLACE VIEW evolution.tidal_hotspot AS
 WITH corridors AS (SELECT DISTINCT road_id,intersection_id FROM traffic.departure_corridors),
 stores AS (
  SELECT DISTINCT ON (s.id) s.id,s.slug,road_id,intersection_id
  FROM commerce.shops s JOIN gis.buildings b ON b.id=s.building_id
  CROSS JOIN corridors c JOIN gis.intersections i ON i.id=c.intersection_id
- ORDER BY s.id,(i.x-b.x)^2+(i.y-b.y)^2,road_id,intersection_id
+ WHERE (i.x-(b.x+b.w/2))^2+(i.y-(b.y+b.h/2))^2 <= ${SHOP_RADIUS}^2
+ ORDER BY s.id,(i.x-(b.x+b.w/2))^2+(i.y-(b.y+b.h/2))^2,road_id,intersection_id
 ), exits AS (
  SELECT floor(sim_time/1800)::int*1800 window_start,road_id,intersection_id,count(*)::int departures,
  array_agg(DISTINCT 'company:'||h.slug) company_keys
@@ -43,11 +53,11 @@ stores AS (
  WHERE metric='queue_vehicles' GROUP BY 1,2,3
 )
 SELECT 'hotspot:'||road_id||':'||intersection_id||':'||window_start AS hotspot_key,
- window_start,road_id,intersection_id,'edge:'||road_id road_key,'node:'||intersection_id intersection_key,
+ window_start,road_id,intersection_id,r.name_zh road_zh,r.name_en road_en,'edge:'||road_id road_key,'node:'||intersection_id intersection_key,
  coalesce(departures,0) departures,coalesce(purchases,0) purchases,queue,kmh,company_keys,shop_keys,
  ARRAY['hr','commerce','traffic'] AS sources
 FROM queues JOIN speeds USING(window_start,road_id,intersection_id) LEFT JOIN exits USING(window_start,road_id,intersection_id)
- LEFT JOIN sales USING(window_start,road_id,intersection_id)`;
+ LEFT JOIN sales USING(window_start,road_id,intersection_id) JOIN gis.roads r ON r.id=road_id`;
 export async function syncExtensionViews(
   tx: PgTransaction,
   before: readonly PackId[],
@@ -61,21 +71,19 @@ export async function syncExtensionViews(
   await tx.exec('DROP VIEW IF EXISTS evolution.ontology_links');
   const links: string[] = [];
   if (active.includes(ER)) {
-    links.push(`SELECT capacity_key AS src,'belongsTo'::text AS predicate,'building:'||hospital_id AS dst FROM evolution.er_capacity
-      UNION ALL SELECT capacity_key,'receivesFrom','emergency:'||id FROM evolution.er_capacity
-      JOIN ops.emergency_vehicles ON home_building_id=hospital_id`);
+    links.push(`SELECT capacity_key AS src,'belongsTo'::text AS predicate,'building:'||hospital_id AS dst FROM evolution.er_capacity`);
     await tx.exec(`CREATE SCHEMA IF NOT EXISTS er_ext;
- CREATE TABLE IF NOT EXISTS er_ext.observations(
- hospital_id int,observed_at int,beds int NOT NULL,available int NOT NULL CHECK(available BETWEEN 0 AND beds),
- PRIMARY KEY(hospital_id,observed_at))`);
+ CREATE TABLE IF NOT EXISTS er_ext.facility_codes(facility_code text PRIMARY KEY,building_id int NOT NULL);
+ INSERT INTO er_ext.facility_codes VALUES ('CH-ER',10) ON CONFLICT DO NOTHING;
+ CREATE TABLE IF NOT EXISTS er_ext.bed_reports(
+ facility_code text,observed_at int,total_beds int NOT NULL,occupied_beds int NOT NULL CHECK(occupied_beds BETWEEN 0 AND total_beds),
+ PRIMARY KEY(facility_code,observed_at))`);
     await tx.query(
-      `INSERT INTO er_ext.observations SELECT * FROM jsonb_to_recordset($1::jsonb)
- AS report(hospital_id int,observed_at int,beds int,available int) ON CONFLICT DO NOTHING`,
+      `INSERT INTO er_ext.bed_reports SELECT * FROM jsonb_to_recordset($1::jsonb)
+ AS report(facility_code text,observed_at int,total_beds int,occupied_beds int) ON CONFLICT DO NOTHING`,
       [JSON.stringify(simulatedResponse)],
     );
-    await tx.exec(`CREATE OR REPLACE VIEW evolution.er_capacity AS
- SELECT hospital_id,observed_at,beds,available,'capacity:'||hospital_id||':'||observed_at capacity_key FROM er_ext.observations;
- GRANT SELECT ON evolution.er_capacity TO city_public_reader`);
+    await tx.exec(capacityViewSql + '; GRANT SELECT ON evolution.er_capacity TO city_public_reader');
   } else await tx.exec('DROP VIEW IF EXISTS evolution.er_capacity');
   if (active.includes(TIDAL)) {
     links.push(`SELECT hotspot_key AS src, relation.predicate, relation.dst
@@ -92,7 +100,11 @@ export async function syncExtensionViews(
    GRANT SELECT ON evolution.ontology_links TO city_public_reader`);
 }
 
-export const capacitySql = `SELECT r.*,v.id AS ambulance,v.eta_minutes,b.x,b.y FROM
+// Bed count and ambulance ETA are both read as of the same instant: the latest
+// hospital report and the half-hour ETA sample at or before $1.
+export const capacitySql = `SELECT r.*,v.id AS ambulance,
+ coalesce((SELECT value FROM ops.entity_observations_ts WHERE entity_id='emergency:'||v.id
+   AND metric='dispatch_eta_min' AND sim_time<=$1 ORDER BY sim_time DESC LIMIT 1),v.eta_minutes) AS eta_minutes,b.x,b.y FROM
  (SELECT * FROM evolution.er_capacity WHERE hospital_id=10 AND observed_at<=$1 ORDER BY observed_at DESC LIMIT 1) r
  JOIN gis.buildings b ON b.id=r.hospital_id
  JOIN ops.emergency_vehicles v ON v.home_building_id=b.id WHERE v.id='AMB-01'`;
@@ -142,8 +154,8 @@ export async function runExtraQuery(
       hospital
         ? tr('急诊余床来自本地模拟 REST 接口。', 'Bed counts come from a simulated local REST feed.')
         : tr(
-            '按路段汇总半小时的离场、消费与排队记录。',
-            'Departures, purchases and queues by road and half-hour.',
+            '按路段汇总半小时的离场、路口附近商户的消费与排队记录。',
+            'Departures, nearby shop sales and queues by road and half-hour.',
           ),
     ],
     summary: missing.length
@@ -201,6 +213,8 @@ export async function runExtraQuery(
     const { rows } = await pg.query<{
       hotspot_key: string;
       road_id: number;
+      road_zh: string;
+      road_en: string;
       intersection_id: number;
       road_key: string;
       intersection_key: string;
@@ -210,7 +224,7 @@ export async function runExtraQuery(
       kmh: number;
     }>(hotspotQuery, result.provenance.params);
     for (const r of rows) {
-      const title = tr('医院西路段 · 晚高峰', 'West ER Access · Rush hour');
+      const title = tr(r.road_zh + ' · 晚高峰', r.road_en + ' · Rush hour');
       result.summary = tr(
         `离场 ${r.departures} 人 · 消费 ${r.purchases} 笔 · 平均排队 ${r.queue} 辆`,
         `${r.departures} departures · ${r.purchases} sales · ${r.queue} vehicles queued on average`,

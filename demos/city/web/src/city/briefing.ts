@@ -139,14 +139,14 @@ export const stops = [
       chapter: '扩展与助手',
       title: '有新数据或新要求时，在线扩展并直接提问',
       body:
-        '新增水位计、医院余床接口，或者临时收紧安全规则时，不用改造原有业务库，在线增改对象和规则就能生效；也可以打开城市助手，直接用自然语言查交通、查人物或发起调度。',
+        '新需求来了，只加它要的：一个概念、一个接口、一个水位计，或一条规则，原有业务库不改。也可以打开城市助手，直接用自然语言查交通、查人物或发起调度。',
       metrics: [],
     },
     en: {
       chapter: 'Evolution & assistant',
       title: 'Extend live for new sources or rules, and ask directly',
       body:
-        'When new sensors, hospital feeds, or stricter safety limits arrive, add classes and rules live without altering existing tables—or open the City Assistant to ask questions and run actions in plain language.',
+        'For each new need, add only what it takes: a concept, a feed, a gauge or a rule. Existing databases stay unchanged. You can also open the City Assistant to ask questions and run actions in plain language.',
       metrics: [],
     },
   },

@@ -1,8 +1,8 @@
 import {
   HYDRO,
   ER,
-  TIDAL,
   RED,
+  TIDAL,
   packs,
   baselinePolicy,
   resolvePacks,
@@ -20,28 +20,22 @@ export const diffNames = () => ({
 
 // Compare just the selected neighborhood at one simulation instant. Other packs
 // contribute to the policy on both sides, never to the counts of this diff.
+// Every card is an ontology term (class, property or shape). Sources and
+// mappings are listed in the table under the diagram, not drawn as classes.
 export function evolutionGraph(id: PackId, active: readonly PackId[], unload = false): BuilderGraph {
   const graph: BuilderGraph = {
     nodes: [],
     links: [],
     width: 1000,
-    height: 348,
+    height: id === TIDAL || id === HYDRO ? 262 : 214,
     cardWidth: 214,
-    cardHeight: 86,
+    cardHeight: 76,
   };
   const prior = active.filter((v) => v !== id);
   const before = resolvePacks(unload ? [...prior, id] : prior);
   const after = resolvePacks(unload ? prior : [...prior, id]);
   const changes = (s: typeof before) =>
-    new Set(
-      s.selected.flatMap((p) => [
-        ...p.addedClasses,
-        ...p.addedMappings,
-        ...p.addedQueries,
-        ...p.addedSources,
-        ...p.addedEdges,
-      ]),
-    );
+    new Set(s.selected.flatMap((p) => [...p.addedClasses, ...p.addedEdges]));
   const old = changes(before),
     next = changes(after);
   const tone = (key: string): DiffTone =>
@@ -69,124 +63,78 @@ export function evolutionGraph(id: PackId, active: readonly PackId[], unload = f
       l.caption.y += bend + 5;
     }
   };
-  const y = 84,
-    bottom = 268;
+  const top = 54,
+    bottom = id === TIDAL || id === HYDRO ? 214 : 166;
   const p = packs[id];
   if (id === RED) {
     const policy = (key: keyof typeof baselinePolicy, unit: string) =>
       before.policy[key] + ' ' + unit + ' → ' + after.policy[key] + ' ' + unit;
     const change = unload ? 'removed' : 'modified';
-    node('signal', 130, y, tr('路口信号', 'Junction signal'), ':Intersection');
-    node('green', 500, y, tr('南北绿灯下限', 'Minimum N–S green'), policy('greenMin', tr('秒', 's')), change);
+    node('signal', 150, top, tr('路口', 'Junction'), ':Intersection', 'baseline');
+    node('green', 500, top, tr('南北绿灯下限', 'Minimum N–S green'), policy('greenMin', tr('秒', 's')), change);
     node(
-      'timing',
-      870,
-      y,
-      tr('调整信号配时', 'Adjust timing'),
-      tr('执行前校验', 'Check before approval'),
-      change,
+      'shape',
+      850,
+      top,
+      tr('信号配时规则', 'Signal timing rule'),
+      'SignalTimingSafetyShape',
+      'baseline',
     );
     node(
-      'road',
-      130,
+      'clearance',
+      150,
+      bottom,
+      tr('通行上限 35 cm', 'Road access 35 cm'),
+      tr('SHACL · 不变', 'SHACL · unchanged'),
+      'baseline',
+    );
+    node(
+      'depth',
+      500,
       bottom,
       tr('涵洞积水', 'Underpass depth'),
       prior.includes(HYDRO) ? tr('FS-01 实测', 'FS-01 reading') : tr('道路估算', 'Road estimate'),
+      'baseline',
     );
-    node('depth', 500, bottom, tr('积水预警', 'Flood alert'), policy('floodAlert', 'cm'), change);
-    node(
-      'pump',
-      870,
-      bottom,
-      tr('泵站调度', 'Pump dispatch'),
-      tr('提前发出预警', 'Alert before dispatch'),
-      change,
-    );
-    for (const [a, b, c] of [
-      ['signal', 'green', 'timing'],
-      ['road', 'depth', 'pump'],
-    ]) {
-      wire(a, b, 'SHACL', change);
-      wire(b, c, tr('约束动作', 'Action check'), change);
-    }
+    node('alert', 850, bottom, tr('积水预警阈值', 'Flood alert threshold'), policy('floodAlert', 'cm'), change);
+    wire('signal', 'green', 'greenNsSeconds', change);
+    wire('green', 'shape', 'sh:property', change);
+    wire('depth', 'clearance', 'SHACL', 'baseline');
+    wire('depth', 'alert', tr('阈值', 'threshold'), change);
     return graph;
   }
-  const main = p.addedClasses[0],
-    left = p.addedSources[0] ?? p.addedMappings[0],
-    right = p.addedQueries[0];
-  const hospital = id === ER,
-    tidal = id === TIDAL;
-  node(
-    left,
-    130,
-    y,
-    hospital
-      ? tr('余床接口', 'Capacity API')
-      : tidal
-        ? tr('分时段汇总', 'Half-hour totals')
-        : tr('涵洞水位计', 'Underpass gauge'),
-    hospital
-      ? tr('模拟 REST JSON', 'Local REST JSON')
-      : tidal
-        ? tr('每 30 分钟 · 每路段', '30 min per road')
-        : 'MQTT · FS-01',
-  );
-  node(
-    main,
-    500,
-    y,
-    hospital
-      ? tr('急诊余床', 'Emergency capacity')
-      : tidal
-        ? tr('拥堵路口', 'Busy junction')
-        : tr('水位计', 'Flood gauge'),
-    main,
-  );
-  node(
-    right,
-    870,
-    y,
-    hospital
-      ? tr('急诊看板', 'ER dashboard')
-      : tidal
-        ? tr('查看拥堵路口', 'Hotspot map')
-        : tr('积水风险查询', 'Flood risk'),
-    hospital
-      ? tr('余床与预计到达', 'Free beds and ETA')
-      : tidal
-        ? tr('标出路段与路口', 'Road and junction')
-        : tr('预警 ≥ ', 'Alert ≥ ') + after.policy.floodAlert + ' cm',
-  );
-  wire(left, main, tr('映射为', 'Mapped to'), tone(left));
-  wire(main, right, tr('支持查询', 'Powers'), tone(right));
-  const neighbors = tidal
-    ? [
-        ['Company', tr('企业', 'Company'), tr('离场人数', 'Departures')],
-        ['Shop', tr('商户', 'Shop'), tr('消费笔数', 'Purchases')],
-        ['Road', tr('道路', 'Road'), tr('所属路段', 'Corridor')],
-        ['Intersection', tr('路口', 'Junction'), tr('排队车辆', 'Queue')],
-      ]
-    : hospital
-      ? [
-          ['Building', tr('市立医院', 'City Hospital'), 'belongsTo'],
-          ['EmergencyVehicle', tr('救护车', 'Ambulance'), 'receivesFrom'],
-        ]
-      : [
-          ['Road', tr('医院西涵洞', 'West underpass'), 'monitors'],
-          ['PumpStation', tr('排涝泵站', 'Drainage pump'), 'links'],
-        ];
-  neighbors.forEach(([key, label, edge], i) => {
-    const x = tidal ? 125 + i * 250 : 228 + i * 544;
-    node(key, x, bottom, label, ':' + key);
-    wire(
-      main,
-      key,
-      edge,
-      tone(p.addedEdges[i]),
-      tidal ? -81 + i * 54 : i ? 52 : -52,
-      tidal ? (i === 0 || i === 3 ? -22 : 22) : 0,
-    );
+  if (id === ER) {
+    node(':ErCapacity', 260, top, tr('急诊容量', 'ER capacity'), 'beds · available · observedAt');
+    node(':Hospital', 740, top, tr('市立医院', 'City Hospital'), ':Hospital ⊑ :Building', 'baseline');
+    node(':EmergencyVehicle', 740, bottom, tr('救护车', 'Ambulance'), ':EmergencyVehicle', 'baseline');
+    wire(':ErCapacity', ':Hospital', 'belongsTo', tone('belongsTo'));
+    wire(':EmergencyVehicle', ':Hospital', 'stationedAt', 'baseline');
+    return graph;
+  }
+  if (id === HYDRO) {
+    node(':FloodReading', 140, top, tr('水位读数', 'Flood reading'), 'waterDepthCm · simTime');
+    node(':FloodSensor', 500, top, tr('水位计', 'Flood gauge'), 'sensorStatus · FS-01');
+    node('sosa:Sensor', 860, top, 'sosa:Sensor', tr('温湿度计、客流计已在用', 'Shared with other sensors'), 'baseline');
+    node(':RoadSegment', 330, bottom, tr('医院西路段', 'West ER road'), tr(':RoadSegment · 估算', ':RoadSegment · estimate'), 'baseline');
+    node(':DrainagePump', 670, bottom, tr('排涝泵站', 'Drainage pump'), ':DrainagePump', 'baseline');
+    wire(':FloodReading', ':FloodSensor', 'madeBySensor', tone('madeBySensor'));
+    wire(':FloodSensor', 'sosa:Sensor', 'rdfs:subClassOf', tone(':FloodSensor'));
+    wire(':FloodSensor', ':RoadSegment', 'monitorsRoad', tone('monitorsRoad'), -52);
+    wire(':FloodSensor', ':DrainagePump', 'linkedPump', tone('linkedPump'), 52);
+    return graph;
+  }
+  // TIDAL: one derived class joining five participants, so it cannot be a single edge.
+  const main = p.addedClasses[0];
+  node(main, 500, top, tr('潮汐热点', 'Tidal hotspot'), tr(':TidalHotspot · 30 分钟', ':TidalHotspot · 30 min'));
+  const neighbors = [
+    [':Company', tr('企业', 'Company')],
+    [':Shop', tr('商户', 'Shop')],
+    [':RoadSegment', tr('路段', 'Road')],
+    [':Intersection', tr('路口', 'Junction')],
+  ];
+  neighbors.forEach(([key, label], i) => {
+    node(key, 125 + i * 250, bottom, label, key, 'baseline');
+    wire(main, key, p.addedEdges[i], tone(p.addedEdges[i]), -81 + i * 54, i === 0 || i === 3 ? -22 : 22);
   });
-  if (id === HYDRO) graph.nodes.find((n) => n.key === left)!.subtitle = 'MQTT · FS-01 · waterDepthCm';
   return graph;
 }

@@ -66,7 +66,7 @@
   gap: 16px;
   margin: 9px 0 7px;
 }
-.evolution-view :is(aside, article, .ev-diagram, .ev-strip, .ev-proof) {
+.evolution-view :is(aside, article, .ev-diagram, .ev-strip, .ev-proof, .ev-map) {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -98,7 +98,7 @@
   font-weight: 660;
 }
 .evolution-view h1 {
-  font-size: clamp(23px, 2vw, 30px);
+  font-size: clamp(21px, 1.75vw, 27px);
   font-weight: 680;
   line-height: 1.22;
   margin-top: 4px;
@@ -214,7 +214,7 @@
 .ev-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  padding: 13px 0;
+  padding: 9px 0;
   text-align: center;
 }
 .ev-strip div + div {
@@ -223,8 +223,8 @@
 .ev-strip b {
   display: block;
   font-weight: 670;
-  font-size: 23px;
-  line-height: 1.25;
+  font-size: 21px;
+  line-height: 1.2;
 }
 .ev-strip span {
   color: var(--ink-2);
@@ -240,7 +240,7 @@
 .ev-diagram header {
   justify-content: start;
   border-bottom: 1px solid var(--line);
-  padding: 13px 18px;
+  padding: 9px 18px;
   gap: 18px;
 }
 .ev-diagram header > button {
@@ -361,6 +361,75 @@
   margin: 4px 0 8px;
   background: var(--accent-soft);
 }
+.evolution-view .ev-objection {
+  font-size: 14px;
+  margin-top: 8px;
+}
+.ev-objection strong {
+  color: var(--ink);
+  font-weight: 650;
+  margin-right: 4px;
+}
+.ev-diagram {
+  min-height: 200px;
+}
+.ev-map {
+  padding: 6px 16px 8px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.ev-map-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 0.9fr);
+  gap: 14px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+  align-items: baseline;
+  color: var(--ink-2);
+}
+.ev-map-head {
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ev-map code {
+  font: 12px var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.ev-map code:last-child {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.ev-source summary {
+  cursor: pointer;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 620;
+  padding-top: 3px;
+}
+.ev-source small {
+  margin-top: 6px;
+  font-weight: 650;
+}
+.ev-source pre {
+  margin: 3px 0 0;
+  max-height: 150px;
+  overflow: auto;
+  font: 11.5px/1.45 var(--font-mono);
+  background: var(--surface-2);
+  color: var(--ink);
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+@media (min-width: 1000px) {
+  .ev-body {
+    overflow-y: auto;
+  }
+}
 @media (min-width: 1000px) and (max-height: 830px) {
   .evolution-view {
     margin: 3px 0;
@@ -375,10 +444,28 @@
     margin-top: 6px;
   }
   .ev-strip {
-    padding: 8px 0;
+    padding: 6px 0;
+  }
+  .ev-strip b {
+    font-size: 19px;
   }
   .ev-diagram header {
-    padding: 8px 15px;
+    padding: 6px 15px;
+  }
+  .ev-diagram {
+    min-height: 180px;
+  }
+  .evolution-view .ev-objection {
+    margin-top: 5px;
+  }
+  .ev-proof {
+    padding: 6px;
+  }
+  .ev-proof > div {
+    padding: 5px 12px;
+  }
+  .ev-proof strong {
+    font-size: 15px;
   }
 }
 @media (max-width: 999px) {
@@ -507,6 +594,24 @@
   }
   .ev-proof strong {
     font-size: 14px;
+  }
+  .ev-map {
+    padding: 6px 12px 8px;
+  }
+  .ev-map-head {
+    display: none;
+  }
+  .ev-map-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 7px 0;
+  }
+  .ev-map-row:nth-child(2) {
+    border-top: 0;
+  }
+  .ev-map code {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 .ev-body {

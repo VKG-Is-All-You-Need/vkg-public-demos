@@ -52,3 +52,25 @@ it('serializes parseable class, mapping and validation graphs for the composed o
       expect(new Parser().parse(ttl).length).toBeGreaterThan(0);
   }
 });
+
+it('draws only ontology terms with real class IRIs, never sources or dashboards', async () => {
+  const { CITY_SEMANTIC_BUNDLES } = await import('../engine/semanticBundles');
+  const { packs } = await import('../engine/cityEvolutionPacks');
+  const catalog = CITY_SEMANTIC_BUNDLES['v1.1'].classCatalog;
+  for (const id of packIds) {
+    const graph = evolutionGraph(id, []);
+    for (const node of graph.nodes) {
+      if (node.key.startsWith(':') && !packs[id].addedClasses.includes(node.key))
+        expect(catalog[node.key], node.key).toBeDefined();
+      expect(node.key).not.toMatch(/^(hydro_ext|er_rest|evolution\.|er_ext)|Capacity API|Query$/);
+      expect(packs[id].addedQueries).not.toContain(node.key);
+      expect(packs[id].addedSources).not.toContain(node.key);
+    }
+    // Every added class appears as a card.
+    for (const cls of packs[id].addedClasses) expect(graph.nodes.map((n) => n.key)).toContain(cls);
+  }
+  // The flood alert is a threshold; only the signal floor is a SHACL shape.
+  const rules = evolutionGraph('red_alert_guardrails', []);
+  expect(rules.links.find((l) => l.dst === 'alert')?.label).not.toBe('SHACL');
+  expect(rules.nodes.find((n) => n.key === 'clearance')?.tone).toBe('baseline');
+});

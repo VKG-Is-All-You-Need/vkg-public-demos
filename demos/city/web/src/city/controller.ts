@@ -1854,6 +1854,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         await syncVersionUi();
         if (result.rolledBack) throw Error(tr(result.messageZh, result.messageEn));
       },
+      openEvolution: () => openBuilder(true),
       locate: (key) => {
         if (rcaOwner) {
           clearRca();

@@ -20,10 +20,24 @@ type Copy = {
   title: string;
   subtitle: string;
   triggerSummary: string;
+  /** The decision the pack serves, phrased as the presenter would ask it. */
+  question: string;
+  /** Why the existing model could not answer the question. */
   businessBackground: string;
+  /** The modeling choice and the reason for it. */
   whatChanged: string;
+  /** The most obvious alternative, asked as a question, and why it falls short. */
+  objection: string;
+  answer: string;
   impactMetrics: string;
 };
+/** One row of the source field → mapping → ontology term table. */
+export interface MappingRow {
+  source: string;
+  zh: string;
+  en: string;
+  term: string;
+}
 export interface EvolutionPack {
   id: PackId;
   code: string;
@@ -31,6 +45,7 @@ export interface EvolutionPack {
   dependencies: PackId[];
   zh: Copy;
   en: Copy;
+  mapping: MappingRow[];
   addedSources: string[];
   addedClasses: string[];
   addedEdges: string[];
@@ -50,25 +65,54 @@ export const packs: Record<PackId, EvolutionPack> = {
     dependencies: [],
     ingestion: 'hydro',
     zh: {
-      title: '涵洞水位计',
-      subtitle: 'MQTT 实时流 · v1.1',
-      triggerSummary: '接入 FS-01',
-      businessBackground: '暴雨时，调度员要根据涵洞水深决定何时开泵。',
-      whatChanged: '接入水位计 FS-01 后，调度员可以查看实测水深，按读数调整泵站功率。',
-      impactMetrics: '建议泵站功率 90% → 92%',
+      title: '涵洞水深：估算还是实测',
+      subtitle: 'MQTT 读数 · v1.1',
+      triggerSummary: '接入水位计 FS-01',
+      question: '暴雨里，医院西涵洞还能过车吗？',
+      businessBackground:
+        '这段路是医院的急救通道，水深超过 35 cm 就要封路。原来的水深按雨量估算，算偏了要么封早，要么封晚。',
+      whatChanged:
+        '新增「水位计」和「水位读数」两类，设备和每次读数分开记。道路上的估算值保留，两者放在一起，能看出是水真涨了还是设备出了问题。',
+      objection: '为什么不直接把道路水深换成实测值？',
+      answer: '只有四段低洼路装了水位计，其他路还靠估算；设备离线或维护时也得用估算。',
+      impactMetrics: '4 个水位计 · 道路估算保留 · 建议泵站功率 90% → 92%',
     },
     en: {
-      title: 'Underpass gauge',
-      subtitle: 'MQTT stream · v1.1',
-      triggerSummary: 'Connect FS-01',
+      title: 'Underpass depth: estimate or gauge',
+      subtitle: 'MQTT readings · v1.1',
+      triggerSummary: 'Connect gauge FS-01',
+      question: 'In heavy rain, can cars still get through the hospital’s west underpass?',
       businessBackground:
-        'Dispatchers need the water depth at the underpass to decide when to start the pump.',
-      whatChanged: 'Connect gauge FS-01 to see the measured depth and adjust pump power accordingly.',
-      impactMetrics: 'Suggested pump power 90% → 92%',
+        'This is the hospital’s ambulance route, closed above 35 cm. Its depth was estimated from rain, so errors close it too early or too late.',
+      whatChanged:
+        'Two new classes separate the gauge from its readings. The road keeps its estimate, so rising water and a faulty gauge look different.',
+      objection: 'Why not replace the road’s depth with the gauge reading?',
+      answer: 'Only four low roads have gauges, and a gauge under maintenance leaves only the estimate.',
+      impactMetrics: 'Four gauges · road estimate kept · suggested pump power 90% → 92%',
     },
+    mapping: [
+      {
+        source: 'flood_sensors.road_id · linked_pump_id',
+        zh: 'FS-01 连到医院西路段和 1 号泵',
+        en: 'FS-01 linked to the hospital’s west road and pump 1',
+        term: 'monitorsRoad · linkedPump',
+      },
+      {
+        source: 'flood_readings.depth_cm',
+        zh: '每条读数按设备和时间生成一个实例',
+        en: 'One observation per gauge and time',
+        term: ':FloodReading waterDepthCm',
+      },
+      {
+        source: 'gis.roads.flood_depth_cm',
+        zh: '原样保留，用来和实测对照',
+        en: 'Kept as is, compared with the gauge',
+        term: ':RoadSegment floodDepthCm',
+      },
+    ],
     addedSources: ['hydro_ext'],
     addedClasses: [':FloodSensor', ':FloodReading'],
-    addedEdges: ['monitors', 'links'],
+    addedEdges: ['monitorsRoad', 'linkedPump', 'madeBySensor'],
     addedMappings: ['hydro_ext.flood_sensors', 'hydro_ext.flood_readings'],
     modifiedRules: [],
     addedQueries: ['floodRiskCorridors'],
@@ -82,26 +126,54 @@ export const packs: Record<PackId, EvolutionPack> = {
     dependencies: [],
     ingestion: 'rest',
     zh: {
-      title: '急诊余床',
-      subtitle: 'REST JSON · 本地模拟',
-      triggerSummary: '接入市立医院接口',
-      businessBackground: '救护车出发前，调度员需要确认急诊还有多少张空床。',
-      whatChanged: '接入市立医院的接口后，打开医院档案就能同时看到余床数和救护车预计到院时间。',
-      impactMetrics: '市立医院 · 急诊余床与预计到院时间',
+      title: '急诊还能收吗',
+      subtitle: '医院接口 · 本地模拟',
+      triggerSummary: '接入市立医院余床',
+      question: '救护车出发前，市立医院急诊还剩几张床？',
+      businessBackground:
+        '调度系统算得出救护车多久到院，却不知道急诊有没有空床。床位数只在医院自己的系统里。',
+      whatChanged:
+        '新增「急诊容量」，每次上报记一条：总床位、空床和上报时间。床位一天变好几次，建筑表一栋楼只有一行，所以不在建筑上加列。',
+      objection: '为什么不在医院建筑上加一列空床数？',
+      answer: '加一列只能存最新值，看不到 12 点和 18 点的差别，也没法按救护车出发的时刻去取。',
+      impactMetrics: '每天 3 次上报 · 空床 = 总床位 − 占用',
     },
     en: {
-      title: 'Emergency beds',
-      subtitle: 'Local REST simulation',
-      triggerSummary: 'Connect City Hospital’s bed feed',
+      title: 'Can the ER take one more',
+      subtitle: 'Hospital feed · local simulation',
+      triggerSummary: 'Connect City Hospital’s bed count',
+      question: 'Before the ambulance leaves, how many ER beds are free?',
       businessBackground:
-        'Before sending an ambulance, dispatchers check how many emergency beds are free.',
+        'Dispatch knows the ambulance ETA but not whether the ER has a free bed. That count lives in the hospital’s own system.',
       whatChanged:
-        'Connect the feed to see available beds and the ambulance ETA in City Hospital’s record.',
-      impactMetrics: 'Beds and ETA in one view',
+        'A new ER capacity record keeps each report: total beds, free beds and time. Beds change several times a day, while Building has one row per building.',
+      objection: 'Why not add a free-beds column to the hospital?',
+      answer: 'A column holds only the latest value, so you can’t read the count as of the moment the ambulance leaves.',
+      impactMetrics: 'Three reports a day · free = total − occupied',
     },
+    mapping: [
+      {
+        source: '{facility_code, total_beds, occupied_beds}',
+        zh: '医院编号 CH-ER 对到市立医院，空床 = 总床位 − 占用',
+        en: 'Code CH-ER resolves to City Hospital; free = total − occupied',
+        term: ':ErCapacity belongsTo :Hospital',
+      },
+      {
+        source: 'observed_at (00:00 · 12:00 · 18:00)',
+        zh: '查询时取当时之前最近的一次上报',
+        en: 'At query time, take the latest report before now',
+        term: 'observedAt',
+      },
+      {
+        source: 'ops.entity_observations_ts · dispatch_eta_min',
+        zh: '救护车到院时间与床位取同一时刻',
+        en: 'Ambulance ETA read at the same instant as the beds',
+        term: ':EmergencyVehicle',
+      },
+    ],
     addedSources: ['er_rest'],
     addedClasses: [':ErCapacity'],
-    addedEdges: ['belongsTo', 'receivesFrom'],
+    addedEdges: ['belongsTo'],
     addedMappings: ['evolution.er_capacity'],
     modifiedRules: [],
     addedQueries: ['erCapacity'],
@@ -114,22 +186,50 @@ export const packs: Record<PackId, EvolutionPack> = {
     category: 'requirement',
     dependencies: [],
     zh: {
-      title: '晚高峰拥堵路口',
-      subtitle: '门禁、商户与交通',
-      triggerSummary: '查找排队路口',
-      businessBackground: '下班的人和来逛街的人赶到一起，哪些路口最容易排长队？',
-      whatChanged: '按路段对照每半小时的离场人数、消费笔数和平均排队车辆数，在地图上标出拥堵路口。',
-      impactMetrics: '每 30 分钟汇总 3 组记录',
+      title: '晚高峰车从哪来',
+      subtitle: '门禁 · 商户 · 交通',
+      triggerSummary: '找出排队的来源',
+      question: '18:15 梧桐路口排起长队，这些车是从哪来的？',
+      businessBackground: '人事、商户和交通各有一份记录，没有一份能说明某个路口某半小时的车从哪来。',
+      whatChanged:
+        '新增「潮汐热点」：一个路段、一个路口、一个半小时，连上同时段下班的企业和路口附近有消费的商户。它同时连着五样东西，画不成两类之间的一条线，所以单独建类。',
+      objection: '为什么不只看路口排队？',
+      answer: '排队只说明已经堵了。把离场和消费放进同一个半小时，才知道该给哪个方向多放绿灯。',
+      impactMetrics: '0 个新数据源 · 每路段每 30 分钟 1 条',
     },
     en: {
-      title: 'Rush-hour hotspots',
+      title: 'Where rush-hour traffic comes from',
       subtitle: 'Access, sales and traffic',
-      triggerSummary: 'Find busy junctions',
-      businessBackground: 'Where do queues build up when commuters and shoppers converge?',
+      triggerSummary: 'Trace the queue',
+      question: 'At 18:15 Parasol Junction backs up. Where are the cars coming from?',
+      businessBackground:
+        'HR, shops and traffic each keep records, but none says where a junction’s half-hour queue comes from.',
       whatChanged:
-        'For each road, compare office exits, purchases and average queue lengths every half hour. The map highlights busy junctions.',
-      impactMetrics: '3 sources per 30-minute interval',
+        'A new tidal hotspot joins one road, junction and half-hour with the companies whose staff left and nearby shops with sales. Five things can’t be one link between two classes.',
+      objection: 'Why not just watch the queue?',
+      answer: 'A queue only shows the jam. Exits and sales in the same half-hour show which direction needs more green.',
+      impactMetrics: 'No new sources · one record per road every 30 minutes',
     },
+    mapping: [
+      {
+        source: 'hr.access_events (kind = out)',
+        zh: '按交通部门的离场走廊表归到路段，每 30 分钟计数',
+        en: 'Mapped to a road by the traffic corridor table, per 30 min',
+        term: 'departures → :Company',
+      },
+      {
+        source: 'commerce.member_purchases',
+        zh: '只计路口 160 m 内的商户，每 30 分钟计数',
+        en: 'Shops within 160 m of the junction, per 30 min',
+        term: 'shopVisits → :Shop',
+      },
+      {
+        source: 'ops.entity_observations_ts (queue, speed)',
+        zh: '已是每 30 分钟一条，按路口和路段取平均',
+        en: 'Already half-hourly; averaged per junction and road',
+        term: 'junctionQueue · roadLoad',
+      },
+    ],
     addedSources: [],
     addedClasses: [':TidalHotspot'],
     addedEdges: ['departures', 'shopVisits', 'roadLoad', 'junctionQueue'],
@@ -146,24 +246,45 @@ export const packs: Record<PackId, EvolutionPack> = {
     dependencies: [],
     policy: { greenMin: 20, floodAlert: 15 },
     zh: {
-      title: '应急规则调整',
-      subtitle: '信号配时与积水预警',
-      triggerSummary: '延长绿灯，提前预警',
-      businessBackground: '为给急救车辆留出通行时间，南北向绿灯至少要有 20 秒。',
+      title: '暴雨红色预警',
+      subtitle: '1 条规则 · 1 个阈值',
+      triggerSummary: '收紧信号与积水预警',
+      question: '红色预警发布后，哪些操作要马上收紧？',
+      businessBackground:
+        '积水会拖慢救护车，南北向绿灯至少留 20 秒；雨大涨水快，积水预警从 22 cm 提前到 15 cm，封路仍按 35 cm。',
       whatChanged:
-        '涵洞积水达到 15 cm 就会预警，通行上限仍为 35 cm。水深取自道路估算，接入 FS-01 后改用实测值。',
+        '城市里没多出新东西，变的是什么算安全。绿灯下限写进路口规则，人工、预案和助手提交的配时都过这道检查；积水预警只改一个阈值。',
+      objection: '为什么不在调度界面里加个判断？',
+      answer: '界面里的判断只拦得住界面。写进规则后，从哪里提交都要先过这一条；现有配时若已低于 20 秒，启用会回滚。',
       impactMetrics: '南北绿灯下限 15 → 20 秒 · 积水预警 22 → 15 cm',
     },
     en: {
-      title: 'Emergency rules',
-      subtitle: 'Signals and flood alerts',
-      triggerSummary: 'Longer greens and earlier alerts',
+      title: 'Red rain alert',
+      subtitle: 'One rule, one threshold',
+      triggerSummary: 'Tighten signals and flood alerts',
+      question: 'Once a red alert is issued, what has to tighten right away?',
       businessBackground:
-        'Ambulances need at least 20 seconds of green to cross north to south.',
+        'Water slows ambulances, so north–south greens last at least 20 s. Heavy rain rises faster, so the flood alert moves from 22 to 15 cm. Roads still close at 35 cm.',
       whatChanged:
-        'Flood alerts start at 15 cm. The road access limit stays at 35 cm. The city estimates water depth until gauge FS-01 is connected.',
+        'Nothing new exists in the city; what counts as safe changed. The green minimum joins the junction rule, so timing from people, playbooks and the assistant passes the same check. The flood alert is one threshold.',
+      objection: 'Why not add a check to the dispatch screen?',
+      answer: 'A screen check guards only that screen. As a rule, every change is checked, and if a junction already runs below 20 s, enabling rolls back.',
       impactMetrics: 'Minimum N–S green 15 → 20 s · Flood alert 22 → 15 cm',
     },
+    mapping: [
+      {
+        source: 'gis.intersections.green_ns_sec',
+        zh: '已有字段，新映射成南北绿灯属性',
+        en: 'Existing column, now mapped to its own property',
+        term: 'greenNsSeconds ≥ 20',
+      },
+      {
+        source: 'hydro_ext.flood_readings · gis.roads.flood_depth_cm',
+        zh: '读数不变，换用新阈值判定',
+        en: 'Same readings, judged against the new threshold',
+        term: 'alertThresholdCm = 15',
+      },
+    ],
     addedSources: [],
     addedClasses: [],
     addedEdges: [],
@@ -174,6 +295,10 @@ export const packs: Record<PackId, EvolutionPack> = {
     affectedEntityKeys: ['node:7', 'edge:14', 'pump:PUMP-01'],
   },
 };
+
+/** Presentation order: reuse existing data, borrow a partner feed, install a gauge, then tighten the rules. */
+export const storyOrder: readonly PackId[] = [TIDAL, ER, HYDRO, RED];
+export const stepOf = (id: PackId) => storyOrder.indexOf(id) + 1;
 
 export function resolvePacks(ids: readonly PackId[], registry = packs) {
   for (const id of ids) if (!packIds.includes(id)) throw Error('Unknown evolution pack');

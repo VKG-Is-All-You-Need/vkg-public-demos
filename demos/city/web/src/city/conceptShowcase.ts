@@ -101,8 +101,8 @@ function overview(lang: Locale) {
     <div class="concept-pair distinctions">
       <article><h3>${t('调整梧桐路口的绿灯时长', 'Change the timing at one junction')}</h3>
         <p>${t('把梧桐路口的绿灯从 25 秒延长到 37 秒，系统随即更新配时、估算排队车辆数，并记录本次调整。', 'Extend a green light from 25 to 37 seconds. The model updates the queue estimate and logs the new timing.')}</p></article>
-      <article><h3>${t('接入涵洞水位计', 'Connect an underpass gauge')}</h3>
-        <p>${t('接入水位计 FS-01 后，调度员可以直接查看涵洞的实测水深，原有查询照常运行。', 'Add a flood gauge (FS-01) and its safety rules during storm season. Existing queries keep running, and you can now check the measured water depth at the underpass.')}</p></article>
+      <article><h3>${t('需求变了，模型跟着改', 'When the question changes, so does the model')}</h3>
+        <p>${t('看车流从哪来只加一个概念；查急诊余床要接医院接口；判断涵洞水深要装水位计；红色预警只改规则。原有表一张不改。', 'Tracing traffic adds one concept. ER beds need the hospital’s feed. Underpass depth needs a gauge. A red alert only changes rules. No existing table is altered.')}</p></article>
     </div></section>`;
 }
 

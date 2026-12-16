@@ -36,23 +36,25 @@ interface Host {
   engine: () => CityEngine | null;
   context: () => { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean };
   evolve: () => Promise<unknown>;
+  openEvolution?: () => void;
   versionChange?: () => VersionChange | undefined;
   locate: (key: string) => void;
   rca: (id: CaseId) => void;
 }
+// Each stage is named by the question it lets you answer. Formats stay on the source cards.
 const titles = () => [
-  tr('空间底图', 'Spatial base'),
-  tr('业务与交通时序', 'Business & traffic'),
-  tr('物联网与接口', 'IoT & APIs'),
-  tr('文档、事件与动作', 'Docs, events & actions'),
-  tr('运行时演进', 'Live evolution'),
+  tr('地点与通道', 'Places and routes'),
+  tr('人与车流', 'People and traffic'),
+  tr('现场读数', 'Field readings'),
+  tr('预案与动作', 'Playbooks and actions'),
+  tr('新需求来了', 'New needs arrive'),
 ];
 const subtitles = () => [
-  'GeoJSON',
-  'PostgreSQL · TimescaleDB',
-  'MQTT · REST API',
-  tr('预案工单 · 时间与安全规则', 'Playbooks · Safety rules'),
-  'v1.1 · MQTT · FS-01',
+  tr('医院、道路和急救通道在哪', 'Hospital, roads, ambulance route'),
+  tr('晚高峰谁在占用路口', 'Who fills the junction at rush hour'),
+  tr('读数变了，是现场还是设备', 'Field change or sensor fault?'),
+  tr('能调什么，什么时候必须拦住', 'What can change, when to stop'),
+  tr('新问题来了，模型跟着改', 'New questions, new concepts'),
 ];
 function metrics(step: number) {
   const { sources, classes, links } = stageDelta(step);
@@ -65,8 +67,8 @@ function story(step: number, active: boolean, loading: boolean, elapsed?: number
   const control = action.kind === 'rca' ? `data-case="${action.id}"` : `data-control="${action.kind}"`;
   const beats = [
     [tr('为什么要加', 'Why now'), why],
-    [tr('本步怎么接入', 'What connects'), how],
-    [tr('立刻解锁什么', 'Unlocked now'), unlocked],
+    [tr('怎么建', 'How it’s modeled'), how],
+    [tr('能回答什么', 'What it answers'), unlocked],
   ];
   const title = tr('本步讲解', 'Step guide');
   return `<section class="ob-guide" aria-label="${title}">
@@ -79,6 +81,7 @@ function story(step: number, active: boolean, loading: boolean, elapsed?: number
         <div class="ob-progress" aria-hidden="true" style="animation-duration:${STEP_MS}ms;animation-delay:-${elapsed}ms"></div>`
       }
       <button ${control} ${loading || active ? 'disabled' : ''}>${esc(action.label)}${action.kind === 'evolve' ? '' : ' ↗'}</button>
+      ${step === 5 ? `<button data-control="evolution">${tr('打开动态演进 ↗', 'Open live evolution ↗')}</button>` : ''}
     </div>
     ${beats.map(([heading, copy]) => `<div class="ob-beat"><strong>${heading}</strong><p>${esc(copy)}</p></div>`).join('')}
   </section>`;
@@ -392,6 +395,10 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
         case 'play':
           if (timer) stop();
           else advance(step === 5 ? 1 : step, true);
+          break;
+        case 'evolution':
+          stop();
+          host.openEvolution?.();
           break;
         case 'evolve':
           busy = true;

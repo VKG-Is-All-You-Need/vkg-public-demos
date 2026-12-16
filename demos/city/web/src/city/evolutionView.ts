@@ -9,14 +9,19 @@ import type { CityEngine } from '../engine/cityEngine';
 import type { CityEvolutionResult } from '../engine/cityEvolution';
 import {
   packs,
-  packIds,
   HYDRO,
   ER,
   TIDAL,
   RED,
   baselinePolicy,
+  alertSql,
+  effectiveBundle,
+  stepOf,
+  storyOrder,
   type PackId,
 } from '../engine/cityEvolutionPacks';
+import { capacityViewSql, hotspotSql } from '../engine/evolutionData';
+import { CITY_V11_HYDRO_EXT_DDL_SQL } from '../engine/citySchema';
 import type { CityQueryId } from '../engine/semanticBundles';
 
 type Commands = {
@@ -32,8 +37,84 @@ function button(text: string, action: () => void, cls = '') {
   b.onclick = action;
   return b;
 }
-const category = (source: boolean) =>
-  source ? tr('新数据源', 'New data sources') : tr('新增查询与规则', 'Queries & rules');
+// A factual delta for the rail: how far outside the city's systems each step reaches.
+export function chip(id: PackId) {
+  const p = packs[id],
+    sources = p.addedSources.length,
+    classes = p.addedClasses.length,
+    rules = p.modifiedRules.length;
+  const zh = (sources ? `+${sources} 源` : '0 新源') + ' · ' + (rules ? `${rules} 项规则` : `+${classes} 类`);
+  const en =
+    (sources ? `+${sources} source` : 'No new source') +
+    ' · ' +
+    (rules ? `${rules} rules` : `+${classes} ${classes === 1 ? 'class' : 'classes'}`);
+  return tr(zh, en);
+}
+
+// Lines the pack adds to the composed ontology, mapping and shapes, plus the
+// SQL it runs. Generated from the same strings the engine executes.
+export function bundleDelta(id: PackId, active: readonly PackId[]) {
+  const prior = active.filter((x) => x !== id);
+  const before = effectiveBundle(prior),
+    after = effectiveBundle([...prior, id]);
+  // Compare whole Turtle statements (a subject line plus its indented continuation).
+  const statements = (text: string) => {
+    const out: string[] = [];
+    for (const line of text.split('\n')) {
+      if (!line.trim() || line.startsWith('@prefix') || line.trim().startsWith('#') || line.includes('"@zh')) continue;
+      if (/^\s/.test(line) && out.length) out[out.length - 1] += '\n' + line;
+      else out.push(line);
+    }
+    return out;
+  };
+  // The v1.1 files restate the whole model; keep only the flood terms the gauge adds.
+  const relevant = (text: string) =>
+    id !== HYDRO || /Flood|WaterDepth|monitorsRoad|linkedPump|sensorStatus|madeBySensor/.test(text.split('\n')[0]);
+  const added = (a: string, b: string) => {
+    const seen = new Set(statements(a).map((x) => x.replace(/\s+/g, ' ')));
+    return statements(b)
+      .filter((x) => !seen.has(x.replace(/\s+/g, ' ')) && relevant(x) && !x.startsWith('<https://vkg.city/ontology/'))
+      .join('\n');
+  };
+  const sql = { [TIDAL]: hotspotSql, [ER]: capacityViewSql, [HYDRO]: CITY_V11_HYDRO_EXT_DDL_SQL, [RED]: alertSql }[id];
+  return [
+    ['OWL', added(before.ontologyTurtle, after.ontologyTurtle)],
+    ['R2RML', added(before.mappingTurtle, after.mappingTurtle)],
+    ['SHACL', added(before.shaclTurtle, after.shaclTurtle)],
+    ['SQL', sql.trim()],
+  ].filter(([, text]) => text) as [string, string][];
+}
+
+function mappingTable(id: PackId, lang: 'zh' | 'en', active: readonly PackId[]) {
+  const section = el('section', undefined, 'ev-map');
+  const head = el('div', undefined, 'ev-map-row ev-map-head');
+  head.append(
+    el('span', tr('原始字段', 'Source field')),
+    el('span', tr('映射', 'Mapping')),
+    el('span', tr('本体', 'Ontology')),
+  );
+  section.append(head);
+  for (const row of packs[id].mapping) {
+    const line = el('div', undefined, 'ev-map-row');
+    const source = el('code', row.source);
+    source.title = row.source;
+    line.append(source, el('span', row[lang]), el('code', row.term));
+    section.append(line);
+  }
+  const details = el('details', undefined, 'ev-source');
+  details.append(el('summary', tr('R2RML、SQL 与 SHACL', 'R2RML, SQL and SHACL')));
+  details.addEventListener(
+    'toggle',
+    () => {
+      if (!details.open || details.querySelector('pre')) return;
+      for (const [label, text] of bundleDelta(id, active)) {
+        details.append(el('small', label), el('pre', text));
+      }
+    },
+  );
+  section.append(details);
+  return section;
+}
 export function mountEvolution(root: HTMLElement, commands: Commands) {
   const modes = el('div', undefined, 'evolution-modes');
   const view = el('section', undefined, 'evolution-view');
@@ -108,60 +189,41 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
   function menu(compact: boolean) {
     const list = el('div', undefined, 'evolution-list');
     const active = ids();
-    for (const group of ['source', 'requirement']) {
-      const part = el('div');
-      part.append(el('h3', category(group === 'source')));
-      for (const id of packIds) {
-        const p = packs[id],
-          copy = p[currentLang()];
-        if (p.category !== group) continue;
-        const on = active.includes(id);
-        const item = button(
-          '',
-          () => {
-            selectPack(id);
-            if (compact) commands.navigate(true);
-          },
-          'pack-item',
-        );
-        item.dataset.pack = p.code;
-        item.setAttribute('aria-pressed', String(selected === id));
-        const text = el('span');
-        text.append(
-          el('strong', copy.title),
-          el(
-            'small',
-            compact
-              ? id === RED
-                ? tr('调整 2 条规则', '2 rule updates')
-                : tr(
-                    `+${p.addedClasses.length} 类 · +${p.addedEdges.length} 关系`,
-                    `+${p.addedClasses.length} ${p.addedClasses.length === 1 ? 'class' : 'classes'} · +${p.addedEdges.length} links`,
-                  )
-              : copy.subtitle,
-          ),
-        );
-        item.append(el('b', p.code), text);
-        const row = el('div', undefined, 'pack-row');
-        row.append(item);
-        if (compact) {
-          const buttons = id === HYDRO ? [onboard, offboard] : [button('', () => void toggleApplyPack(id))];
-          for (const b of buttons) {
-            b.removeAttribute('data-i18n');
-            b.className = 'pack-toggle';
-            b.textContent = '';
-            b.setAttribute('role', 'switch');
-            b.setAttribute('aria-checked', String(on));
-            b.setAttribute('aria-label', copy.title);
-            b.title = on ? tr('停用', 'Disable') : tr('启用', 'Enable');
-            b.dataset.togglePack = p.code;
-            b.disabled = busy || !commands.engine();
-            row.append(b);
-          }
-        } else if (on) item.append(el('i', tr('已启用', 'Enabled')));
-        part.append(row);
-      }
-      list.append(part);
+    for (const id of storyOrder) {
+      const p = packs[id],
+        copy = p[currentLang()];
+      const on = active.includes(id);
+      const item = button(
+        '',
+        () => {
+          selectPack(id);
+          if (compact) commands.navigate(true);
+        },
+        'pack-item',
+      );
+      item.dataset.pack = p.code;
+      item.setAttribute('aria-pressed', String(selected === id));
+      const text = el('span');
+      text.append(el('strong', copy.title), el('small', chip(id)));
+      item.append(el('b', String(stepOf(id))), text);
+      const row = el('div', undefined, 'pack-row');
+      row.append(item);
+      if (compact) {
+        const buttons = id === HYDRO ? [onboard, offboard] : [button('', () => void toggleApplyPack(id))];
+        for (const b of buttons) {
+          b.removeAttribute('data-i18n');
+          b.className = 'pack-toggle';
+          b.textContent = '';
+          b.setAttribute('role', 'switch');
+          b.setAttribute('aria-checked', String(on));
+          b.setAttribute('aria-label', copy.title);
+          b.title = on ? tr('停用', 'Disable') : tr('启用', 'Enable');
+          b.dataset.togglePack = p.code;
+          b.disabled = busy || !commands.engine();
+          row.append(b);
+        }
+      } else if (on) item.append(el('i', tr('已启用', 'Enabled')));
+      list.append(row);
     }
     return list;
   }
@@ -236,10 +298,17 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     verify.disabled = busy || !db || (!live && selected !== RED);
     const title = el('header');
     const names = el('div');
-    names.append(el('small', p.code + '  /  ' + copy.triggerSummary), el('h1', copy.title));
+    names.append(el('small', stepOf(selected) + '  /  ' + copy.title), el('h1', copy.question));
+    apply.title = copy.triggerSummary;
     actions.append(apply, verify);
     title.append(names, actions);
-    intro.append(title, el('p', copy.businessBackground + (lang === 'en' ? ' ' : '') + copy.whatChanged));
+    const objection = el('p', undefined, 'ev-objection');
+    objection.append(el('strong', copy.objection), ' ' + copy.answer);
+    intro.append(
+      title,
+      el('p', copy.businessBackground + (lang === 'en' ? ' ' : '') + copy.whatChanged),
+      objection,
+    );
     if (error)
       intro.append(
         el(
@@ -320,11 +389,15 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       el(
         'small',
         revision
-          ? `${tr('修订', 'Revision')} ${revision} · ${active.length ? active.map((x) => packs[x].code).join(' + ') : 'v1.0'}`
+          ? `${tr('修订', 'Revision')} ${revision} · ${
+              active.length
+                ? tr('已启用 ', 'Enabled ') + storyOrder.filter((x) => active.includes(x)).map(stepOf).join(' + ')
+                : 'v1.0'
+            }`
           : tr('城市数据载入中…', 'Loading city data…'),
       ),
     );
-    body.append(intro, strip, diagram);
+    body.append(intro, strip, diagram, mappingTable(selected, lang, active));
     if (selected === RED && proof) {
       const test = el('div', undefined, 'ev-proof');
       proof.forEach((ok, i) => {

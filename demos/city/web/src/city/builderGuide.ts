@@ -32,8 +32,8 @@ export function stepGuide(step: number, active: boolean): Guide {
           'A map shows buildings and roads. To track people, cars and traffic lights, we need to link them to places.',
         ),
         how: tr(
-          '读取 GeoJSON 地图文件，把建筑、道路、路口、公园、湖泊和 364 棵行道树按位置连起来。',
-          'Read the GeoJSON map to link buildings, roads, junctions, parks, lakes and 364 street trees by location.',
+          '建筑、道路、路口和公园各是一类，因为它们承载的东西不同：医院有急救通道，路口有信号灯。位置读自 GeoJSON 地图，364 棵行道树也按位置连上。',
+          'Buildings, roads, junctions and parks are separate classes because each carries different things: the hospital has an ambulance route, a junction has signals. Locations come from the GeoJSON map, including 364 street trees.',
         ),
         unlocked: tr(
           '定位市立医院、梧桐路和湖滨公园，查出急救通道和沿路绿化的位置。',
@@ -49,8 +49,8 @@ export function stepGuide(step: number, active: boolean): Guide {
           'Why does traffic back up outside the hospital at rush hour? Compare red lights with office departure times.',
         ),
         how: tr(
-          '数据留在原库。用门禁和商户记录把员工、企业与店铺连到建筑，把信号配时记录连到路口。',
-          'Link access logs and shop records to people and businesses in each building, and signal timings to junctions. Data stays in place.',
+          '企业和商户是两类：一个按门禁算离场，一个按小票算消费，都落在建筑上。信号配时挂在路口。原始记录留在各自的库里。',
+          'Companies and shops are separate classes: one counts exits from badge logs, the other sales from receipts, and both sit in buildings. Signal timing hangs off junctions. Records stay in their own databases.',
         ),
         unlocked: tr(
           '哪些路口有至少 3 辆车在等红灯？星河科技现在谁在岗？这些问题都能跨库查询。',
@@ -70,8 +70,8 @@ export function stepGuide(step: number, active: boolean): Guide {
           'The temperature jumps to 27.6 °C or café visits surge. Did conditions change, or is a sensor off?',
         ),
         how: tr(
-          '把 MQTT 温湿度和客流读数连到道路与商户，再通过 API 接入气象站观测、公交和网约车行程。',
-          'Link MQTT temperature and footfall data to streets and shops. APIs add weather station readings, bus trips and ride bookings.',
+          '设备和读数分开建模，设备挂在道路和商户上，这样附近设备和气象站能互相对照。读数来自 MQTT，气象、公交和网约车行程来自接口。',
+          'Devices and their readings are modeled separately, and each device hangs off a road or shop, so nearby devices and the weather station can be compared. Readings arrive over MQTT; weather, bus and ride data come from APIs.',
         ),
         unlocked: tr(
           '对照气象站、附近设备和周边树木，判断 E05 是否出现读数漂移。此时可查证原因，调度在下一步。',
@@ -87,8 +87,8 @@ export function stepGuide(step: number, active: boolean): Guide {
           'Once the cause is clear, dispatchers and AI need the right playbook, the settings they can change and the safety limits.',
         ),
         how: tr(
-          '按时段把预案和市民工单连到事件、可能的根因和处置动作。每个动作都要检查权限和安全规则。',
-          'Link playbooks and public reports to incidents, time windows, likely causes and actions. Each action has permission and safety checks.',
+          '事件、根因和动作各是一类。动作上写明谁能做、改动哪里、什么时候必须拦住。预案和市民工单按时段连到事件。',
+          'Incidents, causes and actions are separate classes. Each action states who may run it, what it changes and when it must be blocked. Playbooks and public reports link to incidents by time.',
         ),
         unlocked: tr(
           '动态本体可追溯四类事件的根因。调绿灯、开急救通道、启泵排涝都先校验、由人确认，最近一次可一键撤回。',
@@ -100,12 +100,12 @@ export function stepGuide(step: number, active: boolean): Guide {
     case 5:
       return {
         why: tr(
-          '雨季要随时掌握涵洞积水深度。原先靠雨量和泵站状态估算，现在现场新装了水位计 FS-01。',
-          'During storms, crews estimate underpass flooding from rain and pump data. A new gauge, FS-01, can measure the depth directly.',
+          '需求会一项项来：车从哪来、急诊还有没有床、涵洞实测水深，还有红色预警下的规则。涵洞原先靠雨量估算，现场新装了水位计 FS-01。',
+          'New needs arrive one at a time: where traffic comes from, whether the ER has beds, the measured underpass depth and the rules during a red alert. The underpass depth was estimated from rain until gauge FS-01 was installed.',
         ),
         how: tr(
-          '在线启用 v1.1，接入 FS-01 的 MQTT 读数，把水位计连到排涝泵站，加入水深安全校验规则。',
-          'Activate v1.1 to register FS-01, connect its MQTT readings to the drainage pump and add safety checks for water depth.',
+          '每个需求只加它需要的概念、映射或规则，原有表不改。这里先接入 FS-01：水位计和读数分成两类，连到路段和泵站。四项需求都能在动态演进里逐个启用。',
+          'Each need adds only the concept, mapping or rule it requires; existing tables stay unchanged. Connect FS-01 here: the gauge and its readings are two classes linked to the road and pump. All four needs can be switched on in Live evolution.',
         ),
         unlocked: tr(
           '原有查询照常运行。接入后，「暴雨涵洞积水」诊断直接读取 FS-01 实时水位，结果标为「高置信度」。',
