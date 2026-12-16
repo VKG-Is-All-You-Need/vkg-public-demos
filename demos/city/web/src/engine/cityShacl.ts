@@ -1,3 +1,4 @@
+import { Parser } from 'n3';
 import {graphTurtle,type GraphEntity} from './graphWiki';
 /**
  * W3C SHACL RDF Turtle projection & guardrail evaluator for `demos/city`.
@@ -249,4 +250,40 @@ export async function validateCityTxShacl(
     failOnWarning: false,
   });
   return { report, dataTurtle, state };
+}
+
+export interface ShapeCheck {
+  shape: string;
+  focusNode: string | null;
+  status: 'pass' | 'fail' | 'unevaluated';
+}
+
+// The shipped node shapes all use sh:targetClass. SHACL reports only violations,
+// often on a property shape. Map these back to the parent and keep empty targets explicit.
+export function describeShapeChecks(
+  version: SemanticVersionId,
+  dataTurtle: string,
+  report: ShaclReport,
+): ShapeCheck[] {
+  const sh = 'http://www.w3.org/ns/shacl#';
+  const type = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+  const shapes = new Parser().parse(CITY_SEMANTIC_BUNDLES[version].shaclTurtle);
+  const types = new Parser().parse(dataTurtle).filter((q) => q.predicate.value === type);
+  const checks: ShapeCheck[] = [];
+  for (const row of shapes.filter((q) => q.predicate.value === type && q.object.value === sh + 'NodeShape')) {
+    const shape = row.subject.value;
+    const objects = (predicate: string) =>
+      shapes
+        .filter((q) => q.subject.value === shape && q.predicate.value === sh + predicate)
+        .map((q) => q.object.value);
+    const targets = objects('targetClass');
+    const sources = [shape, ...objects('property')];
+    const nodes = new Set(types.filter((q) => targets.includes(q.object.value)).map((q) => q.subject.value));
+    if (!nodes.size) checks.push({ shape, focusNode: null, status: 'unevaluated' });
+    for (const focusNode of nodes) {
+      const failed = report.results.some((r) => r.focusNode === focusNode && sources.includes(r.sourceShape));
+      checks.push({ shape, focusNode, status: failed ? 'fail' : 'pass' });
+    }
+  }
+  return checks;
 }

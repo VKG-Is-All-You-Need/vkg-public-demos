@@ -841,6 +841,13 @@ export function listToolsForEntity(className: string, activeVersion: SemanticVer
   );
 }
 
+// Local previews use the very same validators as invokeCityTool. No wire tool is added.
+export function validateActionArgs(id: ActionToolId, args: unknown) {
+  const tool = TOOL_MAP.get(id);
+  if (tool?.kind !== 'action') throw Error('Unknown action ' + id);
+  return tool.validateArgs(args);
+}
+
 export function getToolDescriptor(toolId: string): ToolDescriptor | null {
   const tool = TOOL_MAP.get(registryNames.get(toolId) ?? toolId as CityToolId);
   if (!tool) return null;

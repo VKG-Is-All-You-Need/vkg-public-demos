@@ -307,7 +307,7 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
     }
 
     for (const demo of demos) {
-      await page.locator(`a[href="./${demo.slug}/?lang=zh"]`).waitFor({ state: 'visible', timeout: 10_000 });
+      await page.locator(demo.slug === 'city' ? 'a[href="./city/?view=city&lang=zh#live-runtime"]' : `a[href="./${demo.slug}/?lang=zh"]`).waitFor({ state: 'visible', timeout: 10_000 });
     }
     const zhState = await page.evaluate(() => ({
       lang: document.documentElement.lang,
@@ -406,7 +406,7 @@ async function verifyPortal(browser, baseUrl, screenshotsDir) {
     }
     mon.stopNavigationCounter();
     for (const demo of demos) {
-      await page.locator(`a[href="./${demo.slug}/?lang=en"]`).waitFor({ state: 'visible', timeout: 10_000 });
+      await page.locator(demo.slug === 'city' ? 'a[href="./city/?view=city&lang=en#live-runtime"]' : `a[href="./${demo.slug}/?lang=en"]`).waitFor({ state: 'visible', timeout: 10_000 });
     }
     const enState = await page.evaluate(() => ({
       marker: window.__I18N_INPLACE_MARKER__,
@@ -1375,7 +1375,7 @@ async function verifyCityEntityLinks(browser, baseUrl, screenshotsDir) {
     }
   };
   try {
-    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.goto(baseUrl + 'city/?view=city&lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await page.locator('[data-city-stage]').scrollIntoViewIfNeeded();
     await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__?.ready,
       null, { timeout: 90_000 }));
@@ -1497,7 +1497,7 @@ async function verifyCityNature(browser, baseUrl, screenshotsDir) {
     }
   };
   try {
-    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.goto(baseUrl + 'city/?view=city&lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await stage();
     await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__?.ready,
       null, { timeout: 90_000 }));
@@ -1622,7 +1622,7 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
       status: records[0]?.status, hash: records[0]?.entryHash };
   });
   try {
-    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.goto(baseUrl + 'city/?view=city&lang=zh', { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await stage();
     await mon.raceBoot(page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__?.ready,
       null, { timeout: 60_000 }));
@@ -1787,9 +1787,330 @@ async function verifyCityAgent(browser, baseUrl, screenshotsDir) {
   }
 }
 
+async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(90000);
+  const mon = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
+  const url = baseUrl + 'city/';
+  const click = (selector) => page.locator(selector).first().click();
+  const wait = (selector) => page.locator(selector).first().waitFor();
+  const check = (ok, what) => {
+    if (!ok) throw Error('City showcase: ' + what);
+  };
+  const shot = async (name) => {
+    if (!screenshotsDir) return;
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(400);
+    await saveScreenshot(page, screenshotsDir, name + '.png');
+  };
+  const fit = async () =>
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'page overflow');
+  const go = async (id) => {
+    await page.locator('#' + id).evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await page.waitForTimeout(350);
+    await fit();
+  };
+  const frames = () => page.evaluate(() => window.__CITY_DEBUG__.getFrameCount());
+  const resume = async () =>
+    page.waitForFunction((n) => window.__CITY_DEBUG__.getFrameCount() > n, await frames());
+  const audit = () => page.evaluate(async () => (await window.__CITY_DEBUG__.getAuditChain()).records.length);
+  const freeze = async () => {
+    await page.waitForTimeout(450);
+    const read = () =>
+      page.evaluate(() => {
+        const api = window.__CITY_DEBUG__;
+        return JSON.stringify([
+          api.getFrameCount(),
+          api.getActiveState().t,
+          api.getCameraPose(),
+          api.getSoloLayer(),
+        ]);
+      });
+    const prev = await read();
+    await page.waitForTimeout(750);
+    check((await read()) === prev, 'frames, clock or camera changed while hidden');
+  };
+  const checkRoute = async (view) => {
+    await page.waitForFunction((v) => window.__CITY_DEBUG__?.getActiveState().view === v, view);
+    await page.evaluate(() => document.fonts.ready);
+    const offset = await page.evaluate(
+      () =>
+        document.querySelector('#live-runtime').getBoundingClientRect().top -
+        document.querySelector('.city-topbar').getBoundingClientRect().bottom,
+    );
+    check(Math.abs(offset) <= 2, view + ' route offset ' + offset);
+    await fit();
+  };
+  const camera = () =>
+    page.evaluate(() => {
+      const { position, target } = window.__CITY_DEBUG__.getCameraPose();
+      return Math.hypot(...position.map((x, i) => x - target[i]));
+    });
+  const canvasPoint = () =>
+    page.evaluate(() => {
+      const canvas = document.querySelector('[data-city-viewport] canvas');
+      const r = canvas.getBoundingClientRect();
+      for (const y of [0.58, 0.7, 0.45, 0.35])
+        for (const x of [0.5, 0.4, 0.6]) {
+          const point = { x: r.left + r.width * x, y: r.top + r.height * y };
+          if (document.elementFromPoint(point.x, point.y) === canvas) return point;
+        }
+      throw Error('No uncovered canvas point');
+    });
+  const wheel = async (mode) => {
+    const { x, y } = await canvasPoint();
+    await page.mouse.move(x, y);
+    const start = await page.evaluate(() => scrollY);
+    const before = await camera();
+    if (mode === 'Alt') await page.keyboard.down('Alt');
+    await page.mouse.wheel(0, mode === 'scroll' ? -260 : -80);
+    if (mode === 'Alt') await page.keyboard.up('Alt');
+    if (mode === 'scroll') {
+      await page.waitForFunction((y) => scrollY < y, start);
+      check(Math.abs((await camera()) - before) < 0.1, 'plain wheel zoomed');
+    } else {
+      await page.waitForFunction((b) => {
+        const { position, target } = window.__CITY_DEBUG__.getCameraPose();
+        return Math.abs(Math.hypot(...position.map((x, i) => x - target[i])) - b) > 1;
+      }, before);
+      check((await page.evaluate(() => scrollY)) === start, mode + ' wheel scrolled');
+    }
+  };
+  const bounds = async (selector) => {
+    const ok = await page.locator(selector).evaluate((card) => {
+      const box = card.getBoundingClientRect(),
+        stage = card.closest('.city-stage').getBoundingClientRect();
+      return (
+        box.left >= stage.left &&
+        box.right <= stage.right &&
+        box.top >= stage.top &&
+        box.bottom <= stage.bottom
+      );
+    });
+    check(ok, selector + ' escaped stage');
+  };
+  const drag = async (selector, handle) => {
+    const r = await page
+      .locator(selector + ' ' + handle)
+      .first()
+      .boundingBox();
+    check(r, selector + ' drag grip');
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(2, 2, { steps: 3 });
+    await page.mouse.up();
+    await page.locator(selector + '.is-dragged').waitFor({ timeout: 5000 });
+    await bounds(selector);
+  };
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await wait('#concept-overview h1');
+    await page.waitForTimeout(2700);
+    check(
+      await page.evaluate(
+        () =>
+          scrollY === 0 &&
+          document.documentElement.dataset.theme === 'light' &&
+          !window.__CITY_DEBUG__.dbReady &&
+          !document.querySelector('canvas'),
+      ),
+      'lazy landing',
+    );
+    await fit();
+    await shot('01-concept-hero-vkg-vs-dynamic-1440-zh');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await go('concept-semantics');
+    await shot('02-concept-metamodel-m2-m1-m0-1280-zh');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await go('concept-kinetics');
+    await wait('[data-outcome=pass]');
+    await shot('03-concept-action-sandbox-pass-and-block-1440-zh');
+    await click('[data-role=Viewer]');
+    await wait('[data-outcome=viewer]');
+    await click('[data-role=Ops]');
+    await click('[data-green="5"]');
+    await wait('[data-outcome=block]');
+    await click('[data-book=guardrail_block_hospital]');
+    await wait('[data-outcome=block]');
+    check(
+      (await page.locator('[data-result]').innerText()).includes('HospitalLifelineAccessShape'),
+      'hospital constraint',
+    );
+    await click('[data-spec=rdf]');
+    check((await page.locator('.spec pre').innerText()).includes('act:ActionType'), 'RDF');
+    await click('[data-spec=yaml]');
+    await click('[data-book=hospital_signal_opt]');
+    await click('[data-green="37"]');
+    await wait('[data-outcome=pass]');
+    await go('concept-three-graphs');
+    check(
+      (await audit()) === 0 && (await page.locator('canvas').count()) === 0,
+      'preview wrote audit or created scene',
+    );
+    await shot('04-concept-three-graphs-cta-1440-zh');
+    await go('concept-kinetics');
+    await click('[data-theme-toggle]');
+    await click('.city-topbar [data-lang-toggle]');
+    await wait('[data-outcome=pass]');
+    assertNoCjk('City English concept', await page.locator('#concept-design').innerText());
+    await shot('06-concept-dark-en-1440');
+    console.log('[verify-browser] City concept and previews passed');
+    await page.goto(url + '?view=builder&lang=zh#concept-overview');
+    await wait('#concept-design');
+    check(
+      await page.evaluate(() => scrollY === 0 && document.documentElement.dataset.theme === 'dark'),
+      'hash priority or theme memory',
+    );
+    await click('[data-theme-toggle]');
+    await page.goto(url + '?view=builder');
+    await checkRoute('builder');
+    await wait('.ob-detail[data-entity="building:10"]');
+    check((await page.locator('canvas').count()) === 0, '3D in Builder');
+    await page.goto(url + '?view=layers');
+    await checkRoute('layers');
+    // Let the cold route finish its scene and database fetches before navigating away.
+    await page.waitForFunction(() => window.__CITY_DEBUG__.dbReady && window.__CITY_DEBUG__.getFrameCount() > 0);
+    await page.goto(url + '?view=city#live-runtime');
+    await checkRoute('city');
+    await page.waitForFunction(
+      () => window.__CITY_DEBUG__.dbReady && window.__CITY_DEBUG__.getFrameCount() > 4,
+    );
+    await page.evaluate(() => {
+      window.__demoApi = window.__CITY_DEBUG__;
+    });
+    await click('.city-topbar [data-lang-toggle]');
+    check(
+      await page.evaluate(
+        () =>
+          location.hash === '#live-runtime' &&
+          location.search.includes('view=city') &&
+          location.search.includes('lang=en') &&
+          window.__CITY_DEBUG__ === window.__demoApi,
+      ),
+      'locale URL or reload',
+    );
+    await click('.city-topbar [data-lang-toggle]');
+    await go('live-runtime');
+    await wait('[data-tour]:visible');
+    await drag('[data-tour]', '.tour-drag-grip');
+    await page.evaluate(() => window.__CITY_DEBUG__.endTour());
+    await go('live-runtime');
+    await shot('05-live-runtime-below-1440-zh');
+    await page.evaluate(() => window.__CITY_DEBUG__.setPlaying(true));
+    await go('concept-overview');
+    await freeze();
+    await go('live-runtime');
+    await resume();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await freeze();
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await resume();
+    console.log('[verify-browser] City routes and visibility passed');
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 800],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await go('live-runtime');
+      await wheel('scroll');
+      await go('live-runtime');
+      await wheel('Alt');
+      if (width === 390) {
+        check(
+          (await page
+            .locator('[data-city-viewport] canvas')
+            .evaluate((c) => getComputedStyle(c).touchAction)) === 'pan-y',
+          'touch-action',
+        );
+        const cdp = await context.newCDPSession(page);
+        const { x, y } = await canvasPoint();
+        const start = await page.evaluate(() => scrollY);
+        for (const [type, dy] of [
+          ['touchStart', 0],
+          ['touchMove', -42],
+          ['touchMove', -102],
+          ['touchEnd', 0],
+        ])
+          await cdp.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }],
+          });
+        await page.waitForFunction((y) => scrollY > y, start);
+        await cdp.detach();
+      }
+      console.log('[verify-browser] canvas wheel/touch passed', width);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await go('live-runtime');
+    await click('.city-topbar [data-copilot-launch]');
+    await drag('[data-copilot]', '.cp-title');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await go('live-runtime');
+    await bounds('[data-copilot]');
+    console.log('[verify-browser] Copilot drag and resize passed');
+    await click('[data-chat-close]');
+    await click('[data-city-fullscreen]');
+    await wait('.city-stage.is-fullscreen');
+    await page.waitForTimeout(800);
+    await wheel('fullscreen');
+    await click('[data-city-fullscreen]');
+    await wait('.city-stage:not(.is-fullscreen)');
+    console.log('[verify-browser] fullscreen zoom passed');
+    await go('live-runtime');
+    await page.evaluate(() => window.__CITY_DEBUG__.openWiki('building:10'));
+    await wait('[data-city-card]:visible');
+    await drag('[data-city-card]', '.card-drag-grip');
+    console.log('[verify-browser] Wiki drag passed');
+    await click('[data-card-close]');
+    await click('[data-workbench-tab=rca]');
+    await click('.rca [data-rca-playbook=hospital_signal_opt]');
+    await click('[data-proposal-approve]');
+    await wait('[data-result-undo]');
+    check((await audit()) === 1, 'audit after commit');
+    console.log('[verify-browser] RCA and commit passed');
+    await go('concept-three-graphs');
+    await page.waitForFunction(() => document.querySelector('[data-count=E]').textContent.startsWith('1 '));
+    await go('live-runtime');
+    await page.evaluate(() => window.__CITY_DEBUG__.evolveToV11());
+    await click('[data-city-view=layers]');
+    for (const n of [1, 2, 3, 4]) {
+      await click('[data-solo-layer="' + n + '"]');
+      await wait(['', '[data-adapter]', '.sl-sql', '.sl-body .ob-map svg', '.sl-actions'][n]);
+      const frame = await frames();
+      await page.waitForTimeout(400);
+      check(frame === (await frames()), 'L' + n + ' not paused');
+      if (n === 3) {
+        await click('[data-scope=all]');
+        await wait('[data-node="class:FloodSensor"]');
+      }
+    }
+    await click('[data-city-view=builder]');
+    await click('[data-step="5"]');
+    await wait('.ob-detail[data-entity="flood_sensor:FS-01"]');
+    await freeze();
+    await click('[data-city-view=city]');
+    await resume();
+    mon.assertClean('city showcase');
+    console.log(
+      '[verify-browser] City drag, fullscreen, RCA, audit refresh, v1.1, layers and Builder passed',
+    );
+  } finally {
+    await context.close();
+  }
+}
+
 async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   const expectedOrigin = new URL(baseUrl).origin;
-  const demoUrl = `${baseUrl}city/`;
+  const demoUrl = `${baseUrl}city/?view=city`;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const mon = attachPageMonitors(page, expectedOrigin, { failOnAssetError: true });
@@ -2344,7 +2665,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
   const deepPage = await deepCtx.newPage();
   const deepMon = attachPageMonitors(deepPage, expectedOrigin, { failOnAssetError: true });
   try {
-    await deepPage.goto(`${demoUrl}?lang=en`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await deepPage.goto(`${demoUrl}&lang=en`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await deepPage.waitForFunction(
       () => window.__CITY_DEBUG__?.ready === true && window.__CITY_DEBUG__?.dbReady === true,
       null,
@@ -2462,7 +2783,7 @@ async function verifyCityMarkdown(browser, baseUrl, screenshotsDir) {
     await saveScreenshot(page,screenshotsDir,name,1200);
   };
   try {
-    await page.goto(baseUrl+'city/?lang=zh',{waitUntil:'domcontentloaded',timeout:60000});
+    await page.goto(baseUrl+'city/?view=city&lang=zh',{waitUntil:'domcontentloaded',timeout:60000});
     await page.locator('[data-city-stage]').scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__.ready,null,{timeout:90000});
     await page.evaluate(()=>{
@@ -2739,7 +3060,7 @@ async function verifyCityByokIsolated(browser, baseUrl, screenshotsDir) {
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   try {
-    const targetUrl = `${baseUrl}city/?lang=zh`;
+    const targetUrl = `${baseUrl}city/?view=city&lang=zh`;
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     if (byokTransientErr) throw byokTransientErr;
     await Promise.race([
@@ -3007,7 +3328,7 @@ async function verifyCityCopilotModes(browser, baseUrl, screenshotsDir) {
     await route.fulfill({ headers, json: { choices: [{ message: { content } }] } });
   });
   try {
-    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.goto(baseUrl + 'city/?view=city&lang=zh', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page
       .locator('[data-city-stage]')
       .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -3193,7 +3514,7 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
     );
   };
   try {
-    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.goto(baseUrl + 'city/?view=city&lang=zh', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await center();
     await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__.ready, null, {
       timeout: 90000,
@@ -3569,6 +3890,16 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-showcase-only') || process.argv.includes('--city-baseline-only')) {
+      const browser = await launchBrowser();
+      try {
+        const verify = process.argv.includes('--city-showcase-only') ? verifyCityShowcase : verifyCityDemo;
+        await verify(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-builder-only')) {
       const browser = await launchBrowser();
       try {
@@ -3665,6 +3996,7 @@ async function main() {
     await runWithNetworkRetry('city', async () => {
       const browser = await launchBrowser();
       try {
+        await verifyCityShowcase(browser, baseUrl, screenshotsDir);
         await verifyCityDemo(browser, baseUrl, screenshotsDir);
         await verifyCityRca(browser, baseUrl, screenshotsDir);
         await verifyCityEntityLinks(browser, baseUrl, screenshotsDir);

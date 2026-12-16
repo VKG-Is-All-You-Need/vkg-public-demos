@@ -226,7 +226,12 @@ function focusFor(queryId: CityQueryId, row: ResultRow): FocusTarget | null {
   }
 }
 
-export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView='city'): void {
+export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageView,
+  startDbBoot: () => Promise<CityEngine | null>) {
+  let intersecting = false;
+  let stageInViewport = false;
+  const visible = () => intersecting && !document.hidden;
+
   const stage = root.querySelector<HTMLElement>('[data-city-stage]')!;
   const viewport = root.querySelector<HTMLElement>('[data-city-viewport]')!;
   const pinLayer = root.querySelector<HTMLElement>('[data-city-pins]')!;
@@ -268,6 +273,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     handleSelector: '[data-card-drag-handle]',
     allowBodyMouseDrag: true,
     margin: DEFAULT_TOUR_CARD_MARGIN,
+    signal,
+  });
+
+  const copilotDrag = attachFloatingCardDrag({
+    card: root.querySelector<HTMLElement>('[data-copilot]')!,
+    getContainer: () => stage,
+    getBottomObstacle: () => timeline,
+    handleSelector: '.cp-title',
     signal,
   });
 
@@ -1074,15 +1087,18 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     playButton.setAttribute('aria-label', playing ? tr('暂停', 'Pause') : tr('播放', 'Play'));
   };
 
+  const syncPlayback = () => {
+    cancelAnimationFrame(frame);
+    lastFrame = 0;
+    if (playing && visible()) frame = requestAnimationFrame(tick);
+  };
   const setPlaying = (value: boolean) => {
     if (value && t >= endOfDay(DAY_COUNT - 1)) t = startOfDay(0);
     playing = value && view!=='builder';
     playButton.setAttribute('aria-pressed', String(playing));
     syncPlayButtonLabel();
-    cancelAnimationFrame(frame);
-    lastFrame = 0;
-    if (playing) frame = requestAnimationFrame(tick);
-    else requestSnapshot(false);
+    syncPlayback();
+    if (!playing) requestSnapshot(false);
     syncTime();
   };
 
@@ -1774,6 +1790,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
   const builder = createBuilder(
     root.querySelector('[data-builder]')!,
     {
+      visible,
       engine: () => engine,
       context: () => ({ simTime: t, sources: activeSourcesSet, detail }),
       async evolve() {
@@ -1826,7 +1843,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
 
   const syncInspector = () => {
     stage.dataset.solo = String(solo ?? '');
-    scene?.setPaused(view === 'builder' || !!solo);
+    scene?.setPaused(!visible() || view === 'builder' || !!solo);
     inspector.update(solo);
   };
   const setView = (next: PageView) => {
@@ -1855,11 +1872,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     if (previous === 'builder') {
       builder.hide();
       scene?.setInsets(insets());
-      if (!scene) void loadScene();
       root.scrollIntoView({ block: 'start' });
       setPlaying(resumePlaying);
       requestSnapshot(false);
     }
+    if (!scene) void loadScene();
     scene?.setView(view);
     if (view === 'layers') {
       dismissHint();
@@ -1872,7 +1889,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     setView('layers');
     solo = id;
     syncInspector();
-    if (!id) scene?.resetView();
+    if (!id) {
+      if (scene) scene.resetView();
+      else void loadScene();
+    }
     else startDbBoot();
     syncViewButton();
   };
@@ -2264,6 +2284,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
         scene?.resetView();
         cardDrag.reclamp();
         tourDrag.reclamp();
+        copilotDrag.reclamp();
       }),
     );
   };
@@ -2424,20 +2445,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     },
   };
 
-  // Boot PGlite asynchronously right after 3D first paint so first frame renders immediately
-  let dbBootStarted = false;
-  let dbFallbackTimer = 0;
-  const startDbBoot = () => {
-    if (dbBootStarted || signal.aborted) return;
-    dbBootStarted = true;
-    window.clearTimeout(dbFallbackTimer);
-    void bootDatabase();
-  };
-
   const bootDatabase = async () => {
     try {
       const { createCityEngine } = await import('../engine/cityEngine');
-      if (signal.aborted) return;
+      if (signal.aborted) return null;
       const created = createCityEngine({
         activeSources: () => activeSourcesSet,
         onProgress: (st) => {
@@ -2448,7 +2459,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
       await created.init();
       if (signal.aborted) {
         await created.close();
-        return;
+        return null;
       }
       engine = created;
       if (view === 'builder') builder.show();
@@ -2456,18 +2467,20 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
       syncAgentControls();
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.dbReady = true;
       await syncVersionUi();
-      requestSnapshot(false);
+      if (visible()) requestSnapshot(false);
+      return engine;
     } catch (err) {
       console.error('[city] PGlite boot failed:', err);
       dbBootFailed = true;
       syncAgentControls();
       syncDbStatusPill();
+      return null;
     }
   };
 
   // Lazy load 3D scene immediately on stage intersection
   const loadScene = async () => {
-    if (sceneLoading || scene || view === 'builder') return;
+    if (!visible() || !stageInViewport || sceneLoading || scene || view === 'builder' || solo) return;
     sceneLoading = true;
     if (!webglAvailable()) {
       stage.classList.add('is-fallback');
@@ -2480,7 +2493,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
     syncSceneStatus();
     try {
       const { createCityScene } = await import('./scene');
-      if (signal.aborted) return;
+      if (signal.aborted || !visible() || !stageInViewport || (view as PageView) === 'builder' || solo) {
+        sceneLoading = false;
+        return;
+      }
       scene = await createCityScene(
         viewport,
         pinLayer,
@@ -2496,7 +2512,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
       if (current === 'builder') scene.setPaused(true);
       else scene.setView(current);
       scene.resetView();
-      if (solo) scene.setPaused(true);
+      if (!visible() || solo) scene.setPaused(true);
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       if (rcaResult && view === 'city') scene.showRca(rcaResult);
@@ -2504,7 +2520,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
       if (actionVisible() && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.status);
       requestSnapshot(!activeProposal);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
-      requestAnimationFrame(() => startDbBoot());
       if (hasBuilt || initial === 'layers') {
         if (selection && !semanticKey.test(selectionToEntityKey(selection))) scene.focus(selection);
         return;
@@ -2688,21 +2703,52 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
   });
   signal.addEventListener('abort', unsubscribeLocale, { once: true });
 
-  dbFallbackTimer = window.setTimeout(startDbBoot, 2500);
-
-  const loader = new IntersectionObserver(
-    ([entry]) => {
-      if (!entry.isIntersecting) return;
-      loader.disconnect();
+  // Stage.shouldRender still gates the GPU on canvas intersection and visibility.
+  // The larger runtime boundary also stops simulation time and periodic SQL work.
+  const syncVisibility = () => {
+    syncPlayback();
+    scene?.setPaused(!visible() || view === 'builder' || !!solo);
+    if (!visible()) return;
+    void startDbBoot();
+    if (view === 'builder') builder.show();
+    else {
       void loadScene();
-    },
-    { rootMargin: '200px' },
-  );
-  if(initial==='builder'){startDbBoot();builder.show();}else loader.observe(stage);
+      if (engine) requestSnapshot(false);
+    }
+    cardDrag.reclamp();
+    tourDrag.reclamp();
+    copilotDrag.reclamp();
+  };
+  document.addEventListener('visibilitychange', syncVisibility, { signal });
+  const loader = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.target === stage) stageInViewport = entry.isIntersecting;
+      else intersecting = entry.isIntersecting;
+    }
+    syncVisibility();
+  });
+  loader.observe(stage);
+  if (initial === 'builder') builder.show();
+  loader.observe(root.closest('#live-runtime')!);
+
+  const zoomHint = viewport.querySelector<HTMLElement>('[data-wheel-hint]')!;
+  let hintTimer = 0;
+  viewport.addEventListener('wheel', (event) => {
+    if (!(event.target instanceof HTMLCanvasElement)) return;
+    if (nativeFullscreen() || pseudoFullscreen || event.ctrlKey || event.metaKey || event.altKey) {
+      zoomHint.hidden = true;
+      return;
+    }
+    // OrbitControls calls preventDefault. Bypass its handler but preserve page scrolling.
+    event.stopPropagation();
+    zoomHint.hidden = false;
+    window.clearTimeout(hintTimer);
+    hintTimer = window.setTimeout(() => { zoomHint.hidden = true; }, 1500);
+  }, { capture: true, passive: true, signal });
 
   signal.addEventListener('abort', () => {
     cancelAnimationFrame(frame);
-    window.clearTimeout(dbFallbackTimer);
+    window.clearTimeout(hintTimer);
     if (nativeFullscreen()) void (doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
     document.documentElement.classList.remove('geo-locked');
     loader.disconnect();
@@ -2717,4 +2763,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView
   root.setAttribute('data-ready', '');
   syncViewButton();
   showQuery(activeQueryId);
+  return {
+    bootDatabase,
+    navigate(next: PageView | 'agent') {
+      setView(next === 'agent' ? 'city' : next);
+      if (next === 'agent') switchWorkbenchTab('agent');
+    },
+  };
 }

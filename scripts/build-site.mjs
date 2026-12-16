@@ -360,7 +360,7 @@ function renderPortalHtml(demos) {
             <div class="chip-row chip-row-engines">${enginesHtml}</div>
           </div>
           <div class="card-actions">
-            <a class="btn-launch" href="./${escapeHtml(demo.slug)}/?lang=zh">
+            <a class="btn-launch" href="${demo.slug==='city'?'./city/?view=city&amp;lang=zh#live-runtime':'./'+escapeHtml(demo.slug)+'/?lang=zh'}">
               <span class="btn-launch-label">${escapeHtml(zhCopy.launchDemo)}</span>
               <span aria-hidden="true">→</span>
             </a>
@@ -1242,7 +1242,7 @@ ${archHtml}
           renderChips(card.querySelector('.chip-row-tags'), locData.tags, 'chip chip-tag');
           renderChips(card.querySelector('.chip-row-engines'), locData.engines, 'chip chip-engine');
           if (launchLabel) launchLabel.textContent = copy.launchDemo;
-          if (launchLink) launchLink.setAttribute('href', buildDemoHref(demo.slug, locale));
+          if (launchLink) launchLink.setAttribute('href', demo.slug === 'city' ? withLocale('./city/?view=city#live-runtime', locale) : buildDemoHref(demo.slug, locale));
           if (sourceLink) sourceLink.textContent = copy.docsOntology;
         }
 

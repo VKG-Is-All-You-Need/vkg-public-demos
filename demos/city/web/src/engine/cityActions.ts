@@ -17,7 +17,8 @@ import type { ShaclReport } from 'vkg-browser-runtime/shaclRuntime';
 import { formatClosureReason, formatShaclViolation } from '../i18n/domain';
 import { DAY, dayOf, formatTime } from '../lib/city/time';
 import { appendProvRecordInTx, insertEntityNoteInTx, listProvRecords, nextCityId, type CityProvRecord } from './cityProv';
-import { validateCityTxShacl } from './cityShacl';
+import { validateActionArgs } from './toolRegistry';
+import { describeShapeChecks, validateCityTxShacl, type ShapeCheck } from './cityShacl';
 import { CITY_SEMANTIC_BUNDLES, type SemanticVersionId } from './semanticBundles';
 
 export type ActionToolId =
@@ -446,79 +447,65 @@ async function applyActionMutationInTx(
   }
 }
 
+interface CandidateInput {
+  toolId: ActionToolId;
+  args: Record<string, unknown>;
+  simTime: number;
+}
+
+export type ActionPreview = {
+  stateRevision: number;
+  semanticVersion: SemanticVersionId;
+  checks: ShapeCheck[];
+} & (
+  | { authorized: false; conforms: false; shaclReport: null }
+  | ({ authorized: true } & Omit<ActionProposal, 'proposalId' | 'createdAt' | 'status'>)
+);
+
 export function createCityActionEngine(pg: PgRuntime) {
   const proposalsById = new Map<string, ActionProposal>();
   let undo: { id: string; revision: number; version: SemanticVersionId; restore: RestoreBatch[];
     auditId: string; simTime: number; mutation: MutationPlanOutput } | null = null;
 
-  async function proposeAction(input: {
-    toolId: ActionToolId;
-    args: Record<string, unknown>;
-    simTime: number;
-  }): Promise<ActionProposal> {
-    return pg.runExclusive(async () => {
-      const { activeVersion, stateRevision } = await readActiveMeta(pg);
-      const allowedTools = new Set<string>(CITY_SEMANTIC_BUNDLES[activeVersion].allowedToolIds);
-      if (!allowedTools.has(input.toolId)) {
-        throw new Error(
-          `Tool "${input.toolId}" is gated out under active semantic version ${activeVersion}.`,
-        );
-      }
+  // Caller owns the exclusive lock through dry run and (only for real proposals) persistence.
+  async function dryRun(input: CandidateInput, role: 'Ops' | 'Viewer'): Promise<ActionPreview> {
+    const { activeVersion: semanticVersion, stateRevision } = await readActiveMeta(pg);
+    const meta = { semanticVersion, stateRevision };
+    if (role !== 'Ops') {
+      return { ...meta, authorized: false, conforms: false, shaclReport: null, checks: [] };
+    }
+    const { toolId } = input;
+    if (!CITY_SEMANTIC_BUNDLES[semanticVersion].allowedToolIds.includes(toolId))
+      throw Error(`Tool "${toolId}" is gated out under active semantic version ${semanticVersion}.`);
+    const args = validateActionArgs(toolId, input.args);
+    const simTime = Math.round(input.simTime);
+    return pg.runTransaction<ActionPreview>(async (tx) => {
+      const { candidateCorridorIds, ...mutation } =
+        await applyActionMutationInTx(tx, toolId, args, simTime, semanticVersion);
+      const { report, dataTurtle } = await validateCityTxShacl(tx, semanticVersion, candidateCorridorIds);
+      await tx.rollback();
+      return {
+        ...meta, ...mutation, authorized: true, toolId, args, simTime,
+        canonicalArgsJson: canonicalizeJson(args),
+        conforms: report.conforms && !report.blocked,
+        shaclReport: report,
+        checks: describeShapeChecks(semanticVersion, dataTurtle, report),
+      };
+    }, { useLock: false });
+  }
 
-      const canonicalArgsJson = canonicalizeJson(input.args);
+  function previewAction(input: CandidateInput & { role: 'Ops' | 'Viewer' }) {
+    return pg.runExclusive(() => dryRun(input, input.role));
+  }
+
+  async function proposeAction(input: CandidateInput): Promise<ActionProposal> {
+    return pg.runExclusive(async () => {
+      const result = await dryRun(input, 'Ops');
+      if (!result.authorized) throw Error('Unauthorized');
+      const { authorized, checks, ...candidate } = result;
       const proposalId = nextCityId('PROP');
       const createdAt = new Date().toISOString();
-
-      let mutation!: MutationPlanOutput;
-      let shaclReport!: ShaclReport;
-
-      await pg.runTransaction(
-        async (tx) => {
-          mutation = await applyActionMutationInTx(
-            tx,
-            input.toolId,
-            input.args,
-            input.simTime,
-            activeVersion,
-          );
-          const shaclRes = await validateCityTxShacl(
-            tx,
-            activeVersion,
-            mutation.candidateCorridorIds,
-          );
-          shaclReport = shaclRes.report;
-          // Phase 1 dry-run ALWAYS rolls back so live database remains 100% untouched.
-          await tx.rollback();
-        },
-        { useLock: false },
-      );
-
-      const conforms = shaclReport.conforms && !shaclReport.blocked;
-      const proposal: ActionProposal = {
-        proposalId,
-        toolId: input.toolId,
-        args: input.args,
-        canonicalArgsJson,
-        simTime: Math.round(input.simTime),
-        semanticVersion: activeVersion,
-        stateRevision,
-        status: 'pending',
-        conforms,
-        shaclReport,
-        beforeState: mutation.beforeState,
-        afterState: mutation.afterState,
-        impactedEntities: mutation.impactedEntities,
-        targetEntity: mutation.targetEntity,
-        executedSql: mutation.executedSql,
-        titleZh: mutation.titleZh,
-        titleEn: mutation.titleEn,
-        summaryZh: mutation.summaryZh,
-        summaryEn: mutation.summaryEn,
-        deltaSummaryZh: mutation.deltaSummaryZh,
-        deltaSummaryEn: mutation.deltaSummaryEn,
-        visualEffect: mutation.visualEffect,
-        createdAt,
-      };
+      const proposal: ActionProposal = { ...candidate, proposalId, createdAt, status: 'pending' };
 
       await pg.query(
         `INSERT INTO ops.action_proposals (
@@ -770,6 +757,7 @@ export function createCityActionEngine(pg: PgRuntime) {
   }
 
   return {
+    previewAction,
     proposeAction,
     executeProposal,
     async undoProposal(proposalId: string): Promise<ActionExecutionResult> {

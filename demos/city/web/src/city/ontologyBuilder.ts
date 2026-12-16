@@ -30,6 +30,7 @@ export async function showSample(
   }
 }
 interface Host {
+  visible: () => boolean;
   engine: () => CityEngine | null;
   context: () => { simTime: number; sources: ReadonlySet<SourceId>; detail: boolean };
   evolve: () => Promise<unknown>;
@@ -256,7 +257,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
     if (!watch)
       watch = window.setInterval(async () => {
         const engine = host.engine();
-        if (!engine || !watch || busy) return;
+        if (!host.visible() || !engine || !watch || busy) return;
         try {
           const stamp = await engine.graphRevision();
           if (watch && stamp !== revision && !busy) await refresh();
@@ -353,7 +354,7 @@ export function createBuilder(el: HTMLElement, host: Host, signal: AbortSignal) 
           if (timer) stop();
           else {
             if (step === 5) advance(1);
-            timer = window.setInterval(() => advance(step + 1), 3800);
+            timer = window.setInterval(() => host.visible() && advance(step + 1), 3800);
           }
           draw();
           break;

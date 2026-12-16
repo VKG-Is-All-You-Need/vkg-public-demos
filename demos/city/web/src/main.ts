@@ -8,6 +8,8 @@ import './styles/city.css';
 import './styles/copilot.css';
 import './styles/builder.css';
 import './styles/soloLayer.css';
+import './styles/concept.css';
+import type { CityEngine } from './engine/cityEngine';
 
 import {
   getCommonString,
@@ -24,9 +26,10 @@ async function bootstrap(): Promise<void> {
   const initialLocale = initLocale();
   syncDocumentLocale(initialLocale, { title: tCity(initialLocale, 'page.documentTitle') });
 
-  const [{ applyPageChromeLocale, renderCityPage }, { initCity }] = await Promise.all([
+  const [{ applyPageChromeLocale, renderCityPage }, { initCity }, { mountConcept }] = await Promise.all([
     import('./appTemplate'),
     import('./city/controller'),
+    import('./city/conceptShowcase'),
   ]);
 
   const app = document.getElementById('app')!;
@@ -78,11 +81,20 @@ async function bootstrap(): Promise<void> {
   });
   signal.addEventListener('abort', unsubscribeLocale, { once: true });
 
-  const cityRoot = app.querySelector<HTMLElement>('[data-city]');
-  if (cityRoot) {
-    const view=new URLSearchParams(location.search).get('view');
-    initCity(cityRoot, signal,view==='builder'||view==='layers'?view:'city');
-  }
+  const view = new URLSearchParams(location.search).get('view');
+  const initial = view === 'builder' || view === 'layers' ? view : 'city';
+  let boot: Promise<CityEngine | null> | undefined;
+  const startDbBoot = (): Promise<CityEngine | null> => (boot ??= runtime.bootDatabase());
+  const runtime = initCity(app.querySelector<HTMLElement>('[data-city]')!, signal, initial, startDbBoot);
+  mountConcept(app, signal, startDbBoot, runtime.navigate);
+
+  const hash = location.hash.slice(1);
+  const target = hash.startsWith('concept-')
+    ? hash
+    : hash === 'live-runtime' || view === 'city' || view === 'layers' || view === 'builder'
+      ? 'live-runtime'
+      : '';
+  if (target) document.getElementById(target)?.scrollIntoView({ block: 'start' });
 
   window.addEventListener('pagehide', () => controller.abort(), { once: true });
 }

@@ -577,6 +577,11 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     vi.stubGlobal('fetch',vi.fn(async (_url, init) => {
       const body = JSON.parse(init.body);
       expect(body.messages[1]).toMatchObject({role:'user',content:'Earlier question'});
+      const historyBytes = new TextEncoder().encode(JSON.stringify(body.messages.slice(1, 3)));
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', historyBytes));
+      expect(Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')).toBe(
+        '5e4f9ed036f7115d95150c155dc2cae2f7f38d7217e5bf608ca13733e30bac37',
+      );
       const message = ++n === 1 ? {tool_calls:[{id:'a',function:{name:'query_city_sql', arguments:'{"sql":"SELECT id FROM gis.roads"}'}}]}
         : {content:'Done'};
       return Response.json({choices:[{message}]});

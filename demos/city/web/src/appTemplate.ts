@@ -1,3 +1,4 @@
+import { renderConcept, renderNavigation, runtimeTitle, wheelHint } from './city/conceptShowcase';
 import {sourceCatalog} from './lib/city/sourceCatalog';
 import { escapeHtml } from 'vkg-3d-layers/html';
 import {
@@ -147,9 +148,6 @@ export function renderCityPage(lang: Locale): string {
   const initial = first.run({ t: first.suggest, sources: new Set(ALL_SOURCES), detail: true });
   const initialDay = dayOf(first.suggest);
   const observation = observationAt(first.suggest);
-  const baseHref =
-    typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://localhost/';
-  const heroArtUrl = new URL(`${import.meta.env.BASE_URL}art/hero-city.webp`, baseHref).href;
   const v10Bundle = CITY_SEMANTIC_BUNDLES['v1.0'];
   const toggleMeta = cityToggle(lang);
   const portalHref = buildPortalHref(lang);
@@ -266,6 +264,7 @@ export function renderCityPage(lang: Locale): string {
           <a class="topbar-back" data-portal-back href="${escapeHtml(portalHref)}" title="${escapeHtml(tCity(lang, 'common.portalBackTitle'))}">${escapeHtml(tCity(lang, 'common.portalBackLabel'))}</a>
           <span class="topbar-title" data-i18n="page.title">${escapeHtml(tCity(lang, 'page.title'))}</span>
         </div>
+        <nav class="concept-nav">${renderNavigation(lang)}</nav>
         <div class="topbar-actions">
           <button type="button" class="cp-launch" data-copilot-launch aria-expanded="false">
             ${renderIcon('sparkles', 18)}<span data-i18n="chat.open">${escapeHtml(tCity(lang,'chat.open'))}</span>
@@ -278,17 +277,8 @@ export function renderCityPage(lang: Locale): string {
     </header>
 
     <main id="main">
-      <section class="page-header">
-        <div class="backdrop dot-grid" aria-hidden="true"></div>
-        <div class="container">
-          <span class="art line-art" style="--src:url(${heroArtUrl})" aria-hidden="true"></span>
-          <p class="label" data-i18n="page.label">${escapeHtml(tCity(lang, 'page.label'))}</p>
-          <h1 data-i18n="page.title">${escapeHtml(tCity(lang, 'page.title'))}</h1>
-          <p class="description" data-i18n="page.description">${escapeHtml(tCity(lang, 'page.description'))}</p>
-        </div>
-      </section>
-
-      <section class="wide" data-i18n-aria="page.scene" aria-label="${escapeHtml(tCity(lang, 'page.scene'))}">
+      <section id="concept-design">${renderConcept(lang)}</section>
+      <section id="live-runtime" class="wide" data-i18n-aria="page.scene" aria-label="${escapeHtml(tCity(lang, 'page.scene'))}">
         <div class="city xp" data-city>
           <div class="city-modes">
             <div class="view-switch" role="group" data-i18n-aria="ui.view" aria-label="${escapeHtml(tCity(lang, 'ui.view'))}">
@@ -302,6 +292,7 @@ export function renderCityPage(lang: Locale): string {
                   </button>
                   <button type="button" data-city-view="builder" aria-pressed="false"><span>${lang==='zh'?'本体构造':'Builder'}</span></button>
                 </div>
+            <h2 class="runtime-heading">${runtimeTitle(lang)}</h2>
             <nav class="solo-bar"></nav>
           </div>
           <div data-builder class="ob"></div>
@@ -309,6 +300,7 @@ export function renderCityPage(lang: Locale): string {
             <dialog class="sample-dialog"><form method="dialog"><button>×</button></form><div class="source-payload"></div></dialog>
             <section class="solo-inspector" data-inspector hidden></section>
             <div class="viewport" data-city-viewport>
+              <p data-wheel-hint hidden>${wheelHint(lang)}</p>
               <div class="pins" data-city-pins aria-hidden="true"></div>
               <p class="status" data-city-status role="status"></p>
               <div class="top">
@@ -693,6 +685,9 @@ export function renderCityPage(lang: Locale): string {
  * controls, open disclosures, modal inputs, checkbox states, and Three.js canvas.
  */
 export function applyPageChromeLocale(app: HTMLElement, locale: Locale): void {
+  app.querySelector('.concept-nav')!.innerHTML = renderNavigation(locale);
+  app.querySelector('.runtime-heading')!.innerHTML = runtimeTitle(locale);
+  app.querySelector('[data-wheel-hint]')!.textContent = wheelHint(locale);
   const portalBack = app.querySelector<HTMLAnchorElement>('[data-portal-back]');
   if (portalBack) {
     portalBack.href = buildPortalHref(locale);
