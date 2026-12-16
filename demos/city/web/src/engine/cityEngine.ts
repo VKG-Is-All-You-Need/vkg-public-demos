@@ -11,6 +11,7 @@ import {
   type PgRuntime,
   type SchemaIntrospection,
 } from 'vkg-browser-runtime/pgRuntime';
+import { createRcaEngine } from './cityRca';
 import type { ProvChainVerification } from 'vkg-browser-runtime/provChain';
 import type { ShaclReport } from 'vkg-browser-runtime/shaclRuntime';
 import type { CityContext } from '../lib/city/queries';
@@ -49,10 +50,12 @@ import {
 } from './toolRegistry';
 
 export interface CityEngineOptions {
+  activeSources?: () => ReadonlySet<SourceId>;
   onProgress?: (stage: string) => void;
 }
 
 export interface CityEngine {
+  runRootCauseAnalysis: ReturnType<typeof createRcaEngine>;
   init(): Promise<void>;
   close(): Promise<void>;
   isReady(): boolean;
@@ -127,6 +130,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
   let initialShaclReport: ShaclReport | null = null;
   let initPromise: Promise<void> | null = null;
 
+  const runRootCauseAnalysis = createRcaEngine(pg, options.activeSources);
   const actionEngine = createCityActionEngine(pg);
   const evolutionEngine = createCityEvolutionEngine(pg, (nextVer) => {
     activeVersion = nextVer;
@@ -169,6 +173,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     return {
       pg,
       actionEngine,
+      runRootCauseAnalysis,
       simTime: opts.simTime,
       sources: opts.sources,
       activeVersion,
@@ -178,6 +183,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
 
   return {
     init,
+    runRootCauseAnalysis,
     close: () => pg.close(),
     isReady: () => pg.isReady() && initialShaclReport !== null,
     getPgRuntime: () => pg,

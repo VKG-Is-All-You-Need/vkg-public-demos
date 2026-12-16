@@ -82,15 +82,18 @@ function describe(p: ActionProposal, lang: Locale) {
   return { findings: [inspect, simulate, safety, decision], metrics };
 }
 
-export function renderScenarioHeader(lang: Locale, book: PlaybookSpec, version: ActionProposal['semanticVersion']) {
+export function renderScenarioHeader(lang: Locale, book: PlaybookSpec, version: ActionProposal['semanticVersion'], simTime = book.recommendedSimTime) {
   const context = {
     hospital_signal_opt: 'agent.signalContext',
     emergency_bypass: 'agent.waveContext',
     stormwater_pump: version === 'v1.1' ? 'agent.floodSensorContext' : 'agent.floodContext',
     guardrail_block_hospital: 'agent.blockContext',
   } satisfies Record<PlaybookId, CityMessageKey>;
+  const copy = book.id === 'emergency_bypass' && simTime !== book.recommendedSimTime
+    ? (lang === 'zh' ? '按诊断时段核对 AMB-01 到院时间与备用绿波通道。' : 'Check AMB-01 arrival time and the bypass for the diagnosed window.')
+    : tCity(lang, context[book.id]);
   return `<h4 class="proposal-title">${escapeHtml(lang === 'en' ? book.titleEn : book.titleZh)}</h4>
-    <p class="agent-context" data-scenario="${book.id}">${escapeHtml(tCity(lang, context[book.id]))}</p>`;
+    <p class="agent-context" data-scenario="${book.id}">${escapeHtml(copy)}</p>`;
 }
 
 export function renderStages(lang: Locale, stage: number, proposal?: ActionProposal, result?: ActionExecutionResult | null) {
@@ -127,7 +130,7 @@ export function renderAgentResult(
       ? 'FloodSensorTelemetryShape · DrainagePumpLoadShape' : 'DrainagePumpLoadShape', guardrail_blocked: 'HospitalLifelineAccessShape',
   }[proposal.visualEffect.kind];
   const book = CITY_PLAYBOOKS.find(item => item.id === bookId);
-  const header = book ? renderScenarioHeader(lang, book, proposal.semanticVersion)
+  const header = book ? renderScenarioHeader(lang, book, proposal.semanticVersion, proposal.simTime)
     : `<h4 class="proposal-title">${escapeHtml(tr(proposal.titleZh, proposal.titleEn))}</h4>`;
   const actions = execution
     ? `${execution.committed ? `<button type="button" data-result-undo>${t('agent.undo')}</button>` : ''}

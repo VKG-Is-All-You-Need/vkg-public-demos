@@ -47,6 +47,20 @@ Select a tree or search for **tree**, **park**, **lake** or **lamp**. The same d
 
 At 08:30 on Monday, search for **Central Tower** and follow **Starlight Tech** to **Lin Xiao**. Open **Shiguang Cafe** and **Footfall Counter S01** to inspect the 61 entries recorded since 06:00, including 52 in the last hour. Entries come from simulated visits in PGlite. Repeat visits count separately. Each has a timestamp, record ID and fictional person or guest pass. Aggregate mode hides personal links, individual logs and person search results.
 
+## 根因分析 / Root Cause
+
+打开「根因分析」，选择周一 18:15 急救拥堵、周二 17:00 涵洞积水或周六 14:00 传感器异常。右侧可以独立切换八个业务源与应急调度（`ops`）。断开「企业与门禁」后，离场证据与相关推演不再参与诊断。点击地图编号或对象名称查看百科。选择「转入处置」会按诊断时段预览方案，提交仍需 SHACL 校验和人工确认。
+
+**Root Cause** and City Copilot use the same read-only `run_root_cause_analysis` tool. Each case uses the half-hour containing the selected time. After day hydration, one read-only PGlite transaction reads the version, revision and connected evidence. The SQL drawer keeps statements and parameters local. The model receives a summary with entity references.
+
+- **ER delay** compares Starlight exits with the same duration two hours earlier. The simulated corridor has spare capacity of 0.2 exits per second of green per half-hour. Each comparison changes one input while keeping the other fixed. The dispatch target comes from the operational time series.
+- **Flooding** uses indirect road depth in v1.0. In v1.1 the connected FS-01 gauge supplies the measurement, including prior pump mitigation. Unplugging IoT removes that evidence.
+- **Sensor drift** compares E05 with WX01 and the median within 340 m. A deviation over 3.5 °C from both references with neighbors within 2 °C of WX01 suggests isolated drift. Co-movement suggests a regional event.
+
+Confidence measures evidence coverage on a fixed 100-point scale. Missing and inconclusive slots earn zero. Indirect flood depth earns 24 of 60 points, so full coverage rises from 64 to 100 on gauge activation. The score describes this simulation's evidence and does not estimate a real-world probability.
+
+Run `npm run verify:browser -- --city-rca-only` after `npm run build:site` to exercise both languages, source toggles, map overlays, approval handoff and an isolated mock model.
+
 ## 城市助手 / City Copilot
 
 点击顶栏「城市助手」。不填密钥时，内置助手按常用意图调用城市工具。可问“交通拥堵情况”“林晓的一天”“星河科技在岗人数”“周二 17:00”，也可输入融合查询编号、对象编号或只读 SQL。点击时间回到相应时刻，点击对象打开百科。清空对话会取消待审批的聊天方案，不会删除已提交的审计记录。

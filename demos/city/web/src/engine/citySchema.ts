@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS gis.roads (
   status TEXT NOT NULL DEFAULT 'open',
   is_hospital_lifeline BOOLEAN NOT NULL DEFAULT FALSE,
   emergency_priority BOOLEAN NOT NULL DEFAULT FALSE,
+  depression_m REAL NOT NULL DEFAULT 0,
   flood_depth_cm DOUBLE PRECISION NOT NULL DEFAULT 0.0
 );
 
@@ -141,7 +142,17 @@ CREATE TABLE IF NOT EXISTS mobility.ride_orders (
 CREATE INDEX IF NOT EXISTS idx_mobility_orders_day_time ON mobility.ride_orders (day_idx, request_time);
 
 -- 4. iot (IoT platform)
+-- Calibrated spare capacity per second of green for each 30-minute window.
+CREATE TABLE IF NOT EXISTS traffic.departure_corridors (
+  company_slug TEXT PRIMARY KEY,
+  road_id INTEGER NOT NULL REFERENCES gis.roads,
+  intersection_id INTEGER NOT NULL REFERENCES gis.intersections,
+  exits_per_green_second REAL NOT NULL CHECK (exits_per_green_second > 0),
+  peak_green_sec INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS iot.devices (
+  status TEXT NOT NULL DEFAULT 'online',
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
   building_id INTEGER,

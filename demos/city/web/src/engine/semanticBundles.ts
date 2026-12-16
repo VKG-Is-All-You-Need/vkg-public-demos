@@ -41,6 +41,7 @@ export type ExplorationTool = typeof EXPLORATION_TOOLS[number];
 export type CityToolId =
   | ExplorationTool
   | 'read_entity_wiki'
+  | 'run_root_cause_analysis'
   | 'query_timeseries'
   | 'search_entities'
   | 'computeCongestionCascade'
@@ -406,6 +407,7 @@ const V11_QUERIES: readonly CityQueryId[] = [...V10_QUERIES, 'floodRiskCorridors
 const V10_TOOLS: readonly CityToolId[] = [
   ...EXPLORATION_TOOLS,
   'read_entity_wiki',
+  'run_root_cause_analysis',
   'query_timeseries',
   'search_entities',
   'computeCongestionCascade',

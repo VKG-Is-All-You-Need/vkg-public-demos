@@ -1,3 +1,4 @@
+import { cases } from './cityRca';
 import { DAY, dayOf, formatTime } from '../lib/city/time';
 import { companies } from '../lib/city/people';
 import { shops } from '../lib/city/commerce';
@@ -13,6 +14,8 @@ export const prompts = [
   ['拾光咖啡今日客流', 'Shiguang Cafe footfall today'],
   ['湖滨公园绿化降温', 'Tree cooling in Lakeside Park'],
   ['医院晚高峰配时方案', 'Evening signal plan for City Hospital'],
+  ['为什么医院门口这么堵？', 'Why is the hospital gate congested?'],
+  ['暴雨涵洞为什么积水？', 'Why is the underpass flooding?'],
 ] as const;
 
 // Deterministic routing only. Every answer is produced by a registry call.
@@ -34,6 +37,12 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
     q.match(/\b\d{1,2}[:：]\d{2}\b/)?.[0].replace('：', ':') ??
     (/晚高峰|evening/i.test(q) ? '18:15' : /早高峰|morning/i.test(q) ? '08:30' : undefined);
   const when = { ...(day >= 0 ? { day_index: day } : {}), ...(time ? { sim_time: time } : {}) };
+  if (/为什么|根因|原因|排查|\b(?:rca|why|root cause|diagnos\w*)\b/i.test(q)) {
+    const caseId = /涵洞|积水|暴雨|排涝|underpass|flood|culvert|pump/i.test(q) ? 'culvert_flooding'
+      : /E05|传感器|漂移|sensor|drift/i.test(q) ? 'sensor_anomaly' : 'er_congestion';
+    return call('run_root_cause_analysis', { caseId,
+      ...(day >= 0 || time ? {simTime:resolveTime(when, cases[caseId].time)} : {}) });
+  }
   const play = async (id: PlaybookId) => {
     const spec = CITY_PLAYBOOKS.find((b) => b.id === id)!;
     const t = resolveTime(when, spec.recommendedSimTime);

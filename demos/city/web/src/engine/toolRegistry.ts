@@ -8,6 +8,7 @@
  * Commit (`executeProposal`) is intentionally NOT registered here — it remains
  * strictly gated behind the human Approve button in the UI.
  */
+import { cases, type CaseId, type RcaInput, type RcaResult } from './cityRca';
 import { explorationTools, findEntity, type Chip, type Insight, type SceneCommand } from './exploration';
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { formatShaclViolation } from '../i18n/domain';
@@ -27,6 +28,7 @@ export type ToolKind = 'read' | 'function' | 'action';
 
 export interface ToolContext {
   pg: PgRuntime;
+  runRootCauseAnalysis(input: RcaInput): Promise<RcaResult>;
   actionEngine: ReturnType<typeof createCityActionEngine>;
   simTime: number;
   sources: ReadonlySet<SourceId>;
@@ -67,6 +69,7 @@ export interface ToolInvocationResult {
   rows?: Insight[];
   chips?: Chip[];
   sql?: string;
+  rca?: RcaResult;
 }
 
 export interface RegisteredTool extends ToolDescriptor {
@@ -146,6 +149,40 @@ const urbanClasses = [':UrbanTree', ':UrbanShrub', ':StreetLight', ':WaterBody',
 
 const TOOLS: RegisteredTool[] = [
   ...explorationTools,
+  {
+    toolId: 'run_root_cause_analysis', kind: 'read', minVersion: 'v1.0', applicableClasses: [],
+    labelZh: '根因分析', labelEn: 'Root cause analysis',
+    descriptionZh: '分析急救拥堵、涵洞积水或传感器异常。默认使用事件时段。',
+    descriptionEn: 'Diagnose hospital gate congestion, underpass flooding or E05 drift. Omit simTime for the case window.',
+    parametersSchema: { type: 'object', additionalProperties: false, required: ['caseId'],
+      properties: { caseId: { type: 'string', enum: Object.keys(cases) }, simTime: { type: 'number' } } },
+    validateArgs(raw) {
+      const id = 'run_root_cause_analysis';
+      const args = asObject(raw, id);
+      assertAllowedKeys(args, ['caseId','simTime'], id);
+      if (typeof args.caseId !== 'string' || !Object.hasOwn(cases, args.caseId)) throw Error('Invalid RCA case');
+      if (args.simTime !== undefined && typeof args.simTime !== 'number') throw Error('Invalid simulation time');
+      return args;
+    },
+    async execute(args, ctx) {
+      const rca = await ctx.runRootCauseAnalysis({
+        caseId: args.caseId as CaseId, simTime: args.simTime as number | undefined, enabledSources: ctx.sources,
+      });
+      const chips = rca.nodes.filter(n => n.entityKey).map(n => ({ key: n.entityKey, ...n.name }));
+      const rows = rca.nodes.map(n => ({ key: n.entityKey, ...n.label, value: n.metric }));
+      const summary = (lang: 'zh' | 'en') => {
+        const zh = lang === 'zh';
+        const status = {confirmed: zh?'已确认':'Confirmed', mitigated:zh?'已缓解':'Mitigated',
+          inconclusive:zh?'待核实':'Inconclusive', source_missing:zh?'数据源缺失':'Missing sources'}[rca.status];
+        const end = rca.nodes.at(-1)!;
+        const citation = end.entityKey ? '[[' + end.entityKey + ']] ' : '';
+        return '**' + status + ' · ' + rca.confidence.score + '%** · ' + citation + end.label[lang];
+      };
+      return {toolId:'run_root_cause_analysis',kind:'read',semanticVersion:rca.ontologyVersion,rca,
+        summaryZh:summary('zh'),summaryEn:summary('en'),chips,rows,impactedEntities:chips.map(c=>c.key),
+        data: {caseId:rca.caseId, status:rca.status, confidence:rca.confidence, evidence:rca.evidence}};
+    },
+  },
   // ── 1. Read / Wiki / Time-Series Tools ──
   {
     toolId: 'read_entity_wiki',
@@ -423,7 +460,9 @@ const TOOLS: RegisteredTool[] = [
       const totalLen = res.rows.reduce((sum, r) => sum + Number(r.length_m), 0);
       const rush = rushAt(t);
       const vehicle = args.vehicleId ? await ctx.pg.query<{ eta_minutes: number }>(
-        'SELECT eta_minutes FROM ops.emergency_vehicles WHERE id = $1', [args.vehicleId],
+        `SELECT COALESCE(o.value, v.eta_minutes) AS eta_minutes FROM ops.emergency_vehicles v
+         LEFT JOIN ops.entity_observations_ts o ON o.entity_id='emergency:'||v.id
+         AND o.metric='dispatch_eta_min' AND o.sim_time=$2 WHERE v.id=$1`, [args.vehicleId,Math.floor(t/1800)*1800],
       ) : null;
       if (vehicle && !vehicle.rows.length) throw new Error('Unknown emergency vehicle');
       const baselineEtaMin = vehicle?.rows[0].eta_minutes ?? Math.round(((totalLen / 180) * (1 + rush * 1.45) + 3.2) * 10) / 10;
@@ -859,6 +898,7 @@ export async function invokeCityTool(
   const result = await tool.execute(validated, ctx);
   if (ctx.signal?.aborted && result.proposal) await ctx.actionEngine.cancelProposal(result.proposal.proposalId);
   ctx.signal?.throwIfAborted();
+  if (result.rca) ctx.scene?.({ type: 'rca', result: result.rca });
   ctx.onResult?.(result, validated);
   return result;
 }

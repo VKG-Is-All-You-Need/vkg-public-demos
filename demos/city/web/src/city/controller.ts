@@ -8,6 +8,8 @@
  */
 import { escapeHtml } from 'vkg-3d-layers';
 import { renderMarkersHtml } from '../appTemplate';
+import { cases, type CaseId, type RcaResult } from '../engine/cityRca';
+import { renderRca } from './rcaView';
 import { setupCopilot } from './copilot';
 import type { SceneCommand } from '../engine/exploration';
 import type { ActionExecutionResult, ActionProposal } from '../engine/cityActions';
@@ -628,10 +630,48 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     cardDrag.reclamp();
   };
 
+  const rcaPane = root.querySelector<HTMLElement>('[data-workbench-panel="rca"]')!;
+  let rcaCase: CaseId = 'er_congestion';
+  let rcaReqSeq = 0;
+  let rcaOwner: 'panel' | 'chat' | null = null;
+  let rcaResult: RcaResult | null = null;
+  let rcaKey = '';
+  const presentRca = (result: RcaResult | null) => {
+    rcaResult = result;
+    syncNeedBadges();
+    if (view === 'city' || !result) scene?.showRca(result);
+    if (!rcaPane.hidden && rcaOwner) renderRca(rcaPane, rcaCase, result);
+  };
+  const clearRca = () => {
+    ++rcaReqSeq;
+    rcaOwner = null;
+    rcaKey = '';
+    presentRca(null);
+  };
+  const diagnosisKey = () => [rcaCase, Math.floor(t / 1800), [...activeSourcesSet].sort().join(),
+    engine?.getActiveVersion(), engine?.getStateRevision()].join('/');
+  const refreshRca = async () => {
+    if (!rcaOwner || !engine?.isReady() || rcaKey === diagnosisKey()) return;
+    const seq = ++rcaReqSeq;
+    rcaKey = diagnosisKey();
+    presentRca(null);
+    try {
+      const result = await engine.runRootCauseAnalysis({caseId:rcaCase, simTime:t});
+      if (seq !== rcaReqSeq || signal.aborted) return;
+      if (rcaKey !== diagnosisKey()) return void refreshRca();
+      presentRca(result);
+    } catch (err) {
+      if (seq !== rcaReqSeq || signal.aborted) return;
+      rcaKey = '';
+      renderRca(rcaPane,rcaCase,null,true);
+      console.error('[city] RCA',err);
+    }
+  };
   const syncVersionUi = async () => {
     if (!engine) return;
     activeVersion = engine.getActiveVersion();
     stateRevision = engine.getStateRevision();
+    void refreshRca();
     syncDbStatusPill();
     if (topbarVerPill) topbarVerPill.textContent = tCity(currentLang(), 'db.topbarVersion', { version: activeVersion });
     activeVerBadge.textContent = `${activeVersion} (rev ${stateRevision})`;
@@ -707,7 +747,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (!demo) return;
     proposalCard.hidden = false;
     proposalCard.className = 'proposal-box is-working';
-    proposalCard.innerHTML = renderScenarioHeader(currentLang(), demo.playbook, activeVersion)
+    proposalCard.innerHTML = renderScenarioHeader(currentLang(), demo.playbook, activeVersion, t)
       + renderStages(currentLang(), demo.stage, demo.proposal);
   };
   let showAgentScene = false;
@@ -797,6 +837,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const effect = proposal.visualEffect;
     guardrailFlashRoadId = !execution && !proposal.conforms && effect.kind === 'guardrail_blocked' ? effect.roadId : null;
     renderProposalCard(proposal, execution);
+    if (actionVisible()) clearRca();
     if (actionVisible()) scene?.showAction(proposal, execution?.status, !!execution || !activePlaybook);
     requestSnapshot(false);
     if (inChat()) {
@@ -978,6 +1019,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     syncDay();
     syncHud();
     scene?.setTime(t, playing, speed);
+    if (rcaOwner && (!rcaResult || t < rcaResult.windowStart || t >= rcaResult.windowEnd)) void refreshRca();
   };
 
   let frame = 0;
@@ -1036,23 +1078,28 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const syncSources = () => {
-    const meta = getQueryMeta(activeQueryId);
     sourceInputs.forEach(
       (input) => (input.checked = activeSourcesSet.has(input.dataset.source as SourceId)),
     );
-    needBadges.forEach((badge) => {
-      const id = badge.dataset.sourceNeed as SourceId;
-      badge.hidden = !meta.sources.includes(id);
-      badge.classList.toggle('is-missing', !activeSourcesSet.has(id));
-      badge.textContent = activeSourcesSet.has(id) ? tr('需要', 'Needed') : tr('缺少', 'Missing');
-    });
+    syncNeedBadges();
     sourceCount.textContent = tr(
       `${activeSourcesSet.size} / ${SOURCES.length} 已接入`,
       `${activeSourcesSet.size} / ${SOURCES.length} connected`,
     );
     syncHud();
     scene?.setSources(activeSourcesSet);
+    void refreshRca();
   };
+
+  function syncNeedBadges() {
+    const meta = getQueryMeta(activeQueryId);
+    needBadges.forEach((badge) => {
+      const id = badge.dataset.sourceNeed as SourceId;
+      badge.hidden = rcaResult ? !rcaResult.sourceCoverage.some(s => s.sourceId === id && s.participates) : !meta.sources.includes(id);
+      badge.classList.toggle('is-missing', !activeSourcesSet.has(id));
+      badge.textContent = activeSourcesSet.has(id) ? tr('需要', 'Needed') : tr('缺少', 'Missing');
+    });
+  }
 
   const showGroup = (group: QueryGroup) => {
     activeGroup = group;
@@ -1145,7 +1192,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const switchWorkbenchTab = (tabId: string) => {
     queriesPanel.scrollTop = 0;
-    if (tabId === 'agent') endTour();
+    if (tabId === 'agent' || tabId === 'rca') endTour();
+    if (rcaOwner === 'panel' || tabId === 'agent' || tabId === 'rca') clearRca();
     if (tabId !== 'evolution' && showAgentScene !== (tabId === 'agent')) {
       showAgentScene = tabId === 'agent';
       if (!inChat() && (activeProposal || demo?.proposal)) {
@@ -1159,6 +1207,18 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     for (const pane of workbenchPanes) {
       pane.hidden = pane.dataset.workbenchPanel !== tabId;
       if (!pane.hidden) pane.scrollTop = 0;
+    }
+    const active = workbenchTabs.find(b => b.dataset.workbenchTab === tabId)!;
+    const bar = active.parentElement!;
+    if (bar.scrollWidth > bar.clientWidth) bar.scrollLeft = active.offsetLeft - bar.clientWidth / 2;
+    if (tabId === 'rca') {
+      setView('city');
+      select(null);
+      scene?.showAction(null);
+      scene?.showCopilot(null);
+      rcaOwner = 'panel';
+      renderRca(rcaPane,rcaCase,null);
+      moveClock(cases[rcaCase].time);
     }
   };
 
@@ -1408,7 +1468,23 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   // Playbooks, Proposals, Direct Tools, Evolution
   // Scene selection is interruptible. Only a human commit/undo holds the UI lock.
-  const runDemo = async (id: PlaybookId) => {
+  root.addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button');
+    if (!button) return;
+    const data = button.dataset;
+    if (data.rcaCase) {
+      rcaCase = data.rcaCase as CaseId;
+      switchWorkbenchTab('rca');
+    } else if (data.rcaEvolve !== undefined) {
+      switchWorkbenchTab('evolution');
+      reveal(evolveV11Btn);
+    } else if (data.rcaPlaybook && !agentBusy) {
+      if (copilot.visible()) copilot.open(false);
+      switchWorkbenchTab('agent');
+      void runDemo(data.rcaPlaybook as PlaybookId, Number(data.simTime));
+    }
+  }, { signal });
+  const runDemo = async (id: PlaybookId, diagnosedTime?: number) => {
     if (!engine?.isReady() || agentBusy) return;
     const playbook = CITY_PLAYBOOKS.find(p => p.id === id)!;
     const current: NonNullable<typeof demo> = { playbook, stage: 1 };
@@ -1419,7 +1495,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     setView('city');
     infoTarget = null;
     select(null);
-    t = playbook.recommendedSimTime;
+    clearRca();
+    t = diagnosedTime ?? playbook.recommendedSimTime;
     setPlaying(false);
     showProgress();
     syncAgentControls();
@@ -1649,7 +1726,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     view = next;
     scene?.setView(view);
     syncViewButton();
-    if (view === 'layers') dismissHint();
+    if (view === 'layers') {
+      dismissHint();
+      scene?.showRca(null);
+    } else if (rcaResult) scene?.showRca(rcaResult);
   };
   for (const button of viewButtons) {
     button.addEventListener('click', () => setView(button.dataset.cityView as View), { signal });
@@ -1693,8 +1773,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     {
       titleZh: '街区概览',
       titleEn: 'District overview',
-      textZh: '八个数据源记录街区一周的变化。地图上的对象关联当日读数和历史趋势。',
-      textEn: 'Eight sources track a week in the district. Map objects link to daily readings and trends.',
+      textZh: '九个数据源记录街区一周的变化。地图上的对象关联当日读数和历史趋势。',
+      textEn: 'Nine sources track a week in the district. Map objects link to daily readings and trends.',
       duration: 9,
       enter() {
         setView('city');
@@ -1724,8 +1804,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     {
       titleZh: '图谱分层',
       titleEn: 'Graph layers',
-      textZh: '八个数据源通过映射汇入虚拟知识图谱。顶层本体定义对象关系。',
-      textEn: 'Mappings connect eight sources to the graph. The ontology defines their relationships.',
+      textZh: '九个数据源通过映射汇入虚拟知识图谱。顶层本体定义对象关系。',
+      textEn: 'Mappings connect nine sources to the graph. The ontology defines their relationships.',
       duration: 9,
       enter() {
         showQuery(byId('commuteCars'));
@@ -2087,7 +2167,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const area = viewport.getBoundingClientRect();
     return {
       left: Math.max(0, queriesPanel.getBoundingClientRect().right - area.left),
-      right: Math.max(0, area.right - sourcesPanel.getBoundingClientRect().left),
+      right: Math.max(0, area.right - (stage.querySelector<HTMLElement>('[data-copilot]:not([hidden])') ?? sourcesPanel).getBoundingClientRect().left),
       top: 0,
       bottom: Math.max(0, area.bottom - timeline.getBoundingClientRect().top),
     };
@@ -2183,6 +2263,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       const { createCityEngine } = await import('../engine/cityEngine');
       if (signal.aborted) return;
       const created = createCityEngine({
+        activeSources: () => activeSourcesSet,
         onProgress: (st) => {
           lastDbBootStage = st;
           syncDbStatusPill();
@@ -2233,12 +2314,14 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       scene.resetView();
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
+      if (rcaResult && view === 'city') scene.showRca(rcaResult);
       lastSelectionKey = '';
       if (actionVisible() && activeProposal) scene.showAction(activeProposal, activeProposalExecution?.status);
       requestSnapshot(!activeProposal);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
       requestAnimationFrame(() => startDbBoot());
-      if (!reduced && !copilot.visible()) setPlaying(true);
+      if (!reduced && !copilot.visible() && !rcaOwner) setPlaying(true);
+      if (rcaOwner) return;
       if (tourSeen()) tourTimer = window.setTimeout(showHint, 1500);
       else tourTimer = window.setTimeout(() => !signal.aborted && touring < 0 && showTourStep(0), 600);
     } catch (error) {
@@ -2272,19 +2355,45 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
           scene?.showCopilot({items:[{key:command.key,zh:command.key,en:command.key}],tone:'green',time:t},false);
         }
         break;
+      case 'rca':
+        if (command.result.stateRevision !== engine?.getStateRevision() ||
+            command.result.sourceCoverage.some(s => s.active !== activeSourcesSet.has(s.sourceId))) break;
+        clearRca();
+        setView('city');
+        select(null);
+        moveClock(command.result.simTime);
+        rcaCase = command.result.caseId;
+        rcaOwner = 'chat';
+        rcaKey = diagnosisKey();
+        presentRca(command.result);
+        break;
       case 'map':
+        if (!rcaPane.hidden) switchWorkbenchTab('queries');
+        clearRca();
         setView('city');
         select(null);
         scene?.showCopilot(command.focus);
         break;
       case 'query':
+        clearRca();
         switchWorkbenchTab('queries');
         showQuery(command.id,false);
         break;
     }
   };
   const copilot = setupCopilot(root, {
-    context: () => ({ ...engine!.createToolContext({ simTime:t, sources:new Set(activeSourcesSet), detail }), scene:chatScene }),
+    context() {
+      // A slow provider must not replace a newer case, time window or action.
+      const seq = rcaReqSeq;
+      const window = Math.floor(t / 1800);
+      return {
+        ...engine!.createToolContext({ simTime: t, sources: new Set(activeSourcesSet), detail }),
+        scene(command) {
+          if (command.type === 'rca' && (seq !== rcaReqSeq || window !== Math.floor(t / 1800))) return;
+          chatScene(command);
+        },
+      };
+    },
     lock: withAgentLock,
     open() {
       endTour();
@@ -2294,6 +2403,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       syncAgentControls();
     },
     close() {
+      if (rcaOwner === 'chat') {
+        if (!rcaPane.hidden) rcaOwner = 'panel';
+        else clearRca();
+      }
       scene?.showCopilot(null);
       if (inChat()) scene?.showAction(null);
     },
@@ -2302,6 +2415,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       scene?.showCopilot(null);
     },
     async clear() {
+      if (rcaOwner === 'chat') {
+        if (rcaPane.hidden) clearRca();
+        else rcaOwner = 'panel';
+      }
       if (inChat()) await resetAgent();
       scene?.showCopilot(null);
       requestSnapshot(false);
@@ -2357,6 +2474,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     renderLiveSqlEvidence();
     void renderAuditPanel();
     scene?.refreshLocale();
+    if (rcaResult && !rcaPane.hidden) renderRca(rcaPane,rcaCase,rcaResult);
     lastResultHtml = '';
     lastCardHtml = '';
     if (!infoTarget && lastWikiDossier) {

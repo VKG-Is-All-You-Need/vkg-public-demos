@@ -20,6 +20,7 @@ import { MODEL_CATALOG } from '../render/modelCatalog';
 import { loadCatalogModels } from '../render/glbLoader';
 import { installCityEnvironment } from '../render/environment';
 import { PickRegistry } from '../render/instancedBatch';
+import type { RcaNode, RcaResult } from '../engine/cityRca';
 import type { MapFocus } from '../engine/exploration';
 import { parseEntityKey, type WikiSelection } from '../engine/cityWiki';
 import type { ActionProposal, ActionExecutionResult } from '../engine/cityActions';
@@ -87,6 +88,8 @@ export interface SceneCallbacks {
 }
 
 export interface SceneMetrics {
+  rcaObjects: number;
+  rcaPulses: number;
   drawCalls: number;
   triangles: number;
   geometries: number;
@@ -105,6 +108,7 @@ export interface CityScene {
   setSources(sources: ReadonlySet<SourceId>): void;
   setDetail(detail: boolean): void;
   setNightView(night: boolean): void;
+  showRca(result: RcaResult | null): void;
   showCopilot(focus: MapFocus | null, fly?: boolean): void;
   showAction(proposal: ActionProposal | null, status?: ActionExecutionResult['status'], fly?: boolean): void;
   setOperationalOverlay(overlay: OperationalSnapshotOverlay): void;
@@ -1356,7 +1360,7 @@ export async function createCityScene(
       render: () =>
         layerLabel(
           tr('数据源', 'Data sources'),
-          tr('八个独立系统，查询时访问', 'Eight independent systems, accessed at query time'),
+          tr('九个独立系统，查询时访问', 'Nine independent systems, accessed at query time'),
         ),
     },
   ];
@@ -1377,7 +1381,7 @@ export async function createCityScene(
   const discGeometry = new THREE.CylinderGeometry(16, 16, 9, 40);
   stage.markShared(discGeometry);
   SOURCES.forEach((source, i) => {
-    const base = new THREE.Vector3((i - 3) * 165, 0, HALF_D + 70);
+    const base = new THREE.Vector3((i - (SOURCES.length - 1) / 2) * 143, 0, HALF_D + 70);
     const material = new THREE.MeshStandardMaterial({
       color: SOURCE_COLOR[source.id],
       emissive: SOURCE_COLOR[source.id],
@@ -2087,7 +2091,8 @@ export async function createCityScene(
     stage.removePins('pin-copilot');
     stage.disposeGroup(copilotGroup);
     delete container.dataset.highlight;
-    markRoot.visible = !focus && !container.dataset.action;
+    if (focus && activeRca) showRca(null);
+    markRoot.visible = !focus && !container.dataset.action && !activeRca;
     if (!focus) return;
     container.dataset.highlight = focus.tone;
     const color = { traffic:0xff4528, route:0x00dbff, green:0x00ea92, water:0x378fff }[focus.tone];
@@ -2160,6 +2165,112 @@ export async function createCityScene(
   };
 
 
+  const rcaGroup = new THREE.Group();
+  opsGroup.add(rcaGroup);
+  let activeRca: RcaResult | null = null;
+  const pulses: ((now: number) => void)[] = [];
+  const rcaPoint = (key: string) => {
+    const target = parseEntityKey(key);
+    if (target.type === 'building') return centerOf(target.id);
+    if (target.type === 'node') return nodeById.get(target.id);
+    if (target.type === 'edge') {
+      const road = edgeById.get(target.id);
+      if (!road) return;
+      const a = nodeById.get(road.a)!, b = nodeById.get(road.b)!;
+      return { x: (a.x+b.x)/2, y: (a.y+b.y)/2 };
+    }
+    if (target.type === 'sensor') return sensorById.get(target.id)?.at;
+    if (target.type === 'pump') return operationalOverlay?.drainagePumps.find(v => v.id === target.id);
+    if (target.type === 'emergency') return operationalOverlay?.emergencyVehicles.find(v => v.id === target.id);
+    if (target.type === 'flood_sensor') return operationalOverlay?.floodSensors.find(v => v.id === target.id);
+    return urbanAt(target)?.p;
+  };
+  const rcaColor = (node: RcaNode) =>
+    node.branchStatus === 'mitigated' ? 0x15803d :
+    node.branchStatus !== 'confirmed' ? 0x64748b :
+    node.role === 'root_cause' ? 0xdc2626 : node.role === 'propagation' ? 0xd97706 : 0x0284c7;
+  const showRca = (result: RcaResult | null, fly = true) => {
+    stage.removePins('pin-rca');
+    stage.disposeGroup(rcaGroup);
+    pulses.length = 0;
+    activeRca = result;
+    container.toggleAttribute('data-rca', !!result);
+    markRoot.visible = !result && !copilotFocus && !container.dataset.action;
+    if (!result) return;
+    const anchors = new Map<string, THREE.Vector3>();
+    const line = (points: THREE.Vector3[], tint: number, width: number, dashed = false) => {
+      const link = stage.makeLine(points, tint, width, 0.98, dashed);
+      link.material.depthTest = false;
+      link.renderOrder = 30 - width;
+      rcaGroup.add(link);
+    };
+    for (const n of result.nodes) {
+      if (!n.entityKey) continue;
+      const p = rcaPoint(n.entityKey);
+      if (!p) continue;
+      const tint = rcaColor(n);
+      const base = toWorld(p, 5);
+      const anchor = toWorld(p, 54);
+      // Separate the gauge, pump and culvert clustered on the same road.
+      if (result.caseId === 'culvert_flooding') {
+        if (n.id === 'road') anchor.x -= 60;
+        if (n.id === 'depth') { anchor.x -= 22; anchor.z -= 110; }
+        if (n.id === 'pump') { anchor.x += 44; anchor.z += 96; }
+      }
+      if (result.caseId === 'sensor_anomaly') {
+        if (n.id === 'trees') anchor.z += 85;
+        if (n.id === 'neighbors') anchor.z -= 110;
+        if (n.id === 'target') anchor.x += 60;
+      }
+      anchors.set(n.id, anchor);
+      line([base, anchor], tint, 1.8);
+      const pin = stage.addPin('', anchor, 'pin-rca', 'city');
+      const button = document.createElement('button');
+      button.dataset.wikiJump = n.entityKey;
+      const order = document.createElement('b');
+      order.textContent = String(n.step);
+      button.append(order, tr(n.name.zh,n.name.en));
+      pin.element.append(button);
+      pin.element.style.setProperty('--rca-color', '#' + new THREE.Color(tint).getHexString());
+    }
+    for (const e of result.edges) {
+      const from = anchors.get(e.fromNodeId), to = anchors.get(e.toNodeId);
+      if (!from || !to) continue;
+      const muted = e.status === 'source_missing' || e.status === 'inconclusive';
+      const tint = muted ? 0x64748b : e.status === 'mitigated' ? 0x15803d :
+        rcaColor(result.nodes.find(n => n.id === e.fromNodeId)!);
+      const mid = from.clone().lerp(to,0.5);
+      mid.y += Math.min(96, from.distanceTo(to)*0.46);
+      const arc = new THREE.QuadraticBezierCurve3(from, mid, to);
+      const points = arc.getPoints(36);
+      line(points, 0xffffff, 6, muted);
+      line(points, tint, 3.5, muted);
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(5,15,12),
+        new THREE.MeshBasicMaterial({color:tint,depthTest:false,depthWrite:false,transparent:true}));
+      arrow.renderOrder = 32;
+      rcaGroup.add(arrow);
+      const scale = result.caseId === 'er_congestion' ? 1 : 1.65;
+      arrow.scale.setScalar(scale);
+      arc.getPointAt(0.55, arrow.position);
+      arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), arc.getTangentAt(0.55));
+      if (!reduced && !muted) {
+        const pulse = new THREE.Mesh(new THREE.SphereGeometry(3.4 * scale, 12, 8),
+          new THREE.MeshBasicMaterial({color: tint, depthTest: false, depthWrite: false, transparent: true}));
+        pulse.renderOrder = 33;
+        rcaGroup.add(pulse);
+        pulses.push(now => arc.getPointAt((now / 1850) % 1, pulse.position));
+      }
+    }
+    if (!fly || !anchors.size) return;
+    follow = null;
+    const box = new THREE.Box3().setFromPoints([...anchors.values()]);
+    const center = box.getCenter(new THREE.Vector3());
+    const span = box.getSize(new THREE.Vector3());
+    const distance = Math.max(340, Math.max(span.x, span.z)*2.18+120)*frame(1,1.8);
+    const offset = new THREE.Vector3(0.21,0.95,0.55).normalize().multiplyScalar(distance);
+    stage.flyToPose(center.clone().add(offset), center, 650);
+  };
+
   // Preview geometry lives separately from the committed PGlite overlay.
   const actionGroup = new THREE.Group();
   opsGroup.add(actionGroup);
@@ -2175,7 +2286,8 @@ export async function createCityScene(
     actionFrames.length = 0;
     stage.removePins('pin-action');
     stage.disposeGroup(actionGroup);
-    markRoot.visible = !proposal && !copilotFocus;
+    if (proposal && activeRca) showRca(null);
+    markRoot.visible = !proposal && !copilotFocus && !activeRca;
     delete container.dataset.action;
     if (!proposal) return;
     if (fly) actionStart = performance.now();
@@ -3240,6 +3352,7 @@ export async function createCityScene(
     updateMarks(now);
     opsGroup.visible = stage.mix < 0.5;
     const elapsed = reduced ? 0.4 : Math.max(0, now - actionStart) / 1000;
+    for (const pulse of pulses) pulse(now);
     for (const update of actionFrames) update(elapsed);
     if (!reduced && opsGroup.visible) {
       const pulse = 1 + 0.16 * Math.sin(now / 260);
@@ -3355,10 +3468,13 @@ export async function createCityScene(
       nightView = value;
     },
     showAction,
+    showRca,
     showCopilot,
     setOperationalOverlay(overlay) {
+      const changed = operationalOverlay?.activeVersion !== overlay.activeVersion || !operationalOverlay;
       operationalOverlay = overlay;
       syncOperationalMeshes(overlay);
+      if (changed && activeRca) showRca(activeRca);
     },
     showResult(result, fresh) {
       const now = performance.now();
@@ -3369,7 +3485,7 @@ export async function createCityScene(
       querySubclass = result.subclass;
       syncSelectionClass();
       syncGraph(fresh, now);
-      if (fresh && view === 'city') {
+      if (fresh && view === 'city' && !activeRca) {
         follow = null;
         focusResult(result.highlights);
       }
@@ -3621,6 +3737,7 @@ export async function createCityScene(
     },
     refreshLocale() {
       if (copilotFocus) showCopilot(copilotFocus, false);
+      if (activeRca) showRca(activeRca, false);
       for (const entry of basePinEntries) {
         entry.pin.element.innerHTML = entry.render();
       }
@@ -3737,6 +3854,8 @@ export async function createCityScene(
       renderer.setRenderTarget(prevTarget);
       probe.dispose();
       return {
+        rcaObjects: rcaGroup.children.length,
+        rcaPulses: pulses.length,
         drawCalls: calls,
         triangles,
         geometries: renderer.info.memory.geometries,

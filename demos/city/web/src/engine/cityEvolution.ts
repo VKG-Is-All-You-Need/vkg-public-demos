@@ -82,6 +82,19 @@ export function createCityEvolutionEngine(
           for (const seedSql of buildV11FloodSensorSeedSql()) {
             await tx.exec(seedSql);
           }
+          // FS-01 has the same calibration as the road model. A v1.0 pump
+          // commit may already have drained some slots before onboarding.
+          await tx.exec(`
+            UPDATE hydro_ext.flood_readings r SET depth_cm = o.value
+            FROM ops.entity_observations_ts o, ops.drainage_pumps p
+            WHERE p.id = 'PUMP-01' AND p.status = 'active' AND r.sensor_id = 'FS-01'
+              AND o.entity_id = 'edge:' || p.target_road_id AND o.metric = 'flood_depth_cm'
+              AND o.sim_time = r.sim_time AND r.depth_cm > o.value;
+            UPDATE hydro_ext.flood_sensors s SET latest_depth_cm = r.depth_cm,
+              status = CASE WHEN r.depth_cm >= s.alert_threshold_cm THEN 'alert' ELSE 'online' END
+            FROM hydro_ext.flood_readings r WHERE s.id = 'FS-01' AND r.sensor_id = s.id
+              AND r.sim_time = s.updated_sim_time AND s.latest_depth_cm <> r.depth_cm;
+          `);
           const candRes = await tx.query<{ cnt: number; alerts: number }>(
             `SELECT COUNT(*)::INTEGER AS cnt,
                     COUNT(*) FILTER (WHERE latest_depth_cm >= alert_threshold_cm)::INTEGER AS alerts

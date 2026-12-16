@@ -2154,13 +2154,13 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
     const trafficSwitch = page.locator('label.source:has(input[data-source="traffic"])');
     await trafficSwitch.click();
     await page.waitForFunction(
-      () => (document.querySelector('[data-city-source-count]')?.textContent || '').includes('7 / 8'),
+      () => (document.querySelector('[data-city-source-count]')?.textContent || '').includes('8 / 9'),
       null,
       { timeout: 10_000 },
     );
     await trafficSwitch.click();
     await page.waitForFunction(
-      () => (document.querySelector('[data-city-source-count]')?.textContent || '').includes('8 / 8'),
+      () => (document.querySelector('[data-city-source-count]')?.textContent || '').includes('9 / 9'),
       null,
       { timeout: 10_000 },
     );
@@ -2901,6 +2901,248 @@ async function verifyCityByokIsolated(browser, baseUrl, screenshotsDir) {
   }
 }
 
+async function verifyCityRca(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const failures = [];
+  page.on('pageerror', (err) => failures.push(err.message));
+  const check = (ok, label) => {
+    if (!ok) throw Error('City RCA ' + label);
+  };
+  const click = (selector) => page.locator(selector).first().click({ timeout: 15000 });
+  const tab = (id) => click('[data-workbench-tab="' + id + '"]');
+  const choose = (id) => click('[data-rca-case="' + id + '"]');
+  const pane = page.locator('.rca');
+  const confidence = async () =>
+    Number(await pane.locator('[data-rca-confidence]').getAttribute('data-rca-confidence'));
+  const stage = page.locator('[data-city-stage]');
+  const center = () => stage.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const waitOverlay = async (count) => {
+    await page.waitForFunction((n) => document.querySelectorAll('.pin-rca').length === n, count);
+    const metrics = await page.evaluate(() => window.__CITY_DEBUG__.getMetrics());
+    check(
+      count ? metrics.rcaObjects > count : !(metrics.rcaObjects || metrics.rcaPulses),
+      'overlay lifetime',
+    );
+  };
+  const shot = async (name) => {
+    if (!screenshotsDir) return;
+    await center();
+    await page.waitForTimeout(1100);
+    fs.mkdirSync(screenshotsDir, { recursive: true });
+    await page.screenshot({ path: path.join(screenshotsDir, name + '.png') });
+  };
+  const ask = async (text) => {
+    const before = await page.locator('.cp-answer').count();
+    await page.locator('[data-byok-prompt]').fill(text);
+    await click('[data-byok-send]');
+    await page.waitForFunction(
+      (n) =>
+        document.querySelectorAll('.cp-answer').length > n &&
+        document.querySelector('[data-chat-progress]').hidden,
+      before,
+    );
+  };
+  try {
+    await page.goto(baseUrl + 'city/?lang=zh', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await center();
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.dbReady && window.__CITY_DEBUG__.ready, null, {
+      timeout: 90000,
+    });
+    await page.evaluate(() => {
+      window.__rcaDebug = window.__CITY_DEBUG__;
+      window.__rcaDebug.endTour();
+      window.__rcaDebug.setPlaying(false);
+    });
+    await tab('rca');
+    await waitOverlay(5);
+    const baseline = await confidence();
+    await shot('01-rca-case1-er-light-zh');
+    for (const selector of [
+      '.pin-rca [data-wiki-jump="node:7"]',
+      '.rca-chain [data-wiki-jump="company:starlight"]',
+    ]) {
+      await click(selector);
+      await page.locator('[data-active-entity-key="' + selector.split('"')[1] + '"] .card-title').waitFor();
+      if (selector.startsWith('.pin-rca')) {
+        const grip = await page.locator('[data-city-card] .card-drag-grip').first().boundingBox();
+        check(grip, 'Wiki drag handle');
+        const x = grip.x + grip.width / 2,
+          y = grip.y + grip.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 60, y - 60, { steps: 4 });
+        await page.mouse.up();
+        await page.locator('[data-city-card].is-dragged').waitFor();
+      }
+      await waitOverlay(5);
+      await click('[data-card-close]');
+    }
+    await click('label.source:has([data-source="hr"])');
+    await pane.locator('[data-branch="source_missing"]').waitFor();
+    check((await confidence()) < baseline && !(await pane.innerText()).includes('集中离场'), 'HR gating');
+    await shot('02-rca-case1-source-off-degraded');
+    await click('label.source:has([data-source="hr"])');
+    await pane.locator('[data-rca-status=confirmed]').waitFor();
+    await click('[data-city-view=layers]');
+    await waitOverlay(0);
+    await click('[data-city-view=city]');
+    await waitOverlay(5);
+    await tab('queries');
+    await waitOverlay(0);
+    await tab('rca');
+    await click('.rca [data-rca-playbook="hospital_signal_opt"]');
+    await click('[data-proposal-approve]');
+    await page.locator('[data-result-undo]').waitFor();
+    await tab('rca');
+    await pane.locator('[data-rca-status=mitigated]').waitFor();
+    await tab('agent');
+    await click('[data-result-undo]');
+    await page.locator('[data-proposal-card].is-undone').waitFor();
+    await tab('rca');
+    await pane.locator('[data-rca-status=confirmed]').waitFor();
+    await page.evaluate(() => window.__CITY_DEBUG__.setTimeOfDay(36000));
+    await pane.locator('[data-rca-status=inconclusive]').waitFor();
+    // The first request needs a cold day. Only the latest case may render.
+    await page.evaluate(() => {
+      for (const key of ['sensor_anomaly', 'er_congestion', 'culvert_flooding'])
+        document.querySelector('[data-rca-case="' + key + '"]').click();
+    });
+    await pane
+      .getByText(/间接推演/)
+      .first()
+      .waitFor();
+    const indirect = await confidence();
+    await page.evaluate(() => window.__CITY_DEBUG__.evolveToV11());
+    await pane.locator('[data-wiki-jump="flood_sensor:FS-01"]').waitFor();
+    await waitOverlay(4);
+    check((await confidence()) > indirect, 'gauge confidence');
+    await shot('03-rca-case2-flood-v11-upgraded');
+    await click('.rca [data-rca-playbook="stormwater_pump"]');
+    await page.locator('[data-workbench-panel=agent] [data-proposal-approve]').waitFor();
+    await waitOverlay(0);
+    await click('[data-proposal-dismiss]');
+    await tab('rca');
+    await choose('sensor_anomaly');
+    await pane
+      .getByText(/单点硬件漂移/)
+      .first()
+      .waitFor();
+    await click('[data-rca-drawer=sql] summary');
+    await pane.evaluate((el) => {
+      el.scrollTop = 130;
+    });
+    await shot('04-rca-case3-sensor-e05-sql');
+    await click('[data-rca-drawer=sql] summary');
+    for (const lang of ['zh', 'en']) {
+      if (lang === 'en') await click('header [data-lang-toggle]');
+      for (const width of [1440, 1080, 400, 360]) {
+        await page.setViewportSize({ width, height: width === 1080 ? 720 : 900 });
+        const layout = await pane.evaluate((body) => {
+          const parent = body.parentElement,
+            bar = parent.querySelector('.workbench-tabs');
+          const tabs = [...bar.querySelectorAll('button')];
+          const before = bar.getBoundingClientRect().bottom;
+          body.querySelector('details[data-rca-drawer=sql]').open = true;
+          body.scrollTop = 240;
+          const after = bar.getBoundingClientRect().bottom;
+          const ok =
+            tabs.length === 4 &&
+            tabs.every((t) => t.scrollWidth <= t.clientWidth + 1) &&
+            parent.scrollWidth <= parent.clientWidth + 1 &&
+            body.scrollWidth <= body.clientWidth + 1 &&
+            before === after &&
+            after <= body.getBoundingClientRect().top;
+          body.scrollTop = 0;
+          body.querySelector('details[data-rca-drawer=sql]').open = false;
+          return {
+            ok,
+            tabs: tabs.map((t) => [t.clientWidth, t.scrollWidth]),
+            widths: [body.clientWidth, body.scrollWidth],
+          };
+        });
+        check(layout.ok, lang + ' width ' + width + ' ' + JSON.stringify(layout));
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await center();
+    }
+    for (const id of ['sensor_anomaly', 'culvert_flooding', 'er_congestion']) {
+      await choose(id);
+      await pane.locator('[data-rca-confidence]').waitFor();
+      assertNoCjk('RCA ' + id, await pane.textContent());
+      assertNoCjk('RCA pins', (await page.locator('.pin-rca').allTextContents()).join(' '));
+    }
+    await tab('queries');
+    await click('header [data-copilot-launch]');
+    const revision = await page.evaluate(() => window.__CITY_DEBUG__.getStateRevision());
+    await ask('Why is the hospital gate congested?');
+    await waitOverlay(5);
+    await page.locator('.cp-markdown [data-chat-entity="emergency:AMB-01"]').waitFor();
+    await ask('Lin Xiao’s day');
+    await waitOverlay(0);
+    await click('[data-chat-clear]');
+    await tab('rca');
+    await waitOverlay(5);
+    await click('[data-theme-toggle]');
+    await page.route('https://mock-byok.test/**', async (route) => {
+      const req = route.request();
+      const headers = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'POST, OPTIONS',
+        'access-control-allow-headers': 'Content-Type, Authorization',
+      };
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const last = req.postDataJSON().messages.at(-1);
+      if (last.role === 'tool' && /SELECT|params|sql/i.test(last.content))
+        failures.push('raw evidence in model context');
+      const message =
+        last.role === 'tool'
+          ? {
+              content:
+                '**Gate congestion**\n\nDepartures from [[company:starlight]] coincide with a short green at [[node:7]]. [[emergency:AMB-01]] exceeds the five-minute target.',
+            }
+          : {
+              tool_calls: [
+                {
+                  id: 'rca',
+                  type: 'function',
+                  function: { name: 'run_root_cause_analysis', arguments: '{"caseId":"er_congestion"}' },
+                },
+              ],
+            };
+      await route.fulfill({ headers, json: { choices: [{ message }] } });
+    });
+    await click('[data-byok-config-btn]');
+    await page.locator('[data-byok-baseurl]').fill('https://mock-byok.test/v1');
+    await page.locator('[data-byok-model]').fill('mock-city-model');
+    await page.locator('[data-byok-apikey]').fill('mock');
+    await click('[data-byok-close]');
+    await ask('Why is the hospital gate congested?');
+    await page.locator('.cp-markdown [data-chat-entity="node:7"]').waitFor();
+    await waitOverlay(5);
+    assertNoCjk('City RCA Copilot', await page.locator('.cp-answer').innerText());
+    await shot('05-rca-copilot-dark-en');
+    await click('.cp-answer [data-rca-playbook=emergency_bypass]');
+    await page.locator('[data-workbench-panel=agent] [data-proposal-approve]').waitFor();
+    await waitOverlay(0);
+    check(
+      await page.evaluate(
+        (rev) =>
+          window.__rcaDebug === window.__CITY_DEBUG__ &&
+          window.__rcaDebug.getActiveState().t === 65700 &&
+          window.__rcaDebug.getStateRevision() === rev,
+        revision,
+      ),
+      'handoff time or premature write',
+    );
+    check(!failures.length, failures.join(', '));
+    console.log(
+      '[verify-browser] City RCA cases, responsive tabs, Wiki, source gating, evolution and Copilot passed',
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function main() {
   const cliBaseUrl = parseBaseUrlArg();
   const screenshotsDir = parseScreenshotsDirArg();
@@ -2933,6 +3175,15 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-rca-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityRca(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-markdown-only')) {
       const browser = await launchBrowser();
       try {
@@ -3002,6 +3253,7 @@ async function main() {
       const browser = await launchBrowser();
       try {
         await verifyCityDemo(browser, baseUrl, screenshotsDir);
+        await verifyCityRca(browser, baseUrl, screenshotsDir);
         await verifyCityEntityLinks(browser, baseUrl, screenshotsDir);
         await verifyCityNature(browser, baseUrl, screenshotsDir);
         await verifyCityAgent(browser, baseUrl, screenshotsDir);

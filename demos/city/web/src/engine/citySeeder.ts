@@ -205,6 +205,11 @@ export function buildCityBaseSeedSql(): string[] {
     ),
   );
 
+  statements.push(
+    'UPDATE gis.roads SET depression_m = 2.6 WHERE id = 14',
+    "INSERT INTO traffic.departure_corridors VALUES ('starlight', 14, 7, 0.2, 37) ON CONFLICT DO NOTHING",
+  );
+
   // 4. gis.stations & gis.parks
   const stationRows = city.stations.map(
     (s) => `(${s.id}, ${sqlStr(s.name)}, ${sqlStr(termIn(s.name, 'en'))}, ${sqlStr(s.line)}, ${sqlStr(termIn(s.line, 'en'))}, ${s.location.x}, ${s.location.y})`,

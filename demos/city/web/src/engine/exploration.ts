@@ -18,6 +18,7 @@ export type MapFocus = {
   label?: string;
 };
 export type SceneCommand =
+  | { type: 'rca'; result: import('./cityRca').RcaResult }
   | { type: 'focus'; key: string; wiki: boolean }
   | { type: 'map'; focus: MapFocus }
   | { type: 'time'; time: number; playing: boolean }

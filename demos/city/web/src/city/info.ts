@@ -24,6 +24,10 @@ interface SourceInfo {
 }
 
 const SOURCE_INFO = (): Record<SourceId, SourceInfo> => ({
+  ops: {
+    identifies: tr('车辆、泵站与运行观测对象编号', 'Vehicle, pump and operational observation IDs'),
+    classes: [':EmergencyVehicle', ':DrainagePump'],
+  },
   gis: {
     identifies: tr(
       '建筑编号、道路编号与路口编号；保存几何形状与名称',
@@ -374,8 +378,8 @@ function layerCard(
       ${head(tr('分层视图', 'Layered view'), tr('数据源层', 'Source layer'))}
       <p class="card-desc">${escape(
         tr(
-          '底层是八个独立的系统，各自由不同的部门维护，结构与更新频率各不相同。VKG 不把它们复制到一起，查询时由联邦查询引擎直接访问每个数据源。',
-          'The bottom layer holds eight independent systems, each maintained by a different team with its own structure and update rate. The VKG does not copy them together; at query time the federated query engine accesses each source directly.',
+          '底层是九个独立的系统，各自由不同的部门维护，结构与更新频率各不相同。VKG 不把它们复制到一起，查询时由联邦查询引擎直接访问每个数据源。',
+          'The bottom layer holds nine independent systems, each maintained by a different team with its own structure and update rate. The VKG does not copy them together; at query time the federated query engine accesses each source directly.',
         ),
       )}</p>
       ${label(tr(`数据源（${on.size} / ${SOURCES.length} 已接入）`, `Sources (${on.size} / ${SOURCES.length} connected)`))}

@@ -1,3 +1,4 @@
+import { handoff, proofEntry } from './rcaView';
 import { citationReferences, element, entityButton, renderChatMarkdown } from './chatMarkdown';
 import { resolveWikiCitations, type WikiCitation } from '../engine/cityWiki';
 import { currentLang, tr } from '../i18n/runtime';
@@ -72,7 +73,7 @@ function suggestions() {
     const button = element('button');
     button.type = 'button';
     button.dataset.promptChip = String(i);
-    button.append(icon(paths[i]), element('span', tr(zh, en)));
+    button.append(icon(paths[i] ?? paths[0]), element('span', tr(zh, en)));
     return button;
   });
 }
@@ -141,6 +142,7 @@ function evidence(turn: Turn) {
       element('p', tr(s.summaryZh, s.summaryEn)),
       element('pre', JSON.stringify(s.args ?? {})),
     );
+    if (r?.rca) section.append(...r.rca.evidence.map(proofEntry));
     if (r?.sql) section.append(element('pre', r.sql));
     if (r && ['query_city_sql', 'describe_city_ontology_and_schema', 'run_vkg_query'].includes(r.toolId)) {
       section.append(element('pre', JSON.stringify(r.data, null, 2)));
@@ -162,6 +164,8 @@ function report(turn: Turn) {
   const result = turn.results.at(-1);
   if (turn.error) article.append(element('p', formatByokError(turn.error, currentLang()), 'cp-copy is-error'));
   else if (turn.reply) article.append(renderChatMarkdown(turn.reply, turn.citations, currentLang()));
+  else if (result?.rca)
+    article.append(renderChatMarkdown(tr(result.summaryZh,result.summaryEn),turn.citations,currentLang()));
   else if (result)
     article.append(
       element(
@@ -192,6 +196,8 @@ function report(turn: Turn) {
   const rows = (sql?.data.rows as Record<string, unknown>[] | undefined)?.slice(0, 6);
   if (rows?.length) article.append(dataTable(rows));
   if (turn.steps.length) article.append(evidence(turn));
+  const diagnosis = [...turn.results].reverse().find(r => r.rca)?.rca;
+  if (diagnosis && !turn.error && !result?.proposal) article.append(handoff(diagnosis));
   const slot = element('div');
   slot.dataset.decision = '';
   article.append(slot);
@@ -395,6 +401,8 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
           // Yield a paint for local SQL work, even when data is already cached.
           await new Promise((resolve) => requestAnimationFrame(resolve));
           const result = await runBuiltin(question, ctx, previous);
+          if ('rca' in result && result.rca)
+            turn.citations = await resolveWikiCitations(ctx.pg,ctx.activeVersion,ctx.detail,result.impactedEntities);
           proposal = result.proposal ?? undefined;
         }
         if (control.signal.aborted) throw Error('Cancelled');

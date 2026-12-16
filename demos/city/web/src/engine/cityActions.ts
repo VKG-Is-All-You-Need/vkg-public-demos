@@ -185,10 +185,18 @@ async function applyActionMutationInTx(
         `UPDATE ops.entity_observations_ts SET value = GREATEST(0.6, ROUND((value * 0.42)::numeric, 1)) WHERE entity_id = $1 AND metric = 'queue_vehicles' AND sim_time >= $2 AND sim_time < $3`,
         [`node:${intersectionId}`, dayStartSlot, dayEnd],
       );
-      await update(
-        `UPDATE ops.entity_observations_ts SET value = GREATEST(2.8, ROUND((value * 0.68)::numeric, 1)) WHERE entity_id = 'building:10' AND metric = 'er_ambulance_eta_min' AND sim_time >= $1 AND sim_time < $2`,
-        [dayStartSlot, dayEnd],
-      );
+      if (intersectionId === 7) {
+        await update(
+          `UPDATE ops.entity_observations_ts SET value = GREATEST(2.8, ROUND((value * 0.68)::numeric, 1))
+           WHERE (entity_id, metric) IN (('building:10','er_ambulance_eta_min'), ('emergency:AMB-01','dispatch_eta_min'))
+           AND sim_time >= $1 AND sim_time < $2`,
+          [dayStartSlot, dayEnd],
+        );
+        await update(
+          `UPDATE ops.emergency_vehicles SET eta_minutes = $1 WHERE id = 'AMB-01'`,
+          [await sample('emergency:AMB-01', 'dispatch_eta_min')],
+        );
+      }
 
       const queueAfter = await sample(`node:${intersectionId}`, 'queue_vehicles');
       const queue = queueBefore === null ? '' : `${queueBefore} → ${queueAfter}`;
@@ -232,6 +240,8 @@ async function applyActionMutationInTx(
         throw new Error(`Emergency vehicle ${vehicleId} not found.`);
       }
       const evBefore = evRes.rows[0];
+      // A different scenario may have changed the live vehicle at a later time.
+      evBefore.eta_minutes = await sample(`emergency:${vehicleId}`, 'dispatch_eta_min') ?? evBefore.eta_minutes;
 
       const roadsBeforeRes = await tx.query<{
         id: number;

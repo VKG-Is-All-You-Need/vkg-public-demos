@@ -302,11 +302,12 @@ export function renderCityPage(lang: Locale): string {
             <aside class="panel panel-queries" data-i18n-aria="ui.queries" aria-label="${escapeHtml(tCity(lang, 'ui.queries'))}">
               <div class="workbench-tabs" role="tablist">
                 <button type="button" role="tab" aria-selected="true" data-workbench-tab="queries" data-i18n="ui.tabQueries">${escapeHtml(tCity(lang, 'ui.tabQueries'))}</button>
+                <button type="button" role="tab" aria-selected="false" data-workbench-tab="rca" data-i18n="ui.tabRca">${escapeHtml(tCity(lang, 'ui.tabRca'))}</button>
                 <button type="button" role="tab" aria-selected="false" data-workbench-tab="agent" data-i18n="ui.tabAgent">${escapeHtml(tCity(lang, 'ui.tabAgent'))}</button>
                 <button type="button" role="tab" aria-selected="false" data-workbench-tab="evolution" data-i18n="ui.tabEvolution">${escapeHtml(tCity(lang, 'ui.tabEvolution'))}</button>
               </div>
 
-              <div class="workbench-pane" data-workbench-panel="queries">
+              <div class="workbench-pane panel-body" data-workbench-panel="queries">
                 <div class="group-tabs" role="tablist" data-i18n-aria="ui.groups" aria-label="${escapeHtml(tCity(lang, 'ui.groups'))}">${groupTabsHtml}</div>
                 <div class="queries" data-queries-list>${queriesHtml}</div>
                 <div class="privacy">
@@ -325,7 +326,8 @@ export function renderCityPage(lang: Locale): string {
                 </div>
               </div>
 
-              <div class="workbench-pane" data-workbench-panel="agent" hidden>
+              <div class="workbench-pane panel-body rca" data-workbench-panel="rca" hidden></div>
+              <div class="workbench-pane panel-body" data-workbench-panel="agent" hidden>
                 <p class="agent-guide" data-i18n="ui.playbooksHead">${escapeHtml(tCity(lang, 'ui.playbooksHead'))}</p>
                 <div class="playbooks-grid">${playbooksHtml}</div>
 
@@ -342,7 +344,7 @@ export function renderCityPage(lang: Locale): string {
                 </details>
               </div>
 
-              <div class="workbench-pane" data-workbench-panel="evolution" hidden>
+              <div class="workbench-pane panel-body" data-workbench-panel="evolution" hidden>
                 <div class="evo-box">
                   <div class="evo-head">
                     <p class="panel-label" data-i18n="ui.evolutionTitle">${escapeHtml(tCity(lang, 'ui.evolutionTitle'))}</p>

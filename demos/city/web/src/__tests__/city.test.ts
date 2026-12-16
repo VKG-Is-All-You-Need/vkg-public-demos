@@ -33,9 +33,9 @@ describe('City demo spatial model, bilingual VKG queries & GLB catalog', () => {
     }
   });
 
-  it('exposes all 8 simulated data sources in both Chinese and English', () => {
-    expect(SOURCES).toHaveLength(8);
-    expect(ALL_SOURCES).toHaveLength(8);
+  it('exposes all 9 simulated data sources in both Chinese and English', () => {
+    expect(SOURCES).toHaveLength(9);
+    expect(ALL_SOURCES).toHaveLength(9);
 
     setLang('zh');
     expect(SOURCES.map((s) => s.name)).toContain('城市基础数据');

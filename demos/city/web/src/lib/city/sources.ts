@@ -2,7 +2,7 @@
 import { isEnglish } from '../../i18n/runtime';
 
 export type SourceId =
-  'gis' | 'traffic' | 'mobility' | 'iot' | 'weather' | 'commerce' | 'hr' | 'community';
+  'gis' | 'traffic' | 'mobility' | 'iot' | 'weather' | 'commerce' | 'hr' | 'community' | 'ops';
 
 export interface DataSource {
   id: SourceId;
@@ -44,6 +44,15 @@ function source(
 }
 
 export const SOURCES: DataSource[] = [
+  source(
+    {
+      id: 'ops', system: 'PostgreSQL', catalog: 'ops',
+      tables: ['emergency_vehicles', 'drainage_pumps', 'entity_observations_ts'],
+      color: '#26a69a',
+    },
+    { name: '应急调度', refresh: '实时', description: '救护车、排涝泵站与道路运行指标。' },
+    { name: 'Emergency operations', refresh: 'Live', description: 'Ambulance dispatch, drainage pumps and road metrics.' },
+  ),
   source(
     {
       id: 'gis',
