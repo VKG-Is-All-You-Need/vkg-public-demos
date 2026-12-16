@@ -208,7 +208,7 @@ const TOOLS: RegisteredTool[] = [
       assertAllowedKeys(obj, ['entityKey', 'entity_id'], 'read_entity_wiki');
       if (obj.entity_id !== undefined) return {entityKey:reqString(obj,'entity_id','read_entity_wiki',50)};
       const entityKey = reqString(obj, 'entityKey', 'read_entity_wiki', 40);
-      if (!/^[a-z_]+:[A-Za-z0-9_-]+$/.test(entityKey)) {
+      if (!/^[a-z_-]+:[A-Za-z0-9_-]+$/.test(entityKey)) {
         throw new Error('entityKey must match <type>:<id> format.');
       }
       return { entityKey };
@@ -237,6 +237,8 @@ const TOOLS: RegisteredTool[] = [
         data: {
           entityKey: wiki.entityKey,
           className: wiki.className,
+          document:wiki.documentText,
+          turtle:wiki.turtle,
           titleZh: wiki.titleZh,
           titleEn: wiki.titleEn,
           facts: wiki.facts.filter(f => f.connected).map(f => ({

@@ -364,6 +364,7 @@ function renderPortalHtml(demos) {
               <span class="btn-launch-label">${escapeHtml(zhCopy.launchDemo)}</span>
               <span aria-hidden="true">→</span>
             </a>
+            ${demo.slug==='city'?'<a class="btn-builder" href="./city/?view=builder&amp;lang=zh">本体构造视图</a>':''}
             <a class="btn-source" href="${GITHUB_REPO_URL}/tree/main/demos/${escapeHtml(demo.slug)}" target="_blank" rel="noreferrer">
               ${escapeHtml(zhCopy.docsOntology)}
             </a>
@@ -709,7 +710,10 @@ function renderPortalHtml(demos) {
         color: var(--ink-muted);
       }
 
+      .btn-builder { border:1px solid currentColor; padding:8px 12px; border-radius:10px; font-size:13px; font-weight:600; color:var(--accent-ink); }
+      .btn-builder:hover { text-decoration:underline; }
       .card-actions {
+        flex-wrap:wrap;
         margin-top: auto;
         padding-top: 1rem;
         display: flex;
@@ -1065,7 +1069,7 @@ ${archHtml}
     <script id="vkg-portal-data" type="application/json">${safeJsonSerialize(embeddedPayload)}</script>
     <script type="module">
       import {
-        buildDemoHref,
+        buildDemoHref, withLocale,
         getLocale,
         getLocaleToggleMeta,
         initLocale,
@@ -1213,6 +1217,11 @@ ${archHtml}
           const enginesLabel = card.querySelector('[data-chip-label="engines"]');
           const launchLink = card.querySelector('.btn-launch');
           const launchLabel = card.querySelector('.btn-launch-label');
+          const builder=card.querySelector('.btn-builder');
+          if(builder){
+            builder.href=withLocale('./city/?view=builder', locale);
+            builder.textContent=locale==='zh'?'本体构造视图':'Ontology Builder';
+          }
           const sourceLink = card.querySelector('.btn-source');
 
           if (domainBadge) domainBadge.textContent = \`\${demo.num} · \${locData.domain}\`;

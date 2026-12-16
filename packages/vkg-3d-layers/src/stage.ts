@@ -30,7 +30,13 @@ export interface Pin {
   shown: boolean;
 }
 
+export function shouldRender(manualPaused: boolean, hidden: boolean, intersecting: boolean) {
+  return !manualPaused && !hidden && intersecting;
+}
+
 export interface Stage {
+  setPaused(paused: boolean): void;
+  resize(): void;
   container: HTMLElement;
   pinLayer: HTMLElement;
   renderer: THREE.WebGLRenderer;
@@ -326,6 +332,11 @@ export function createStage(
     canvas,
     reduced,
     mix: 0,
+    resize,
+    setPaused(value) {
+      manualPaused = value;
+      syncRunning();
+    },
     addPin,
     removePins,
     makeLine,
@@ -390,12 +401,15 @@ export function createStage(
     if (running) frame = requestAnimationFrame(tick);
     else cancelAnimationFrame(frame);
   };
-  const visibility = new IntersectionObserver(([entry]) =>
-    setRunning(entry.isIntersecting && !document.hidden),
-  );
+  let manualPaused = false;
+  let intersecting = false;
+  const syncRunning = () => setRunning(shouldRender(manualPaused, document.hidden, intersecting));
+  const visibility = new IntersectionObserver(([entry]) => {
+    intersecting = entry.isIntersecting;
+    syncRunning();
+  });
   visibility.observe(container);
-  const onVisibilityChange = () =>
-    setRunning(!document.hidden && container.getBoundingClientRect().bottom > 0);
+  const onVisibilityChange = syncRunning;
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   function dispose() {

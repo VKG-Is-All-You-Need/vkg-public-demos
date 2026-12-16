@@ -82,7 +82,21 @@ export interface CitySemanticBundle {
   classCatalog: Record<string, ClassCatalogEntry>;
 }
 
+const graphClasses = [
+  ['TimeWindow', '时间窗口', 'Time window', 'time:Interval', 'time'],
+  ['IncidentEvent', '事件', 'Incident', 'prov:Entity', 'event'],
+  ['RootCauseEvent', '根因事件', 'Root cause', 'prov:Entity', 'event'],
+  ['Document', '文档', 'Document', 'prov:Entity', 'doc'],
+  ['ActionType', '动作能力', 'Action type', 'prov:Plan', 'action-type'],
+  ['ActionExecution', '动作执行', 'Action execution', 'prov:Activity', 'action'],
+];
 const V10_CLASS_CATALOG: Record<string, ClassCatalogEntry> = {
+  ...Object.fromEntries(graphClasses.map(([name,labelZh,labelEn,parent,key])=>[':'+name,{
+    iri:'city:'+name,labelZh,labelEn,superClasses:[parent],sourceSchema:'semantic',
+    sourceTables:['semantic.entities','semantic.links'],
+    r2rmlTemplate:'https://vkg.city/entity/'+key+'/{id}',
+    guardrailRulesZh:['唯一实体标识'],guardrailRulesEn:['One entity key'],minVersion:'v1.0' as const,
+  }])),
   ':UrbanTree': {
     iri: 'city:UrbanTree', labelZh: '城市乔木', labelEn: 'Urban tree',
     superClasses: ['geo:Feature'], sourceSchema: 'gis + iot + weather',
@@ -370,6 +384,18 @@ const V10_CLASS_CATALOG: Record<string, ClassCatalogEntry> = {
 
 const V11_CLASS_CATALOG: Record<string, ClassCatalogEntry> = {
   ...V10_CLASS_CATALOG,
+  ':FloodReading': {
+    iri: 'city:FloodReading',
+    labelZh: '水位读数',
+    labelEn: 'Flood reading',
+    superClasses: ['city:WaterDepthObservation'],
+    sourceSchema: 'hydro_ext',
+    sourceTables: ['hydro_ext.flood_readings'],
+    r2rmlTemplate: 'https://vkg.city/entity/flood_reading/{sensor_id}/{sim_time}',
+    guardrailRulesZh: ['水深为 0 至 250 厘米'],
+    guardrailRulesEn: ['Depth between 0 and 250 cm'],
+    minVersion: 'v1.1',
+  },
   ':FloodSensor': {
     iri: 'city:FloodSensor',
     labelZh: '积水监测传感节点 (v1.1)',

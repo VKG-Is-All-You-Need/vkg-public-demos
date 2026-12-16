@@ -1,3 +1,4 @@
+import {resolveLayer} from '../city/layerFocus';
 import { parseWhen, retrievalIntent } from './retrievalIntent';
 import { cases } from './cityRca';
 import { DAY, dayOf, formatTime } from '../lib/city/time';
@@ -27,6 +28,8 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
   const q = prompt.trim();
   const call = (id: string, args: Record<string, unknown> = {}) => invokeCityTool(id, args, ctx);
   if (/^(?:select|with)\b/i.test(q)) return call('query_city_sql', { sql: q });
+  if(resolveLayer(q)!==undefined)return call('locate_on_map',{query:q});
+  if(/^(time|event|doc|action-type|action):[\w-]+$/i.test(q))return call('read_entity_wiki',{entity_id:q});
   const plan=retrievalIntent(q,ctx);
   if(plan)return call(plan.id,plan.args);
   const {day,time,when,text}=parseWhen(q);
@@ -77,7 +80,7 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
   const theme = /深色|暗色|dark/i.test(q) ? 'dark' : /浅色|亮色|light mode/i.test(q) ? 'light' : undefined;
   const view = /分层|四层|layers/i.test(q) ? 'layers' : /城市视图|3d city/i.test(q) ? 'city' : undefined;
   if (theme || view) return call('set_view_mode', { ...(theme ? { theme } : {}), ...(view ? { view } : {}) });
-  const keys = q.match(/[a-z_]+:[a-z_0-9-]+/gi);
+  const keys = q.match(/[a-z_-]+:[a-z_0-9-]+/gi);
   if (keys?.length && /高亮|标出|highlight/i.test(q))
     return call('highlight_3d_entities', { entity_ids: keys });
   if (/路况|堵|交通|排队|traffic|congestion|queue/i.test(q)) return call('get_traffic_overview', when);

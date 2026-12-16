@@ -1,3 +1,5 @@
+import {layerMask,type SoloLayer} from './layerFocus';
+import {sourceCatalog} from '../lib/city/sourceCatalog';
 /**
  * Ported baseline from VKG-Is-All-You-Need (35eae67b) src/scripts/city/scene.ts
  * Interactive 3D scene for VKG × Urban Data Fusion (City view + 4-layer VKG view).
@@ -109,7 +111,7 @@ export interface CityScene {
   setSources(sources: ReadonlySet<SourceId>): void;
   setDetail(detail: boolean): void;
   setNightView(night: boolean): void;
-  showRca(result: RcaResult | null): void;
+  showRca(result: RcaResult | null, fly?: boolean): void;
   showCopilot(focus: MapFocus | null, fly?: boolean): void;
   showAction(proposal: ActionProposal | null, status?: ActionExecutionResult['status'], fly?: boolean): void;
   setOperationalOverlay(overlay: OperationalSnapshotOverlay): void;
@@ -117,6 +119,9 @@ export interface CityScene {
   select(info: SelectionInfo | null): void;
   focus(target: FocusTarget): void;
   setView(view: View): void;
+  setSoloLayer(id:SoloLayer):void;
+  getSoloLayer():SoloLayer;
+  setPaused(value:boolean):void;
   resetView(): void;
   tour(step: CityTourStep | null): void;
   updateTourMarker(marker: string | null): void;
@@ -126,6 +131,7 @@ export interface CityScene {
   getCameraPose(): { position: [number, number, number]; target: [number, number, number] };
   getPickScreenPoint(sel: Selection): { x: number; y: number } | null;
   getMetrics(): SceneMetrics;
+  getFrameCount():number;
   dispose(): void;
 }
 
@@ -246,7 +252,7 @@ const labelHtml = (label: string) => {
 const sourceDots = (ids: SourceId[]) =>
   `<span class="dots">${ids.map((id) => `<i style="--c:${sourceById.get(id)!.color}"></i>`).join('')}</span>`;
 const sourcePin = (source: DataSource, on: boolean) =>
-  `<b>${escapeHtml(source.catalog)}</b>${on ? '' : `<span>${tr('未接入', 'not connected')}</span>`}`;
+  `<b>${escapeHtml(source.catalog)}</b><span>${sourceCatalog[source.id].badge}</span>${on ? '' : `<span>${tr('未接入', 'not connected')}</span>`}`;
 
 function flatRing(inner: number, outer: number, color: THREE.ColorRepresentation, opacity: number) {
   const mesh = new THREE.Mesh(
@@ -308,6 +314,9 @@ export async function createCityScene(
   const darkness = (t: number) => (nightView ? 0.92 : nightAt(t));
   let mode: Mode = darkness(options.t) > 0.5 ? 'night' : 'day';
   let view: View = options.view;
+  let solo: SoloLayer = null;
+  let visibleLayers = layerMask(null);
+  let frameCount = 0;
   stage.mix = view === 'layers' ? 1 : 0;
   let simT = options.t;
   let playing = false;
@@ -1289,6 +1298,7 @@ export async function createCityScene(
   // Layered view
   const layerRoot = new THREE.Group();
   scene.add(layerRoot);
+  const sheets: THREE.Object3D[][]=[];
   const planeMaterials: THREE.MeshBasicMaterial[] = [];
   const outlineLines: Line2[] = [];
   const makePlane = (y: number, halfW: number, halfD: number, tint: THREE.Color) => {
@@ -1311,6 +1321,7 @@ export async function createCityScene(
       0.55,
     );
     outlineLines.push(outline);
+    sheets.push([plane,outline]);
     layerRoot.add(plane, outline);
   };
   makePlane(LAYER.mapping, HALF_W, HALF_D, ACCENT);
@@ -1330,8 +1341,8 @@ export async function createCityScene(
       layer: 'ontology',
       render: () =>
         layerLabel(
-          tr('本体', 'Ontology'),
-          tr('TBox：类与类之间的关系', 'TBox: relations between classes'),
+          tr('智能体与动作', 'Agents & actions'),
+          tr('SHACL 校验与执行审计','SHACL validation and provenance'),
         ),
     },
     {
@@ -1340,7 +1351,7 @@ export async function createCityScene(
       layer: 'graph',
       render: () =>
         layerLabel(
-          tr('虚拟知识图谱', 'Virtual knowledge graph'),
+          tr('动态本体图谱', 'Dynamic ontology'),
           tr('同一 IRI 的记录汇合为一个实体', 'Records with the same IRI merge into one entity'),
         ),
     },
@@ -1350,7 +1361,7 @@ export async function createCityScene(
       layer: 'mapping',
       render: () =>
         layerLabel(
-          tr('映射', 'Mappings'),
+          tr('虚拟映射', 'Virtual mappings'),
           tr('每个数据源各有一组映射', 'One set of mappings per source'),
         ),
     },
@@ -1360,13 +1371,13 @@ export async function createCityScene(
       layer: 'data',
       render: () =>
         layerLabel(
-          tr('数据源', 'Data sources'),
+          tr('异构数据源','Heterogeneous sources'),
           tr('九个独立系统，查询时访问', 'Nine independent systems, accessed at query time'),
         ),
     },
   ];
   const layerPins = layerPinDefs.map((def) => {
-    const pin = stage.addPin(def.render(), def.pos, def.className, 'layers');
+    const pin = stage.addPin(def.render(), def.pos.clone(), def.className, 'layers');
     pin.element.dataset.layer = def.layer;
     return { pin, render: def.render };
   });
@@ -1390,8 +1401,18 @@ export async function createCityScene(
       roughness: 0.45,
       transparent: true,
     });
-    for (let k = 0; k < 3; k++) {
-      const disc = new THREE.Mesh(discGeometry, material);
+    const format = sourceCatalog[source.id].badge;
+    for (let k = 0; k < (format === 'SQL' || format === 'TSDB' ? 3 : 1); k++) {
+      const disc = new THREE.Mesh(
+        format === 'SQL' || format === 'TSDB'
+          ? discGeometry
+          : format === 'MQTT'
+            ? new THREE.OctahedronGeometry(21)
+            : format === 'REST'
+              ? new THREE.SphereGeometry(16)
+              : new THREE.BoxGeometry(30, 34, 8),
+        material,
+      );
       disc.position.copy(base).setY(6 + k * 12);
       disc.userData.source = source.id;
       infoMeshes.push(disc);
@@ -1421,6 +1442,21 @@ export async function createCityScene(
     }
   };
 
+  // Capability nodes and mapping labels stay on their own horizontal planes.
+  const actionsGroup=new THREE.Group();
+  layerRoot.add(actionsGroup);
+  const actionPins=['adjust_signal_timing','activate_emergency_corridor','dispatch_drainage_pump','close_road_corridor'].map((key,i)=>{
+    const pos=new THREE.Vector3((i%2-.5)*490,LAYER.ontology,(Math.floor(i/2)-.5)*190);
+    const mesh=new THREE.Mesh(new THREE.OctahedronGeometry(15),new THREE.MeshBasicMaterial({color:AMBER}));
+    mesh.position.copy(pos);
+    actionsGroup.add(mesh);
+    const pin=stage.addPin(key,pos.clone().setY(pos.y+22),'pin-class pin-capability','layers');
+    pin.element.dataset.cls=':ActionType';
+    return pin;
+  });
+  const mappingPins=SOURCES.map((src,i)=>stage.addPin(
+    sourceCatalog[src.id].relations[0]+' → '+sourceCatalog[src.id].classes[0],
+    new THREE.Vector3((i%3-1)*410,LAYER.mapping,(Math.floor(i/3)-1)*235),'pin-mapping','layers',false));
   interface ClassNode {
     mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
     position: THREE.Vector3;
@@ -1434,19 +1470,20 @@ export async function createCityScene(
     if (signature === classSignature) return false;
     classSignature = signature;
     stage.disposeGroup(classGroup);
-    stage.removePins('pin-class');
+    stage.removePins('pin-query-class');
     classNodes.clear();
+    classes=[...new Set([...classes,':TimeWindow',':IncidentEvent',':RootCauseEvent',':Document',':ActionType',':ActionExecution'])];
     const parents = new Set(subclass.map(([, parent]) => parent));
-    const rows = [
-      { list: classes.filter((c) => !parents.has(c)), z: 80 },
-      { list: classes.filter((c) => parents.has(c)), z: -90 },
-    ];
+    const rows = [{ list: classes.filter((c) => parents.has(c)), z: -265 }];
+    const leaves = classes.filter((c) => !parents.has(c));
+    for (let i = 0; i < leaves.length; i += 4)
+      rows.push({ list: leaves.slice(i, i + 4), z: -160 + Math.floor(i / 4) * 155 });
     for (const { list, z } of rows) {
-      const spacing = Math.min(210, 880 / Math.max(1, list.length));
+      const spacing = Math.min(285, 1140 / Math.max(1, list.length));
       list.forEach((name, i) => {
         const position = new THREE.Vector3(
           (i - (list.length - 1) / 2) * spacing,
-          LAYER.ontology,
+          LAYER.graph,
           z,
         );
         const mesh = new THREE.Mesh(
@@ -1463,14 +1500,21 @@ export async function createCityScene(
         classGroup.add(mesh);
         stage.addPin(
           escapeHtml(name),
-          position.clone().setY(LAYER.ontology + 14),
-          'pin-class',
+          position.clone().setY(LAYER.graph + 14),
+          'pin-class pin-query-class',
           'layers',
         ).element.dataset.cls = name;
         classNodes.set(name, { mesh, position });
       });
     }
-    for (const [child, parent] of subclass) {
+    const relations: [string, string][] = [
+      [':IncidentEvent', ':TimeWindow'],
+      [':RootCauseEvent', ':IncidentEvent'],
+      [':Document', ':IncidentEvent'],
+      [':ActionType', ':ActionExecution'],
+      [':ActionExecution', ':TimeWindow'],
+    ];
+    for (const [child, parent] of [...subclass, ...relations]) {
       const a = classNodes.get(child);
       const b = classNodes.get(parent);
       if (a && b) classGroup.add(stage.makeLine([a.position, b.position], AMBER, 2.2, 0.9));
@@ -1811,7 +1855,13 @@ export async function createCityScene(
     for (const node of nodes) {
       if (Number.isNaN(node.position.x)) node.position.copy(node.target);
       else node.position.lerp(node.target, k);
-      node.group.visible = node.visible;
+      node.group.visible = node.visible && (visibleLayers.graph || visibleLayers.mapping);
+      node.mesh.visible = visibleLayers.graph;
+      if (node.halo) node.halo.visible = visibleLayers.graph;
+      node.gate.visible = visibleLayers.mapping;
+      node.drop.visible = visibleLayers.connectors;
+      if (node.typeLine) node.typeLine.visible = visibleLayers.graph;
+      for (const link of node.links) link.line.visible = visibleLayers.connectors;
       const appear = reduced ? 1 : easeOut(clamp01((now - node.born) / 600));
       const p = node.position;
       node.mesh.position.copy(p);
@@ -1840,15 +1890,15 @@ export async function createCityScene(
           stage.setSegment(node.typeLine, cls.position, scratch.copy(cls.position).lerp(p, appear));
       }
       if (node.pin) {
-        node.pin.anchor.set(p.x, LAYER.graph + 16, p.z);
-        node.pin.shown = node.visible && appear > 0.6;
+        node.pin.anchor.set(p.x, LAYER.graph + (solo === 3 ? 96 : 16), p.z);
+        node.pin.shown = visibleLayers.graph && node.visible && appear > 0.6;
       }
     }
 
     for (const entry of relationLines.values()) {
       const a = graphNodes.get(entry.relation.from);
       const b = graphNodes.get(entry.relation.to);
-      const shown = Boolean(a?.visible && b?.visible);
+      const shown = visibleLayers.graph && Boolean(a?.visible && b?.visible);
       entry.line.visible = shown;
       if (entry.pin) entry.pin.shown = shown;
       if (!a || !b || !shown) continue;
@@ -1984,6 +2034,16 @@ export async function createCityScene(
   };
   const goHome = () => {
     follow = null;
+    if (solo) {
+      const y = [0, 0, LAYER.mapping, LAYER.graph, LAYER.ontology][solo];
+      const target = new THREE.Vector3(0, y, solo === 1 ? HALF_D + 65 : 0);
+      const distance = solo === 4 ? 860 : solo === 1 ? 1620 : 1490;
+      stage.flyToPose(
+        target.clone().add(new THREE.Vector3(0, 0.84, 0.57).multiplyScalar(distance * frame(1.35, 2.6))),
+        target,
+      );
+      return;
+    }
     const pose = homes[view]();
     stage.flyToPose(pose.position, pose.target);
   };
@@ -2744,7 +2804,7 @@ export async function createCityScene(
     if (showV11) {
       opsVersionPin = stage.addPin(
         `<b>hydro_ext (v1.1)</b><span>4 ${tr('内涝节点', 'flood sensors')}</span>`,
-        new THREE.Vector3(HALF_W * 0.65, LAYER.graph + 18, HALF_D * 0.45),
+        new THREE.Vector3(0, LAYER.graph + 18, HALF_D * 0.78),
         'pin-entity pin-v11-layer',
         'layers',
       );
@@ -2815,7 +2875,7 @@ export async function createCityScene(
   };
   const pickInfo = (event: PointerEvent): InfoTarget | null => {
     if (stage.mix < 0.5) return null;
-    const hit = stage.pick(event, [...infoMeshes, ...classGroup.children]);
+    const hit = stage.pick(event, [...(visibleLayers.data?infoMeshes:[]), ...(visibleLayers.graph?classGroup.children:[])]);
     if (hit?.object.userData.source) return { type: 'source', id: hit.object.userData.source };
     if (hit?.object.userData.cls) return { type: 'class', name: hit.object.userData.cls };
     return null;
@@ -3283,7 +3343,32 @@ export async function createCityScene(
   const wikiCard = container.querySelector<HTMLElement>('[data-city-card]')!;
   const wideScreen = window.matchMedia('(min-width: 1450px)');
   let selectedPersonPin: Pin | undefined;
+  const physicalRoot = new THREE.Group();
+  for (const child of [...scene.children]) {
+    if (child !== layerRoot && !(child instanceof THREE.Light) && child !== camera) physicalRoot.add(child);
+  }
+  scene.add(physicalRoot);
+  const isolate = (id: SoloLayer) => {
+    solo = id;
+    visibleLayers = layerMask(id);
+    container.dataset.solo = String(id ?? '');
+    physicalRoot.visible = !id;
+    sheets.forEach((sheet, i) => sheet.forEach((mesh) => (mesh.visible = !id || id === i + 2)));
+    infoMeshes.forEach((mesh) => (mesh.visible = visibleLayers.data));
+    pillars.forEach((p) => (p.pin.shown = visibleLayers.data));
+    classGroup.visible = relationRoot.visible = visibleLayers.graph;
+    actionsGroup.visible = visibleLayers.ontology;
+    particleMesh.visible = visibleLayers.connectors;
+    actionPins.forEach((pin) => (pin.shown = visibleLayers.ontology));
+    mappingPins.forEach((pin) => (pin.shown = id === 2));
+    layerPins.forEach(({ pin }, i) => {
+      pin.shown = visibleLayers[pin.element.dataset.layer as LayerKey];
+      pin.anchor.copy(layerPinDefs[i].pos);
+      if (id === 3) pin.anchor.set(-330, LAYER.graph, -HALF_D + 35);
+    });
+  };
   stage.onFrame((now, dt) => {
+    frameCount++;
     // Match the space reserved by the docked dossier. The projection is
     // shared by WebGL, screen picking and the DOM labels.
     if (!reduced) for (const route of routeLines) route.material.dashOffset = -now / 52;
@@ -3301,7 +3386,7 @@ export async function createCityScene(
     const t0 = performance.now();
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -560, 560);
     controls.target.z = THREE.MathUtils.clamp(controls.target.z, -440, 520);
-    controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, 320);
+    controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, solo?650:320);
 
     const targetMix = view === 'layers' ? 1 : 0;
     if (stage.mix !== targetMix) {
@@ -3309,7 +3394,7 @@ export async function createCityScene(
       if (Math.abs(stage.mix - targetMix) < 0.002) stage.mix = targetMix;
     }
     const mix = stage.mix;
-    layerRoot.visible = mix > 0.01;
+    layerRoot.visible = view==='layers' && mix > 0.01;
     layerRoot.scale.y = Math.max(mix, 0.001);
     for (const material of planeMaterials) material.opacity = PALETTE[mode].planeOpacity * mix;
     buildingScale = 1 - (1 - FLAT) * mix;
@@ -3417,7 +3502,7 @@ export async function createCityScene(
         line.material.opacity = 0.74 + 0.26 * Math.abs(Math.sin(now / 180));
       }
     }
-    if (mix > 0.01) updateGraph(now, dt);
+    if (layerRoot.visible) updateGraph(now, dt);
 
     const asset = urbanAt(selection);
     if (asset && mix < 0.5) {
@@ -3482,6 +3567,7 @@ export async function createCityScene(
     const selected = selectionInfo?.selection;
     const shop = selected?.type === 'merchant' ? shops.find(s => s.slug === selected.id) : undefined;
     const company = selected?.type === 'company' ? companies.find(c => c.slug === selected.id) : undefined;
+    if(selected && ['event','time','doc','action-type','action'].includes(selected.type)){selectionEntity=null;return;}
     selectionEntity = selectionInfo
       ? {
           key: 'sel',
@@ -3491,7 +3577,7 @@ export async function createCityScene(
               ? 'intersection'
               : selectionInfo.selection.type === 'edge'
                 ? 'road'
-                : selectionInfo.selection.type,
+                : selectionInfo.selection.type as FusionEntity["kind"],
           ref: shop?.id ?? company?.id ?? selectionInfo.selection.id,
           label: selectionInfo.label,
           cls: selectionInfo.cls,
@@ -3526,7 +3612,7 @@ export async function createCityScene(
       const changed = operationalOverlay?.activeVersion !== overlay.activeVersion || !operationalOverlay;
       operationalOverlay = overlay;
       syncOperationalMeshes(overlay);
-      if (changed && activeRca) showRca(activeRca);
+      if (changed && activeRca) showRca(activeRca, false);
     },
     showResult(result, fresh) {
       const now = performance.now();
@@ -3700,8 +3786,16 @@ export async function createCityScene(
         }
       }
     },
+    getSoloLayer:()=>solo,
+    setSoloLayer(id) { isolate(view==='layers'?id:null); goHome(); },
+    setPaused(value) {
+      if (value) stage.cancelFlight();
+      stage.setPaused(value);
+      if (!value) stage.resize();
+    },
     setView(next) {
       if (next === view) return;
+      isolate(null);
       view = next;
       container.dataset.view = view;
       goHome();
@@ -3895,6 +3989,7 @@ export async function createCityScene(
         y: rect.top + ((1 - scratch.y) / 2) * rect.height,
       };
     },
+    getFrameCount:()=>frameCount,
     getMetrics() {
       const { renderer } = stage;
       const prevTarget = renderer.getRenderTarget();

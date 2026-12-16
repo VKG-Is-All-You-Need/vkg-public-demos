@@ -93,3 +93,22 @@ city:FloodSensorLinkedPumpProp a sh:PropertyShape ;
     sh:path city:linkedPumpOperational ;
     sh:hasValue true ;
     sh:message "Flood sensor violation (v1.1): linked drainage pump must remain operational when sensor is active"@en .
+
+# Temporal and operational graph
+city:GraphIdentityShape a sh:NodeShape ;
+    sh:targetClass city:TimeWindow, city:IncidentEvent, city:RootCauseEvent, city:Document, city:ActionType, city:ActionExecution ;
+    sh:property [ sh:path city:entityKey ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
+
+city:IntervalShape a sh:NodeShape ;
+    sh:targetClass city:TimeWindow ;
+    sh:property [ sh:path city:startSimTime ; sh:minCount 1 ; sh:lessThan city:endSimTime ] ;
+    sh:property [ sh:path city:endSimTime ; sh:minCount 1 ; sh:maxInclusive 604800 ] .
+
+city:ActivityShape a sh:NodeShape ;
+    sh:targetClass city:ActionExecution ;
+    sh:property [ sh:path city:simTime ; sh:minCount 1 ] ;
+    sh:property [ sh:path city:sha256 ; sh:minCount 1 ; sh:minLength 64 ] .
+
+city:AssessmentShape a sh:NodeShape ;
+    sh:targetClass city:CausalAssessment ;
+    sh:property [ sh:path city:evidenceStatus ; sh:minCount 1 ; sh:maxCount 1 ] .

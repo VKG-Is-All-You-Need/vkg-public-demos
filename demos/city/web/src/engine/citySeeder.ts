@@ -1,3 +1,4 @@
+import {graphSeed} from './cityGraphSchema';
 /**
  * Deterministic multi-schema seeder for `demos/city` PGlite WASM database.
  *
@@ -564,6 +565,7 @@ INSERT INTO audit.runtime_meta (key, value)
 VALUES ('state_revision', '1'), ('active_version', 'v1.0')
 ON CONFLICT (key) DO NOTHING;`);
 
+  statements.push(graphSeed(sqlStr));
   return statements;
 }
 

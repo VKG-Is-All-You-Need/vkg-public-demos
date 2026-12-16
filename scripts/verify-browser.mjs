@@ -3448,6 +3448,81 @@ async function verifyCityRca(browser, baseUrl, screenshotsDir) {
   }
 }
 
+async function verifyCityBuilder(browser, baseUrl, screenshotsDir) {
+  const page = await browser.newPage({ viewport: { width: 1680, height: 1060 } });
+  const monitor = attachPageMonitors(page, new URL(baseUrl).origin, { failOnAssetError: true });
+  const click = (selector) => page.locator(selector).first().click();
+  const shot = (name) => saveScreenshot(page, screenshotsDir, name + '.png');
+  try {
+    await page.goto(baseUrl + '?lang=zh');
+    await page.locator('[data-demo-slug=city]').evaluate((card) => card.scrollIntoView({ block: 'center' }));
+    await shot('01-portal-builder-entry-zh');
+    await click('#lang-toggle');
+    await page.locator('.btn-builder[href*="view=builder&lang=en"]').waitFor();
+    await click('#lang-toggle');
+    await click('.btn-builder[href*="view=builder&lang=zh"]');
+    await page.locator('.ob-detail[data-entity="building:10"]').waitFor({ timeout: 90000 });
+    if (await page.evaluate(() => window.__THREE__ || document.querySelector('canvas') !== null))
+      throw Error('Builder initialized a 3D scene');
+    await page.locator('[data-node="class:Park"]').press('Enter');
+    await page.locator('.ob-detail[data-entity="park:lakeside"]').waitFor();
+    await click('[data-step="4"]');
+    await page.locator('[data-entity="event:er_congestion"] [data-rdf] button').first().waitFor();
+    await shot('02-builder-stage1-vs-stage4-zh');
+    await click('[data-preview=iot]');
+    await page.waitForFunction(() => document.querySelector('.ob-preview pre')?.textContent.includes('topic'));
+    await shot('03-builder-source-sample-and-event-wiki-zh');
+    await click('[data-control=close]');
+    await click('.city-topbar [data-lang-toggle]');
+    await click('[data-theme-toggle]');
+    await click('[data-step="5"]');
+    await click('[data-control=evolve]');
+    await page.locator('.ob-detail[data-entity="flood_sensor:FS-01"]').waitFor();
+    await page.locator('[data-node="flood_sensor:FS-01"]').waitFor();
+    assertNoCjk('English Builder', await page.locator('body').innerText());
+    if (!page.url().includes('view=builder')) throw Error('Lost Builder deep link');
+    await shot('04-builder-v11-evolved-dark-en');
+    await click('[data-theme-toggle]');
+    await click('.city-topbar [data-lang-toggle]');
+    await click('[data-city-view=layers]');
+    await page.waitForFunction(() => window.__CITY_DEBUG__?.ready, null, { timeout: 90000 });
+    for (const layer of [1, 2, 4, 3]) {
+      await page.evaluate((id) => window.__CITY_DEBUG__.setSoloLayer(id), layer);
+      await page.waitForFunction((id) => {
+        const wanted = ['', '.pin-layer-data,.pin-source', '.pin-layer-map,.pin-mapping',
+          '.pin-layer-graph,.pin-query-class,.pin-entity,.pin-relation', '.pin-layer-onto,.pin-capability'][id];
+        const pins = [...document.querySelectorAll('.geo-pin')].filter(
+          (pin) => pin.offsetWidth && getComputedStyle(pin).visibility !== 'hidden');
+        return window.__CITY_DEBUG__.getSoloLayer() === id && pins.length && pins.every((pin) => pin.matches(wanted));
+      }, layer);
+    }
+    await page.waitForTimeout(2000);
+    await shot('05-layers-solo-l3-ontology-zh');
+    await click('[data-solo-layer="3"]');
+    if (await page.evaluate(() => window.__CITY_DEBUG__.getSoloLayer() !== null))
+      throw Error('Solo toggle did not restore all layers');
+    await click('[data-city-view=city]');
+    await page.waitForTimeout(3500);
+    await shot('06-city-3d-restored-hetero-sources-zh');
+    await click('[data-city-view=builder]');
+    const frame = await page.evaluate(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      return window.__CITY_DEBUG__.getFrameCount();
+    });
+    await page.waitForTimeout(500);
+    if (await page.evaluate((f) => window.__CITY_DEBUG__.getFrameCount() !== f ||
+        window.__CITY_DEBUG__.getActiveState().playing, frame)) throw Error('Builder failed to pause City');
+    await click('[data-control=reset]');
+    if (await page.evaluate(() => window.__CITY_DEBUG__.getVersion() !== 'v1.1')) throw Error('Reset lost evolution');
+    await click('[data-city-view=city]');
+    await page.waitForFunction((f) => window.__CITY_DEBUG__.getFrameCount() > f, frame);
+    monitor.assertClean('City Builder');
+    console.log('[verify-browser] City Builder, evolution, layer isolation and pause/resume passed');
+  } finally {
+    await page.close();
+  }
+}
+
 async function main() {
   const cliBaseUrl = parseBaseUrlArg();
   const screenshotsDir = parseScreenshotsDirArg();
@@ -3480,6 +3555,15 @@ async function main() {
     });
 
   try {
+    if (process.argv.includes('--city-builder-only')) {
+      const browser = await launchBrowser();
+      try {
+        await verifyCityBuilder(browser, baseUrl, screenshotsDir);
+      } finally {
+        await browser.close();
+      }
+      return;
+    }
     if (process.argv.includes('--city-modes-only')) {
       const browser = await launchBrowser();
       try {

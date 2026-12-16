@@ -220,6 +220,8 @@ it('keeps the tools and system prefix byte-stable while appending fresh user con
   expect(JSON.stringify(b.tools)).toEqual(JSON.stringify(c.tools));
   expect(a.tools).toHaveLength(14);
   expect(a.messages[0].content).toBe(cityPrompt());
+  expect(JSON.stringify(b.messages.slice(0, a.messages.length))).toBe(JSON.stringify(a.messages));
+  expect(JSON.stringify(c.messages.slice(0, b.messages.length))).toBe(JSON.stringify(b.messages));
   expect(b.messages.slice(0, a.messages.length)).toEqual(a.messages);
   expect(c.messages.slice(0, b.messages.length)).toEqual(b.messages);
   expect(a.messages.at(-1)?.content).toContain('Monday 08:30 | day_idx=0 | sim_time=30600');

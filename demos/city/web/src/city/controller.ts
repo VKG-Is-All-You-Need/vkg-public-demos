@@ -1,3 +1,7 @@
+import {createBuilder,showSample} from './ontologyBuilder';
+import {sourceCatalog} from '../lib/city/sourceCatalog';
+import type {SoloLayer} from './layerFocus';
+import {semanticKey} from '../engine/graphWiki';
 /**
  * Interactive City Dynamic Ontology Controller:
  * - Staged async boot: immediate 3D GLB first-paint + background PGlite WASM init
@@ -6,7 +10,7 @@
  * - Unified Ontology Tool Registry + 4 Playbooks + Human Approval Gate + BYOK
  * - Single-transaction v1.0 <-> v1.1 online ontology evolution + PROV-O audit chain
  */
-import { escapeHtml } from 'vkg-3d-layers';
+import { escapeHtml } from 'vkg-3d-layers/html';
 import { renderMarkersHtml } from '../appTemplate';
 import { cases, rcaBucket, type CaseId, type RcaResult } from '../engine/cityRca';
 import { renderRca } from './rcaView';
@@ -72,13 +76,16 @@ import type {
   SelectionInfo,
   View,
 } from './scene';
-import { renderWikiDossierHtml } from './wikiView';
+import { populateGraphText,renderWikiDossierHtml } from './wikiView';
 
+type PageView=View|'builder';
 export interface CityDebugApi {
+  getSoloLayer():SoloLayer;
+  setSoloLayer(id:SoloLayer):void;
   ready: boolean;
   dbReady: boolean;
   endTour(): void;
-  setView(view: View): void;
+  setView(view: PageView): void;
   setNightView(night: boolean): void;
   setPlaying(playing: boolean): void;
   setDay(day: number): void;
@@ -88,6 +95,7 @@ export interface CityDebugApi {
   getCameraPose(): { position: [number, number, number]; target: [number, number, number] } | null;
   getPickScreenPoint(sel: Selection): { x: number; y: number } | null;
   getMetrics(): SceneMetrics | null;
+  getFrameCount():number;
   openWiki(entityKey: string): Promise<void>;
   getVersion(): SemanticVersionId;
   getStateRevision(): number;
@@ -97,7 +105,7 @@ export interface CityDebugApi {
   getActiveState(): {
     t: number;
     day: number;
-    view: View;
+    view: PageView;
     nightView: boolean;
     playing: boolean;
     queryId: string;
@@ -217,7 +225,7 @@ function focusFor(queryId: CityQueryId, row: ResultRow): FocusTarget | null {
   }
 }
 
-export function initCity(root: HTMLElement, signal: AbortSignal): void {
+export function initCity(root: HTMLElement, signal: AbortSignal,initial:PageView='city'): void {
   const stage = root.querySelector<HTMLElement>('[data-city-stage]')!;
   const viewport = root.querySelector<HTMLElement>('[data-city-viewport]')!;
   const pinLayer = root.querySelector<HTMLElement>('[data-city-pins]')!;
@@ -298,7 +306,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   let speed = Number(
     speedButtons.find((b) => b.getAttribute('aria-pressed') === 'true')?.dataset.citySpeed ?? 10,
   );
-  let view: View = 'city';
+  let view: PageView = initial;
+  let solo: SoloLayer = null;
+  let sceneLoading = false;
+  let resumePlaying = false;
+  let suspendedLayer: SoloLayer = null;
+  let hasBuilt = initial === 'builder';
   let selection: Selection | null = null;
   let wikiBackStack: Selection[] = [];
   let wikiForwardStack: Selection[] = [];
@@ -531,7 +544,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (html !== lastCardHtml) {
       lastCardHtml = html;
       const logScroll = sameEntity ? card.querySelector('.wiki-ledger-scroll')?.scrollTop : 0;
+      const opened=sameEntity&&card.querySelector<HTMLDetailsElement>('[data-rdf]')?.open;
       card.innerHTML = html;
+      populateGraphText(card, wiki);
+      if (opened) card.querySelector('[data-rdf]')?.setAttribute('open', '');
       const log = card.querySelector('.wiki-ledger-scroll');
       if (log && logScroll) log.scrollTop = logScroll;
       card.scrollTop = prevScrollTop;
@@ -555,7 +571,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const key = JSON.stringify(info);
     if (key !== lastSelectionKey) {
       lastSelectionKey = key;
-      scene?.select(!detail && info.selection.type === 'person' ? null : info);
+      scene?.select(semanticKey.test(wiki.entityKey)||!detail && info.selection.type === 'person' ? null : info);
     }
   };
 
@@ -1055,7 +1071,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const setPlaying = (value: boolean) => {
     if (value && t >= endOfDay(DAY_COUNT - 1)) t = startOfDay(0);
-    playing = value;
+    playing = value && view!=='builder';
     playButton.setAttribute('aria-pressed', String(playing));
     syncPlayButtonLabel();
     cancelAnimationFrame(frame);
@@ -1085,7 +1101,18 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
   };
 
+  let sourceStamp = '';
   const syncSources = () => {
+    const nextSources = [...activeSourcesSet].sort().join(',');
+    if (engine && sourceStamp !== nextSources) {
+      void engine
+        .refreshGraph()
+        .then(() => {
+          if (view === 'builder') return builder.refresh();
+        })
+        .catch((err) => console.error('[city] graph', err));
+    }
+    sourceStamp = nextSources;
     sourceInputs.forEach(
       (input) => (input.checked = activeSourcesSet.has(input.dataset.source as SourceId)),
     );
@@ -1698,6 +1725,16 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const syncViewButton = () => {
     root.dataset.view = view;
+    viewButtons.find(b => b.dataset.cityView === 'builder')!.querySelector('span')!.textContent =
+      tr('本体构造', 'Builder');
+    const labels = [
+      tr('全部 4 层', 'All 4 Layers'), tr('L1 异构数据源', 'L1 Sources'),
+      tr('L2 虚拟映射', 'L2 Mapping'), tr('L3 动态本体图谱', 'L3 Ontology'),
+      tr('L4 智能体与动作', 'L4 Actions'),
+    ];
+    root.querySelector('.solo-bar')!.innerHTML = labels.map((text, i) =>
+      `<button data-solo-layer="${i}" aria-pressed="${i === (solo ?? 0)}">${text}</button>`,
+    ).join('');
     for (const button of viewButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.cityView === view));
     }
@@ -1727,20 +1764,112 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     const button = layersButton.getBoundingClientRect();
     hint.style.setProperty('--arrow', `${tools.right - (button.left + button.width / 2)}px`);
   };
-  if (!hintSeen()) layersButton.classList.add('is-new');
+  if (!hintSeen()&&initial==='city') layersButton.classList.add('is-new');
 
-  const setView = (next: View) => {
+  const builder = createBuilder(
+    root.querySelector('[data-builder]')!,
+    {
+      engine: () => engine,
+      context: () => ({ simTime: t, sources: activeSourcesSet, detail }),
+      async evolve() {
+        const result = await engine!.evolveToV11(t);
+        renderEvolutionSteps(result);
+        await syncVersionUi();
+        if (result.rolledBack) throw Error(tr(result.messageZh, result.messageEn));
+      },
+      locate: (key) => {
+        if (rcaOwner) {
+          clearRca();
+          switchWorkbenchTab('queries');
+        }
+        void openEntityByKey(key);
+      },
+      rca: (id) => {
+        rcaCase = id;
+        switchWorkbenchTab('rca');
+        void refreshRca();
+      },
+    },
+    signal,
+  );
+  const setView = (next: PageView) => {
     if (next === view) return;
+    const previous = view;
     view = next;
-    scene?.setView(view);
+    const url = new URL(location.href);
+    url.searchParams.set('view', view);
+    history.replaceState(history.state, '', url);
+    if (next === 'builder') suspendedLayer = solo;
+    if (view !== 'layers') solo = null;
+    else if (previous === 'builder') solo = suspendedLayer;
     syncViewButton();
+    if (view === 'builder') {
+      hasBuilt = true;
+      if (nativeFullscreen() || pseudoFullscreen) void toggleFullscreen();
+      resumePlaying = playing;
+      endTour();
+      setPlaying(false);
+      scene?.setPaused(true); // Stop WebGL even while the tab is visible.
+      startDbBoot();
+      builder.show();
+      root.scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (previous === 'builder') {
+      builder.hide();
+      scene?.setPaused(false);
+      scene?.setInsets(insets());
+      if (!scene) void loadScene();
+      root.scrollIntoView({ block: 'start' });
+      setPlaying(resumePlaying);
+      requestSnapshot(false);
+    }
+    scene?.setView(view);
     if (view === 'layers') {
       dismissHint();
       scene?.showRca(null);
-    } else if (rcaResult) scene?.showRca(rcaResult);
+      if (scene?.getSoloLayer() !== solo) scene?.setSoloLayer(solo);
+    } else if (rcaResult) scene?.showRca(rcaResult, previous !== 'builder');
   };
+  const setSoloLayer = (id: SoloLayer) => {
+    if (id !== null && ![1, 2, 3, 4].includes(id)) throw Error('Invalid layer');
+    setView('layers');
+    solo = id;
+    scene?.setSoloLayer(id);
+    syncViewButton();
+  };
+  root.querySelector('.solo-bar')!.addEventListener(
+    'click',
+    (ev) => {
+      const target = (ev.target as Element).closest<HTMLElement>('[data-solo-layer]');
+      if (!target) return;
+      const id = Number(target.dataset.soloLayer) as SoloLayer;
+      setSoloLayer(!id || id === solo ? null : id);
+      root.querySelector<HTMLElement>('[data-solo-layer="' + id + '"]')?.focus({ preventScroll: true });
+    },
+    { signal },
+  );
+  sourcesPanel.addEventListener(
+    'click',
+    (ev) => {
+      const btn = (ev.target as Element).closest<HTMLElement>('[data-sample]');
+      if (!btn || !engine) return;
+      const id = btn.dataset.sample as SourceId;
+      const dialog = root.querySelector<HTMLDialogElement>('.sample-dialog')!;
+      dialog.showModal();
+      void showSample(
+        dialog.querySelector('.source-payload')!,
+        sourceCatalog[id],
+        engine,
+        t,
+        activeSourcesSet.has(id),
+        selection ? selectionToEntityKey(selection) : undefined,
+      );
+    },
+    { signal },
+  );
   for (const button of viewButtons) {
-    button.addEventListener('click', () => setView(button.dataset.cityView as View), { signal });
+    button.addEventListener('click', () => setView(button.dataset.cityView as PageView), { signal });
   }
   root.addEventListener(
     'click',
@@ -2187,7 +2316,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     ready: false,
     dbReady: false,
     endTour,
-    setView,
+    setView,setSoloLayer,getSoloLayer:()=>solo,
     setNightView(value) {
       nightView = value;
       scene?.setNightView(value);
@@ -2208,6 +2337,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     getPickScreenPoint(sel) {
       return scene ? scene.getPickScreenPoint(sel) : null;
     },
+    getFrameCount:()=>scene?.getFrameCount()??0,
     getMetrics() {
       return scene ? scene.getMetrics() : null;
     },
@@ -2283,6 +2413,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         return;
       }
       engine = created;
+      if (view === 'builder') builder.show();
+      for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-sample]')) btn.disabled = false;
       syncAgentControls();
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.dbReady = true;
       await syncVersionUi();
@@ -2297,6 +2429,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   // Lazy load 3D scene immediately on stage intersection
   const loadScene = async () => {
+    if (sceneLoading || scene || view === 'builder') return;
+    sceneLoading = true;
     if (!webglAvailable()) {
       stage.classList.add('is-fallback');
       sceneStatusKind = 'no-webgl';
@@ -2315,11 +2449,16 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         { onSelect: select, onInfo: openInfo },
         { view, reducedMotion: reduced, t, sources: activeSourcesSet, detail, nightView },
       );
+      if(signal.aborted){scene.dispose();scene=null;return;}
       stage.classList.add('is-ready');
       sceneStatusKind = 'none';
       syncSceneStatus();
       scene.setInsets(insets());
+      const current = view as PageView;
+      if (current === 'builder') scene.setPaused(true);
+      else scene.setView(current);
       scene.resetView();
+      if(solo)scene.setSoloLayer(solo);
       scene.setTime(t, playing, speed);
       if (lastOverlay) scene.setOperationalOverlay(lastOverlay);
       if (rcaResult && view === 'city') scene.showRca(rcaResult);
@@ -2328,6 +2467,10 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       requestSnapshot(!activeProposal);
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.ready = true;
       requestAnimationFrame(() => startDbBoot());
+      if (hasBuilt || initial === 'layers') {
+        if (selection && !semanticKey.test(selectionToEntityKey(selection))) scene.focus(selection);
+        return;
+      }
       if (!reduced && !copilot.visible() && !rcaOwner) setPlaying(true);
       if (rcaOwner) return;
       if (tourSeen()) tourTimer = window.setTimeout(showHint, 1500);
@@ -2349,6 +2492,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     if (!copilot.visible()) return;
     switch (command.type) {
       case 'time': moveClock(command.time, command.playing); break;
+      case 'solo':setSoloLayer(command.layer); break;
       case 'view':
         if (command.view) setView(command.view);
         if (command.theme && document.documentElement.dataset.theme !== command.theme)
@@ -2459,6 +2603,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     }
     syncSceneStatus();
     syncDay(true);
+    syncViewButton();
+    if (view === 'builder') builder.show();
     syncPlayButtonLabel();
     syncNightButton();
     syncFullscreenLabel();
@@ -2514,7 +2660,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
     },
     { rootMargin: '200px' },
   );
-  loader.observe(stage);
+  if(initial==='builder'){startDbBoot();builder.show();}else loader.observe(stage);
 
   signal.addEventListener('abort', () => {
     cancelAnimationFrame(frame);

@@ -195,3 +195,38 @@ city:operatesAt a owl:ObjectProperty .
 city:hasOwner a owl:ObjectProperty .
 city:hasCounter a owl:ObjectProperty .
 city:visitor a owl:ObjectProperty .
+
+# Temporal and operational graph
+city:TimeWindow a owl:Class ; rdfs:subClassOf time:Interval .
+city:IncidentEvent a owl:Class ; rdfs:subClassOf prov:Entity .
+city:RootCauseEvent a owl:Class ; rdfs:subClassOf prov:Entity .
+city:Document a owl:Class ; rdfs:subClassOf prov:Entity .
+city:ActionType a owl:Class ; rdfs:subClassOf prov:Plan .
+city:ActionExecution a owl:Class ; rdfs:subClassOf prov:Activity .
+city:CausalAssessment a owl:Class .
+city:entityKey a owl:DatatypeProperty .
+city:startSimTime a owl:DatatypeProperty .
+city:endSimTime a owl:DatatypeProperty .
+city:simTime a owl:DatatypeProperty .
+city:status a owl:DatatypeProperty .
+city:sha256 a owl:DatatypeProperty .
+city:auditId a owl:DatatypeProperty .
+city:ontologyVersion a owl:DatatypeProperty .
+city:evidenceStatus a owl:DatatypeProperty .
+city:during a owl:ObjectProperty .
+city:involves a owl:ObjectProperty .
+city:includesEntity a owl:ObjectProperty .
+city:candidateCause a owl:ObjectProperty .
+city:incident a owl:ObjectProperty .
+city:executes a owl:ObjectProperty .
+city:undoes a owl:ObjectProperty .
+city:references a owl:ObjectProperty .
+city:reports a owl:ObjectProperty .
+city:responseOption a owl:ObjectProperty .
+city:targets a owl:ObjectProperty .
+
+city:Road a owl:Class ; owl:equivalentClass city:RoadSegment .
+city:Lake a owl:Class ; rdfs:subClassOf city:WaterBody .
+city:Tree a owl:Class ; owl:equivalentClass city:UrbanTree .
+city:SignalPhase a owl:Class .
+city:Trip a owl:Class ; rdfs:subClassOf city:TravelRecord .

@@ -1,4 +1,4 @@
-import { escapeHtml } from 'vkg-3d-layers';
+import { escapeHtml } from 'vkg-3d-layers/html';
 import type { Locale } from 'vkg-i18n';
 import type { ActionExecutionResult, ActionProposal } from '../engine/cityActions';
 import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookSpec, type PlaybookStepLog } from '../engine/playbooks';

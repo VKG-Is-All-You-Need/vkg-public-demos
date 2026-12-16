@@ -1,3 +1,4 @@
+import {sourceCatalog} from '../lib/city/sourceCatalog';
 /**
  * Renders the LLM Wiki Entity Dossier inside `[data-city-card]` for `demos/city`.
  *
@@ -6,7 +7,7 @@
  */
 import type { WikiLedger } from '../engine/wikiRecords';
 import { urbanMetrics } from '../engine/urbanSeries';
-import { escapeHtml } from 'vkg-3d-layers';
+import { escapeHtml } from 'vkg-3d-layers/html';
 import type { EntityTimeSeriesResult } from '../engine/cityQueriesPg';
 import type { EntityWikiDossier, WikiLinkItem, WikiNoteEntry } from '../engine/cityWiki';
 import { getToolDescriptor } from '../engine/toolRegistry';
@@ -231,7 +232,7 @@ export function renderWikiDossierHtml(
     const value = f.connected ? tr(f.valueZh, f.valueEn) : tr('数据源未接入', 'Source disconnected');
     const extra = links.slice(3);
     return `<li class="${f.connected ? '' : 'is-off'}" style="--source:${sourceColor(f.source)}">
-      <span class="card-source">${escapeHtml(sourceLabel(f.source))}</span>
+      <span class="card-source">${escapeHtml(sourceLabel(f.source))} · ${sourceCatalog[f.source].badge}</span>
       <div class="card-text"><strong>${escapeHtml(label)}${f.labelLink && f.connected ? ' ' + inlineLink(f.labelLink) : ''}</strong>
         ${escapeHtml(value)} ${links.slice(0, 3).map(inlineLink).join(' ')}
         ${extra.length ? `<details class="wiki-more" data-wiki-list="row-${i}" ${options.openLists?.has('row-' + i) ? 'open' : ''}>
@@ -278,7 +279,7 @@ export function renderWikiDossierHtml(
         </div>
       </div>
       <div class="card-actions">
-        <button type="button" class="card-close" data-wiki-fly title="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}" aria-label="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}">◎</button>
+        <button ${/^(event|time|action-type|doc|action):/.test(wiki.entityKey)?'hidden':''} type="button" class="card-close" data-wiki-fly title="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}" aria-label="${escapeHtml(tr('聚焦 3D 视角', 'Fly 3D Camera'))}">◎</button>
         <button type="button" class="card-close" data-card-collapse aria-expanded="${!options.collapsed}" aria-label="${escapeHtml(collapseLabel)}" title="${escapeHtml(collapseLabel)}">${options.collapsed ? CHEVRON_UP : CHEVRON_DOWN}</button>
         <button type="button" class="card-close" data-card-close aria-label="${escapeHtml(closeLabel)}" title="${escapeHtml(closeLabel)}">${CLOSE_ICON}</button>
       </div>
@@ -294,6 +295,8 @@ export function renderWikiDossierHtml(
     <p class="card-iri"><code>${privatePerson ? tr('已脱敏', 'Masked') : escapeHtml(wiki.entityKey)}</code><span>${escapeHtml(wiki.className)}</span></p>
 
     <div class="wiki-body">
+      ${wiki.documentText?'<pre data-doc-text></pre>':''}
+      ${!privatePerson && wiki.turtle?'<details class="wiki-yaml" data-rdf><summary>RDF / Turtle</summary><pre class="wiki-yaml-pre"></pre></details>':''}
       ${!wiki.detail ? `<button type="button" class="wiki-unmask" data-wiki-detail>
         ${tr('聚合模式 · 显示人员明细', 'Aggregate mode · Show names')}</button>` : ''}
       <details ${privatePerson ? 'hidden' : ''} class="wiki-yaml" data-wiki-frontmatter${options.yamlOpen ? ' open' : ''}>
@@ -305,7 +308,7 @@ export function renderWikiDossierHtml(
 
         <ul class="card-rows" role="list">${factsHtml}</ul>
         ${ledgers}
-        ${privatePerson ? '' : renderSparklineSvg(wiki.timeSeries, options.simTime)}
+        ${privatePerson || !wiki.timeSeries.metric ? '' : renderSparklineSvg(wiki.timeSeries, options.simTime)}
         ${wiki.secondarySeries ? renderSparklineSvg(wiki.secondarySeries, options.simTime) : ''}
       </section>
 
@@ -341,4 +344,20 @@ export function renderWikiDossierHtml(
       </p>
     </div>
   `;
+}
+
+// Document excerpts are untrusted plain text, including Markdown syntax.
+export function populateGraphText(root:HTMLElement,wiki:EntityWikiDossier){
+ const excerpt=root.querySelector('[data-doc-text]');
+ if(excerpt && wiki.documentText) excerpt.textContent=wiki.documentText[currentLang()];
+ const pre=root.querySelector('[data-rdf] pre');
+ if(!pre||!wiki.turtle)return;
+ const parts=wiki.turtle.split(/(<https:\/\/vkg\.city\/entity\/[\w-]+\/[\w-]+>)/);
+ for(const part of parts){
+ if(!part.startsWith('<https://vkg.city/entity/')){pre.append(part);continue;}
+ const key=part.slice('<https://vkg.city/entity/'.length,-1).replace('/',':');
+ const button=document.createElement('button');
+ button.dataset.wikiLink=key;button.textContent=part;button.title=key;
+ pre.append(button);
+ }
 }

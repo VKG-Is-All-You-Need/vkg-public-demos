@@ -1,3 +1,4 @@
+import {offlineNote,sourceCatalog} from '../lib/city/sourceCatalog';
 /**
  * Ported from VKG-Is-All-You-Need (35eae67b) src/scripts/city/info.ts
  * Descriptions for data sources, VKG layers, and ontology classes shown in the detail card.
@@ -5,7 +6,7 @@
 import { tCity } from '../i18n/dict';
 import { currentLang, tr } from '../i18n/runtime';
 import { CITY_SEMANTIC_BUNDLES, type SemanticVersionId } from '../engine/semanticBundles';
-import { CITY_MAPPING, CITY_ONTOLOGY, type CityResult } from '../lib/city/queries';
+import { CITY_MAPPING, type CityResult } from '../lib/city/queries';
 import { SOURCES, sourceById, type SourceId } from '../lib/city/sources';
 import type { InfoTarget, LayerKey } from './scene';
 
@@ -37,8 +38,8 @@ const SOURCE_INFO = (): Record<SourceId, SourceInfo> => ({
   },
   traffic: {
     identifies: tr(
-      '车牌号与路口编号；车辆位置每 5 秒一条',
-      'License plates and intersection IDs; one vehicle position every 5 seconds',
+      '车辆、信号相位和离场通道编号',
+      'Vehicle, signal phase and departure corridor IDs',
     ),
     classes: [':Vehicle', ':Bus', ':Taxi', ':TrafficLight', ':RoadSegment'],
   },
@@ -295,10 +296,10 @@ const queryChips = (list: QueryRef[]) =>
 const layerChips = (except?: LayerKey) =>
   (
     [
-      ['data', tr('数据源层', 'Source layer')],
-      ['mapping', tr('映射层', 'Mapping layer')],
-      ['graph', tr('知识图谱层', 'Graph layer')],
-      ['ontology', tr('本体层', 'Ontology layer')],
+      ['data', tr('异构数据源','Heterogeneous sources')],
+      ['mapping', tr('虚拟映射','Virtual mappings')],
+      ['graph', tr('动态本体图谱','Dynamic ontology')],
+      ['ontology', tr('智能体与动作', 'Agents & actions')],
     ] as [LayerKey, string][]
   )
     .filter(([id]) => id !== except)
@@ -316,7 +317,8 @@ function sourceCard(id: SourceId, on: ReadonlySet<SourceId>, queries: QueryRef[]
   const mappings = mappingsOf(id);
   return `
     ${head(`${tr('数据源', 'Data source')} · ${source.system}`, source.name, source.color)}
-    <p class="card-desc">${escape(source.description)}</p>
+    <p class="card-desc">${escape(source.description)} ${offlineNote()}</p>
+    <code>${sourceCatalog[id].mime}</code>
     <div class="card-facts">
       <p><span>${escape(tr('更新', 'Updates'))}</span>${escape(source.refresh)}</p>
       <p><span>catalog</span><code>${source.catalog}</code></p>
@@ -330,7 +332,7 @@ function sourceCard(id: SourceId, on: ReadonlySet<SourceId>, queries: QueryRef[]
     ${label(tr('表', 'Tables'))}
     <div class="card-chips">${source.tables.map((t) => `<span class="card-chip is-static"><code>${source.catalog}.${t}</code></span>`).join('')}</div>
     ${label(tr('在本体中映射为', 'Mapped to'))}
-    <div class="card-chips">${info.classes.map(classChip).join('')}</div>
+    <div class="card-chips">${[...new Set([...info.classes,...sourceCatalog[id].classes])].map(classChip).join('')}</div>
     ${mappings.length ? `${label(tr('映射（节选）', 'Mappings (excerpt)'))}<pre class="card-code">${escape(mappings.join('\n\n'))}</pre>` : ''}
     ${label(tr(`用到它的查询（${used.length} 条）`, `Queries that use it (${used.length})`))}
     <div class="card-chips">${queryChips(used)}</div>
@@ -346,7 +348,8 @@ function classCard(
   queries: QueryRef[],
   usage: ClassUsage,
 ): string {
-  const info = CLASS_INFO()[name];
+  const entry=CITY_SEMANTIC_BUNDLES['v1.0'].classCatalog[name];
+  const info = CLASS_INFO()[name]??(entry?{text:tr(entry.labelZh,entry.labelEn)+' · '+entry.superClasses.join(', '),sources:[name===':Document'?'community' as const:'ops' as const]}:null);
   const parents = SUBCLASS.filter(([c]) => c === name).map(([, p]) => p);
   const children = SUBCLASS.filter(([, p]) => p === name).map(([c]) => c);
   const used = queries.filter((q) => usage.get(name)?.includes(q.id));
@@ -371,16 +374,13 @@ function layerCard(
   activeVersion: SemanticVersionId = 'v1.0',
 ): string {
   const bundle = CITY_SEMANTIC_BUNDLES[activeVersion];
-  const mappingExcerpt = activeVersion === 'v1.1' ? bundle.mappingTurtle : CITY_MAPPING;
-  const ontologyExcerpt = activeVersion === 'v1.1' ? bundle.ontologyTurtle : CITY_ONTOLOGY;
+  const mappingExcerpt = bundle.mappingTurtle;
+  const ontologyExcerpt = bundle.ontologyTurtle;
   if (id === 'data') {
     return `
-      ${head(tr('分层视图', 'Layered view'), tr('数据源层', 'Source layer'))}
+      ${head(tr('分层视图', 'Layered view'), tr('异构数据源','Heterogeneous sources'))}
       <p class="card-desc">${escape(
-        tr(
-          '底层是九个独立的系统，各自由不同的部门维护，结构与更新频率各不相同。VKG 不把它们复制到一起，查询时由联邦查询引擎直接访问每个数据源。',
-          'The bottom layer holds nine independent systems, each maintained by a different team with its own structure and update rate. The VKG does not copy them together; at query time the federated query engine accesses each source directly.',
-        ),
+        offlineNote(),
       )}</p>
       ${label(tr(`数据源（${on.size} / ${SOURCES.length} 已接入）`, `Sources (${on.size} / ${SOURCES.length} connected)`))}
       <div class="card-chips">${SOURCES.map((s) => sourceChip(s.id, on.has(s.id))).join('')}</div>
@@ -390,7 +390,7 @@ function layerCard(
   if (id === 'mapping') {
     const counts = SOURCES.map((s) => [s, mappingsOf(s.id).length] as const).filter(([, n]) => n);
     return `
-      ${head(tr('分层视图', 'Layered view'), tr('映射层', 'Mapping layer'))}
+      ${head(tr('分层视图', 'Layered view'), tr('虚拟映射','Virtual mappings'))}
       <p class="card-desc">${escape(
         tr(
           '映射说明本体中的每个类和属性对应哪个数据源的哪些表与列。每条映射由 IRI 模板（target）和一条 SQL（source）组成；不同数据源的记录只要生成同一个 IRI，就在图谱中合并为同一个实体。',
@@ -408,12 +408,9 @@ function layerCard(
     const entities = result?.entities ?? [];
     const merged = entities.filter((e) => e.sources.length >= 2);
     return `
-      ${head(tr('分层视图', 'Layered view'), tr('虚拟知识图谱层', 'Virtual knowledge graph layer'))}
+      ${head(tr('分层视图', 'Layered view'), tr('动态本体图谱','Dynamic ontology'))}
       <p class="card-desc">${escape(
-        tr(
-          '这一层的实体并不存储在任何地方，只在查询时由映射生成。每个实体连到描述它的数据源；连到多个数据源的实体，就是融合的结果。',
-          'Entities in this layer are not stored anywhere; the mappings produce them at query time. Each entity links to the sources that describe it, and an entity linked to several sources is the result of fusion.',
-        ),
+        tr('业务记录、时间窗口、事件和动作通过实体标识关联。','Stable entity keys link records, time windows, incidents and actions.'),
       )}</p>
       <div class="card-stats">
         <p><b>${entities.length}</b><span>${escape(tr('当前查询中的实体', 'Entities in this query'))}</span></p>
@@ -435,12 +432,9 @@ function layerCard(
   }
   const classes = [...new Set([...Object.keys(CLASS_INFO()), ...usage.keys()])];
   return `
-    ${head(tr('分层视图', 'Layered view'), tr('本体层', 'Ontology layer'))}
+    ${head(tr('分层视图', 'Layered view'), tr('智能体与动作', 'Agents & actions'))}
     <p class="card-desc">${escape(
-      tr(
-        '本体（TBox）定义街区中有哪些类以及类之间的关系，例如公交车与出租车都是运营车辆，咖啡馆是商店。查询写在这些类上；查询上位类时，子类的实例会通过推理一并返回。场景中只显示当前查询用到的类。',
-        'The ontology (TBox) defines which classes exist in the district and how they relate: buses and taxis are both service vehicles, a café is a shop. Queries are written over these classes; querying a superclass also returns instances of its subclasses through reasoning. The scene shows only the classes used by the current query.',
-      ),
+      tr('智能体提出动作，经人工确认和 SHACL 校验后执行。每次尝试都留有审计记录。','Agents propose actions for human review and SHACL validation. Every attempt has an audit record.'),
     )}</p>
     ${label(tr(`类（${classes.length} 个）`, `Classes (${classes.length})`))}
     <div class="card-chips">${classes.map(classChip).join('')}</div>

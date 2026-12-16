@@ -801,6 +801,10 @@ export async function queryEntityTimeSeries(
   const to = day * DAY + DAY_END - 1;
   const t0 = nowMs();
 
+  if (/^(time|event|doc|action-type|action):/.test(entityKey)) {
+    return {entityId:entityKey,metric:'',unit:'',threshold:null,currentValue:null,points:[],
+      executedSql:'SELECT * FROM semantic.entities WHERE entity_key=$1',params:[entityKey],sqlDurationMs:0};
+  }
   const target = attendanceTarget(entityKey);
   if (target) {
     await ensureDayHydrated(pg, day);

@@ -94,6 +94,7 @@ export async function liveContext(ctx: ToolContext, lang: Locale) {
       dayOf(ctx.simTime) +
       ' | sim_time=' +
       Math.floor(ctx.simTime),
+    'Graph: semantic.entities, semantic.links, semantic.actions, semantic.assessments. Look up time:, event:, doc:, action-type:, action: with search_entities and get_entity_wiki. For layer focus use locate_on_map query.',
     JSON.stringify({ ...snapshot, revision: stateRevision }),
   ].join('\n');
 }
@@ -148,7 +149,7 @@ const groupKinds: Record<string, string> = {
 
 function reference(field: string, value: unknown, group: string) {
   if (typeof value !== 'number' && typeof value !== 'string') return;
-  if (typeof value === 'string' && /^[a-z_]+:[a-z0-9_-]+$/i.test(value)) return value;
+  if (typeof value === 'string' && /^[a-z_-]+:[a-z0-9_-]+$/i.test(value)) return value;
   const kind = field === 'id' ? groupKinds[group] : kinds[field];
   if (typeof kind === 'string') return kind + ':' + value;
   if (field === 'slug') return (group === 'profile' ? 'company:' : 'merchant:') + value;

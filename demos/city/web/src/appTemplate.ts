@@ -1,4 +1,5 @@
-import { escapeHtml } from 'vkg-3d-layers';
+import {sourceCatalog} from './lib/city/sourceCatalog';
+import { escapeHtml } from 'vkg-3d-layers/html';
 import {
   buildPortalHref,
   getLocaleToggleMeta,
@@ -247,6 +248,7 @@ export function renderCityPage(lang: Locale): string {
           <span class="source-need" data-source-need="${source.id}" hidden>${escapeHtml(tCity(lang, 'ui.need'))}</span>
           <span class="source-switch" aria-hidden="true"><span></span></span>
         </label>
+        <button type="button" disabled class="source-sample" data-sample="${source.id}"><b>${sourceCatalog[source.id].badge}</b><small>${lang==='zh'?'样本':'Sample'}</small></button>
         <button
           type="button"
           class="source-info"
@@ -288,7 +290,23 @@ export function renderCityPage(lang: Locale): string {
 
       <section class="wide" data-i18n-aria="page.scene" aria-label="${escapeHtml(tCity(lang, 'page.scene'))}">
         <div class="city xp" data-city>
+          <div class="city-modes">
+            <div class="view-switch" role="group" data-i18n-aria="ui.view" aria-label="${escapeHtml(tCity(lang, 'ui.view'))}">
+                  <button type="button" data-city-view="city" aria-pressed="true">
+                    ${renderIcon('map', 15)}
+                    <span data-i18n="ui.city">${escapeHtml(tCity(lang, 'ui.city'))}</span>
+                  </button>
+                  <button type="button" data-city-view="layers" aria-pressed="false">
+                    ${renderIcon('layers', 15)}
+                    <span data-i18n="ui.layers">${escapeHtml(tCity(lang, 'ui.layers'))}</span>
+                  </button>
+                  <button type="button" data-city-view="builder" aria-pressed="false"><span>${lang==='zh'?'本体构造':'Builder'}</span></button>
+                </div>
+            <nav class="solo-bar"></nav>
+          </div>
+          <div data-builder class="ob"></div>
           <div class="stage city-stage" data-city-stage>
+            <dialog class="sample-dialog"><form method="dialog"><button>×</button></form><div class="source-payload"></div></dialog>
             <div class="viewport" data-city-viewport>
               <div class="pins" data-city-pins aria-hidden="true"></div>
               <p class="status" data-city-status role="status"></p>
@@ -548,16 +566,7 @@ export function renderCityPage(lang: Locale): string {
                   ${renderIcon('sparkles', 15)}
                   <span data-i18n="ui.tour">${escapeHtml(tCity(lang, 'ui.tour'))}</span>
                 </button>
-                <div class="view-switch" role="group" data-i18n-aria="ui.view" aria-label="${escapeHtml(tCity(lang, 'ui.view'))}">
-                  <button type="button" data-city-view="city" aria-pressed="true">
-                    ${renderIcon('map', 15)}
-                    <span data-i18n="ui.city">${escapeHtml(tCity(lang, 'ui.city'))}</span>
-                  </button>
-                  <button type="button" data-city-view="layers" aria-pressed="false">
-                    ${renderIcon('layers', 15)}
-                    <span data-i18n="ui.layers">${escapeHtml(tCity(lang, 'ui.layers'))}</span>
-                  </button>
-                </div>
+
                 <button type="button" class="lang-switch" data-lang-toggle="${escapeHtml(toggleMeta.nextLocale)}" title="${escapeHtml(toggleMeta.ariaLabel)}" aria-label="${escapeHtml(toggleMeta.ariaLabel)}" aria-pressed="${String(toggleMeta.ariaPressed)}">
                   ${escapeHtml(toggleMeta.label)}
                 </button>
@@ -765,6 +774,7 @@ export function applyPageChromeLocale(app: HTMLElement, locale: Locale): void {
     const nameEl = row.querySelector<HTMLElement>('.source-name');
     const sysEl = row.querySelector<HTMLElement>('.source-system');
     const infoBtn = row.querySelector<HTMLButtonElement>('[data-info-source]');
+    row.querySelector('small')!.textContent=locale==='zh'?'样本':'Sample';
     if (nameEl) nameEl.textContent = source.name;
     if (sysEl) sysEl.textContent = source.system;
     if (infoBtn) {

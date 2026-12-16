@@ -11,8 +11,7 @@ export const easeOut = (t: number) => 1 - (1 - t) ** 3;
 /** 与帧率无关的指数阻尼系数：每秒向目标靠近的程度由 rate 决定。 */
 export const damp = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
-export const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export { escapeHtml } from './html';
 
 /** 平面四边形的轮廓线（用于各层边框）。 */
 export function rectOutline(halfW: number, halfD: number): THREE.Vector3[] {

@@ -85,6 +85,13 @@ export function createCityEvolutionEngine(
           // FS-01 has the same calibration as the road model. A v1.0 pump
           // commit may already have drained some slots before onboarding.
           await tx.exec(`
+            CREATE OR REPLACE VIEW semantic.gauges AS
+            SELECT id, id AS title_zh, id AS title_en FROM hydro_ext.flood_sensors WHERE id='FS-01';
+            INSERT INTO semantic.entity_links
+            SELECT src,predicate,'flood_sensor:'||id,'v1.1' FROM hydro_ext.flood_sensors
+            CROSS JOIN (VALUES ('event:culvert_flooding','monitoredBy'),
+              ('action-type:dispatch_drainage_pump','usesSensor')) AS links(src,predicate)
+            WHERE id='FS-01' ON CONFLICT DO NOTHING;
             UPDATE hydro_ext.flood_readings r SET depth_cm = o.value
             FROM ops.entity_observations_ts o, ops.drainage_pumps p
             WHERE p.id = 'PUMP-01' AND p.status = 'active' AND r.sensor_id = 'FS-01'
@@ -295,6 +302,9 @@ export function createCityEvolutionEngine(
             [String(nextRevision)],
           );
 
+          // Detach the optional schema as part of the same rollback.
+          await tx.exec(`CREATE OR REPLACE VIEW semantic.gauges AS
+            SELECT null::text AS id,null::text AS title_zh,null::text AS title_en WHERE false`);
           const auditRecord = await appendProvRecordInTx(tx, {
             actionType: 'switch_semantic_version',
             actor,

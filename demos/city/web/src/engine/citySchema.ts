@@ -1,3 +1,4 @@
+import {graphDDL} from './cityGraphSchema';
 /**
  * PostgreSQL / PGlite WASM multi-schema DDL for `demos/city`.
  *
@@ -513,6 +514,7 @@ GRANT SELECT ON iot.env_readings, iot.devices, iot.footfall_hourly, iot.lamp_sch
   audit.runtime_meta, audit.semantic_versions TO city_public_reader;
 GRANT USAGE ON SCHEMA community, mobility TO city_detail_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA community, mobility, commerce, hr, traffic, iot TO city_detail_reader;
+${graphDDL}
 `;
 
 export const CITY_V11_HYDRO_EXT_DDL_SQL = `

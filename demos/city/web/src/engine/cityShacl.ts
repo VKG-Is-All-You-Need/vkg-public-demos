@@ -1,3 +1,4 @@
+import {graphTurtle,type GraphEntity} from './graphWiki';
 /**
  * W3C SHACL RDF Turtle projection & guardrail evaluator for `demos/city`.
  *
@@ -232,7 +233,15 @@ export async function validateCityTxShacl(
   candidateCorridorIds: readonly number[] = [],
 ): Promise<CityShaclValidationResult> {
   const state = await readShaclStateFromTx(tx, activeVersion, candidateCorridorIds);
-  const dataTurtle = buildCityCandidateTurtle(state);
+  const graph = await tx.query<GraphEntity & import('./graphWiki').Activity>(
+    "SELECT e.*,a.* FROM semantic.entities e LEFT JOIN semantic.actions a ON e.entity_key='action:'||a.op_id WHERE e.class_name IN (':TimeWindow',':IncidentEvent',':RootCauseEvent',':ActionType',':ActionExecution',':Document')",
+  );
+  const dataTurtle = [
+    buildCityCandidateTurtle(state),
+    ...graph.rows.map((e) =>
+      graphTurtle(e.entity_key, e.class_name, [], e, e.class_name === ':ActionExecution' ? e : undefined),
+    ),
+  ].join('\n');
   const shapesTurtle = CITY_SEMANTIC_BUNDLES[activeVersion].shaclTurtle;
   const report = await validateShaclTurtle({
     shapesTurtle,

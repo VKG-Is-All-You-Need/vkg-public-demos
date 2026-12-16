@@ -370,7 +370,7 @@ export const explorationTools: RegisteredTool[] = [
       const schemas = [
         ...CITY_DOMAIN_SCHEMAS,
         'ops',
-        'audit',
+        'audit','semantic',
         ...(ctx.activeVersion === 'v1.1' ? ['hydro_ext'] : []),
       ];
       const tables = await Promise.all(
@@ -378,7 +378,7 @@ export const explorationTools: RegisteredTool[] = [
           const scan = await ctx.pg.introspectSchema(schema);
           return {
             schema,
-            tables: scan.tables.map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name) })),
+            tables: scan.tables.filter(t=>schema!=='semantic'||['entities','links','actions','assessments'].includes(t.name)).map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name) })),
           };
         }),
       );

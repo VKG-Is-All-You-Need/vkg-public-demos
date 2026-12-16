@@ -46,7 +46,7 @@ function source(
 export const SOURCES: DataSource[] = [
   source(
     {
-      id: 'ops', system: 'PostgreSQL', catalog: 'ops',
+      id: 'ops', system: 'Event Bus JSON', catalog: 'ops',
       tables: ['emergency_vehicles', 'drainage_pumps', 'entity_observations_ts'],
       color: '#26a69a',
     },
@@ -56,7 +56,7 @@ export const SOURCES: DataSource[] = [
   source(
     {
       id: 'gis',
-      system: 'PostGIS',
+      system: 'GeoJSON File',
       catalog: 'gis',
       tables: ['buildings', 'roads', 'intersections', 'stations', 'parks', 'plantings', 'street_lights', 'water_bodies', 'bus_stops'],
       color: '#9fb0bd',
@@ -78,20 +78,20 @@ export const SOURCES: DataSource[] = [
       id: 'traffic',
       system: 'TimescaleDB',
       catalog: 'traffic',
-      tables: ['vehicles', 'signal_phases', 'vehicle_positions'],
+      tables: ['vehicles', 'signal_phases', 'departure_corridors'],
       color: '#49bbdd',
     },
-    { name: '交通时序', refresh: '每 5 秒', description: '路口信号相位与车辆 GPS 轨迹。' },
+    { name: '交通时序', refresh: '每 5 秒', description: '路口信号相位、离场通道与车辆档案。' },
     {
       name: 'Traffic time series',
       refresh: 'Every 5 s',
-      description: 'Signal phases at intersections and vehicle GPS trajectories.',
+      description: 'Signal phases, departure corridors and vehicle records.',
     },
   ),
   source(
     {
       id: 'mobility',
-      system: 'Kafka → ClickHouse',
+      system: 'REST API',
       catalog: 'mobility',
       tables: ['transit_taps', 'ride_orders', 'visits'],
       color: '#ff9f6b',
@@ -131,7 +131,7 @@ export const SOURCES: DataSource[] = [
   source(
     {
       id: 'weather',
-      system: '气象接口 → Parquet',
+      system: 'REST API',
       catalog: 'weather',
       tables: ['stations', 'observations'],
       color: '#9aa8ff',
@@ -143,7 +143,7 @@ export const SOURCES: DataSource[] = [
     },
     {
       name: 'Weather observations',
-      system: 'Weather API → Parquet',
+      system: 'REST API',
       refresh: 'Every 10 min',
       description:
         'Observations from the Lakeside Park weather station: temperature, relative humidity, precipitation, visibility and wind speed.',
@@ -152,9 +152,9 @@ export const SOURCES: DataSource[] = [
   source(
     {
       id: 'commerce',
-      system: 'MySQL（POS）',
-      catalog: 'pos',
-      tables: ['shops', 'sales_hourly', 'member_purchases'],
+      system: 'PostgreSQL',
+      catalog: 'commerce',
+      tables: ['shops', 'member_purchases'],
       color: '#e6c07b',
     },
     {
@@ -164,7 +164,7 @@ export const SOURCES: DataSource[] = [
     },
     {
       name: 'Merchant system',
-      system: 'MySQL (POS)',
+      system: 'PostgreSQL',
       refresh: 'Hourly',
       description:
         'Shop names, categories, opening hours, hourly order counts and member purchases.',
@@ -173,28 +173,28 @@ export const SOURCES: DataSource[] = [
   source(
     {
       id: 'hr',
-      system: 'SQL Server（HR）',
+      system: 'PostgreSQL',
       catalog: 'hr',
-      tables: ['companies', 'employment', 'work_sessions', 'access_events', 'parking_permits', 'garage_entries'],
+      tables: ['companies', 'employment', 'work_sessions', 'access_events', 'parking_permits'],
       color: '#f29fb8',
     },
     {
       name: '企业与门禁',
       refresh: '实时',
-      description: '企业、雇佣关系、上下班记录、员工停车许可与车库进出记录。',
+      description: '企业、雇佣关系、上下班记录、员工停车许可与门禁记录。',
     },
     {
       name: 'Companies and access control',
-      system: 'SQL Server (HR)',
+      system: 'PostgreSQL',
       refresh: 'Real time',
       description:
-        'Companies, employment, working sessions, employee parking permits and garage entries.',
+        'Companies, employment, working sessions, employee parking permits and badge events.',
     },
   ),
   source(
     {
       id: 'community',
-      system: 'PostgreSQL（社区 App）',
+      system: 'Markdown / 市民报告',
       catalog: 'community',
       tables: ['people', 'residents', 'events', 'event_attendance'],
       color: '#c9a0f0',
@@ -202,7 +202,7 @@ export const SOURCES: DataSource[] = [
     { name: '社区应用', refresh: '实时', description: '居民住址、社区活动与报名记录。' },
     {
       name: 'Community app',
-      system: 'PostgreSQL (community app)',
+      system: 'Markdown / Citizen Text',
       refresh: 'Real time',
       description: 'Resident addresses, community events and sign-ups.',
     },

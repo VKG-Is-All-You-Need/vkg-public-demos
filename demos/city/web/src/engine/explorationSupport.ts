@@ -26,6 +26,7 @@ export type SceneCommand =
   | { type: 'focus'; key: string; wiki: boolean }
   | { type: 'map'; focus: MapFocus }
   | { type: 'time'; time: number; playing: boolean }
+  | {type:'solo';layer:import('../city/layerFocus').SoloLayer}
   | { type: 'view'; view?: 'city' | 'layers'; theme?: 'light' | 'dark' }
   | { type: 'query'; id: CityQueryId };
 

@@ -1,3 +1,4 @@
+import {resolveLayer} from '../city/layerFocus';
 import { vehicleFix } from '../lib/city/traffic';
 import { vehicleById } from '../lib/city/vehicles';
 import { currentLang } from '../i18n/runtime';
@@ -22,6 +23,10 @@ import type { ToolContext } from './toolRegistry';
 const leisure = ['博物馆', 'park', 'lake', '商场', '咖啡馆', '茶室', '商店', '图书馆', '游客中心'];
 const publicPlaces = [...leisure, '医院', 'station', 'company', '学校'];
 const categories: [RegExp, string[]][] = [
+  [/事件|根因|\bevents?\b|root cause/i, ['event']],
+  [/时间窗口|timeline|time window/i, ['time']],
+  [/预案|工单|\bsop\b|document|ticket/i, ['doc']],
+  [/动作|\bactions?\b/i, ['action', 'action-type']],
   [/娱乐|休闲|文化|消费|逛街|leisure|entertainment|venues?/i, leisure],
   [/博物馆|museums?/i, ['博物馆']],
   [/公园|绿地|\bparks?\b/i, ['park', 'lake']],
@@ -59,7 +64,7 @@ const sqlFor = (extended: boolean) => `WITH inventory AS (
 ), places AS (
   SELECT i.*, split_part(key,':',1) AS family,
     coalesce(b.kind,split_part(key,':',1)) AS category,
-    lower(concat_ws(' ',key,zh,en,b.kind,s.category_zh,s.category_en,s.id,c.id,p.role_zh,p.role_en,v.kind,v.role)) AS terms
+    lower(concat_ws(' ',key,zh,en,cls,b.kind,s.category_zh,s.category_en,s.id,c.id,p.role_zh,p.role_en,v.kind,v.role)) AS terms
   FROM inventory i
   LEFT JOIN gis.buildings b ON key='building:'||b.id
   LEFT JOIN commerce.shops s ON key='merchant:'||s.slug
@@ -90,18 +95,27 @@ export async function searchCatalog(ctx: ToolContext, args: Args) {
   const filter = cat && cat !== 'all' ? kinds(cat) : [];
   if (cat && cat !== 'all' && !filter.length) filter.push(cat);
   const browse = !q || /^(all|全部|所有|目录|城市|catalog|city|places|.*有哪些地方|.*场所)$/.test(q);
-  const fallback = browse ? (filter.length ? filter : publicPlaces) : q.includes(':') ? [] : kinds(q);
+  let fallback = browse ? (filter.length ? filter : publicPlaces) : q.includes(':') ? [] : kinds(q);
+  if (/^(预案|sop|工单|ticket|根因|root cause)$/i.test(q)) fallback = [];
+  const keyword =
+    (
+      { 预案: 'sop', 工单: 'ticket', 根因: 'rootcauseevent', 'root cause': 'rootcauseevent' } as Record<
+        string,
+        string
+      >
+    )[q] ?? q;
   const sql = sqlFor(ctx.activeVersion === 'v1.1');
   const data = await ctx.pg.query<Chip & { category: string; total: number }>(sql, [
     ['person:*'],
     ctx.detail,
-    browse ? '' : q,
+    browse ? '' : keyword,
     filter,
     fallback,
   ]);
   const hits = data.rows;
   const total = hits[0]?.total ?? 0;
   const labels: Record<string, [string, string]> = {
+    event:['事件','Event'],doc:['文档','Document'],time:['时间窗口','Time window'],action:['动作执行','Action execution'],'action-type':['动作','Action type'],
     park: ['公园', 'Park'],
     lake: ['湖泊', 'Lake'],
     station: ['地铁站', 'Station'],
@@ -144,6 +158,19 @@ async function search(args: Args, ctx: ToolContext) {
 }
 
 async function locate(args: Args, ctx: ToolContext) {
+  const layer = resolveLayer(String(args.query ?? ''));
+  if (layer !== undefined) {
+    ctx.scene?.({ type: 'solo', layer });
+    return result(
+      ctx,
+      'locate_on_map',
+      layer ? '只看第' + layer + '层' : '显示全部 4 层',
+      layer ? 'Showing only layer ' + layer : 'Showing all four layers',
+      { layer },
+      [],
+      [],
+    );
+  }
   const keys = args.entityKeys ?? [];
   if (
     !Array.isArray(keys) ||

@@ -145,3 +145,60 @@
     rr:subjectMap [ rr:template "https://vkg.city/entity/visit/{visit_id}" ; rr:class city:Visit ] ;
     rr:predicateObjectMap [ rr:predicate city:visitor ; rr:objectMap [ rr:template "https://vkg.city/entity/person/{person_id}" ] ] ;
     rr:predicateObjectMap [ rr:predicate sosa:madeBySensor ; rr:objectMap [ rr:template "https://vkg.city/entity/sensor/{sensor_id}" ] ] .
+
+# Temporal and operational graph
+<#MapTimeWindow> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT entity_key, split_part(entity_key, ':', 2) AS id FROM semantic.entities WHERE class_name=':TimeWindow'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/time/{id}" ; rr:class city:TimeWindow ] ;
+    rr:predicateObjectMap [ rr:predicate city:entityKey ; rr:objectMap [ rr:column "entity_key" ] ] .
+
+<#MapIncidentEvent> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT entity_key, split_part(entity_key, ':', 2) AS id FROM semantic.entities WHERE class_name=':IncidentEvent'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/event/{id}" ; rr:class city:IncidentEvent ] ;
+    rr:predicateObjectMap [ rr:predicate city:entityKey ; rr:objectMap [ rr:column "entity_key" ] ] .
+
+<#MapRootCauseEvent> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT entity_key, split_part(entity_key, ':', 2) AS id FROM semantic.entities WHERE class_name=':RootCauseEvent'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/event/{id}" ; rr:class city:RootCauseEvent ] ;
+    rr:predicateObjectMap [ rr:predicate city:entityKey ; rr:objectMap [ rr:column "entity_key" ] ] .
+
+<#MapDocument> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT entity_key, split_part(entity_key, ':', 2) AS id FROM semantic.entities WHERE class_name=':Document'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/doc/{id}" ; rr:class city:Document ] ;
+    rr:predicateObjectMap [ rr:predicate city:entityKey ; rr:objectMap [ rr:column "entity_key" ] ] .
+
+<#MapActionType> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT entity_key, split_part(entity_key, ':', 2) AS id FROM semantic.entities WHERE class_name=':ActionType'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/action-type/{id}" ; rr:class city:ActionType ] ;
+    rr:predicateObjectMap [ rr:predicate city:entityKey ; rr:objectMap [ rr:column "entity_key" ] ] .
+
+<#MapActionExecution> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT entity_key, split_part(entity_key, ':', 2) AS id FROM semantic.entities WHERE class_name=':ActionExecution'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/action/{id}" ; rr:class city:ActionExecution ] ;
+    rr:predicateObjectMap [ rr:predicate city:entityKey ; rr:objectMap [ rr:column "entity_key" ] ] .
+
+<#MapAssessment> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT src, dst, split_part(src, ':', 2) AS branch, split_part(dst, ':', 2) AS incident, evidence_status FROM semantic.links WHERE predicate='candidateCause'" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/assessment/{src}/{dst}" ; rr:class city:CausalAssessment ] ;
+    rr:predicateObjectMap [ rr:predicate city:candidateCause ; rr:objectMap [ rr:template "https://vkg.city/entity/event/{branch}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:incident ; rr:objectMap [ rr:template "https://vkg.city/entity/event/{incident}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate city:evidenceStatus ; rr:objectMap [ rr:column "evidence_status" ] ] .
+
+<#MapActivity> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "semantic.actions" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/action/{op_id}" ; rr:class city:ActionExecution ] ;
+    rr:predicateObjectMap [ rr:predicate city:simTime ; rr:objectMap [ rr:column "sim_time" ] ] ;
+    rr:predicateObjectMap [ rr:predicate <http://www.w3.org/ns/prov#endedAtTime> ; rr:objectMap [ rr:column "audit_timestamp" ; rr:datatype xsd:dateTime ] ] .
+
+<#MapDirectedLinks> a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT 'https://vkg.city/entity/'||replace(src, ':', '/') AS origin, predicate, 'https://vkg.city/entity/'||replace(dst, ':', '/') AS destination FROM semantic.links WHERE predicate <> 'candidateCause'" ] ;
+    rr:subjectMap [ rr:column "origin" ; rr:termType rr:IRI ] ;
+    rr:predicateObjectMap [
+        rr:predicateMap [ rr:template "https://vkg.city/ontology#{predicate}" ] ;
+        rr:objectMap [ rr:column "destination" ; rr:termType rr:IRI ]
+    ] .
+
+<#MapFloodReading> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "hydro_ext.flood_readings" ] ;
+    rr:subjectMap [ rr:template "https://vkg.city/entity/flood_reading/{sensor_id}/{sim_time}" ; rr:class city:FloodReading ] ;
+    rr:predicateObjectMap [ rr:predicate city:waterDepthCm ; rr:objectMap [ rr:column "depth_cm" ] ] .

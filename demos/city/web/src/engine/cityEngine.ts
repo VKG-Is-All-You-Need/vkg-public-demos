@@ -11,7 +11,7 @@ import {
   type PgRuntime,
   type SchemaIntrospection,
 } from 'vkg-browser-runtime/pgRuntime';
-import { createRcaEngine } from './cityRca';
+import { cases, type CaseId, type RcaInput, createRcaEngine } from './cityRca';
 import type { ProvChainVerification } from 'vkg-browser-runtime/provChain';
 import type { ShaclReport } from 'vkg-browser-runtime/shaclRuntime';
 import type { CityContext } from '../lib/city/queries';
@@ -56,6 +56,8 @@ export interface CityEngineOptions {
 }
 
 export interface CityEngine {
+  refreshGraph(): Promise<void>;
+  graphRevision(): Promise<string>;
   runRootCauseAnalysis: ReturnType<typeof createRcaEngine>;
   init(): Promise<void>;
   close(): Promise<void>;
@@ -132,7 +134,34 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
   let initialShaclReport: ShaclReport | null = null;
   let initPromise: Promise<void> | null = null;
 
-  const runRootCauseAnalysis = createRcaEngine(pg, options.activeSources);
+  const analyze = createRcaEngine(pg, options.activeSources);
+  let activeWindow: RcaInput | undefined;
+  const runRootCauseAnalysis = async (input: RcaInput) => {
+    activeWindow = input;
+    return analyze(input);
+  };
+  async function refreshGraph() {
+    const active = activeWindow;
+    for (const caseId of Object.keys(cases) as CaseId[]) await analyze({ caseId });
+    if (active && active === activeWindow)
+      await analyze({ ...active, enabledSources: options.activeSources?.() ?? active.enabledSources });
+  }
+  async function graphRevision() {
+    const {
+      rows: [row],
+    } = await pg.query<{
+      stamp: string;
+    }>(`SELECT value||':'||coalesce((SELECT max(seq_id) FROM audit.prov_operations),0) stamp
+      FROM audit.runtime_meta WHERE key='state_revision'`);
+    return row.stamp;
+  }
+  async function afterMutation<T extends { stateRevision: number }>(result: T): Promise<T> {
+    if (stateRevision !== result.stateRevision) {
+      stateRevision = result.stateRevision;
+      await refreshGraph();
+    }
+    return result;
+  }
   const actionEngine = createCityActionEngine(pg);
   const evolutionEngine = createCityEvolutionEngine(pg, (nextVer) => {
     activeVersion = nextVer;
@@ -156,6 +185,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
       options.onProgress?.('city:hydrating-day0');
       await ensureDayHydrated(pg, 0);
       await syncMetaCache();
+      await refreshGraph();
       options.onProgress?.('city:shacl-selftest');
       const check = await validateCityTxShacl(pg.getRawDb(), activeVersion, []);
       initialShaclReport = check.report;
@@ -184,7 +214,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
   }
 
   return {
-    init,
+    init,refreshGraph,graphRevision,
     ensureAllDaysHydrated: () => ensureAllDaysHydrated(pg),
     runRootCauseAnalysis,
     close: () => pg.close(),
@@ -213,32 +243,24 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     invokeTool: (toolId, args, opts) =>
       invokeCityTool(toolId, args, createToolContext(opts)),
     async executeProposal(proposalId, actor) {
-      const res = await actionEngine.executeProposal(proposalId, actor);
-      stateRevision = res.stateRevision;
-      return res;
+      return afterMutation(await actionEngine.executeProposal(proposalId, actor));
     },
     async undoProposal(id) {
-      const res = await actionEngine.undoProposal(id);
-      stateRevision = res.stateRevision;
-      return res;
+      return afterMutation(await actionEngine.undoProposal(id));
     },
     cancelProposal: (id) => actionEngine.cancelProposal(id),
     getProposal: (id) => actionEngine.getProposal(id),
     runPlaybook: (playbookId, opts) =>
       runBuiltInPlaybook(playbookId, createToolContext(opts)),
     async evolveToV11(simTime, opts) {
-      const res = await evolutionEngine.evolveToV11(simTime, opts);
-      stateRevision = res.stateRevision;
-      return res;
+      return afterMutation(await evolutionEngine.evolveToV11(simTime, opts));
     },
     async switchVersion(targetVersion, simTime, actor) {
-      const res = await evolutionEngine.switchVersion(targetVersion, simTime, actor);
-      stateRevision = res.stateRevision;
-      return res;
+      return afterMutation(await evolutionEngine.switchVersion(targetVersion, simTime, actor));
     },
     listAudit: (limit = 50) => listProvRecords(pg, limit),
     async introspectAllSchemas() {
-      const schemas: string[] = [...CITY_DOMAIN_SCHEMAS, 'ops', 'audit'];
+      const schemas: string[] = [...CITY_DOMAIN_SCHEMAS, 'ops', 'audit','semantic'];
       if (activeVersion === 'v1.1') schemas.push('hydro_ext');
       return Promise.all(schemas.map((s) => pg.introspectSchema(s)));
     },

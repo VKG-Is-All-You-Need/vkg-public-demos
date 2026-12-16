@@ -1,3 +1,4 @@
+import {readGraphWiki,graphTurtle,semanticKey} from './graphWiki';
 /**
  * LLM Wiki style "Entity Dossier" generator for `demos/city`.
  *
@@ -36,6 +37,7 @@ import {
 } from './semanticBundles';
 
 export type WikiSelection =
+  | {type:'time'|'event'|'doc'|'action-type'|'action';id:string}
   | UrbanSelection
   | { type: 'company'; id: string }
   | { type: 'merchant'; id: string }
@@ -114,6 +116,9 @@ export interface EntityWikiDossier {
   notes: WikiNoteEntry[];
   quickTools: WikiQuickActionRef[];
   gatedOut?: boolean;
+  turtle?: string;
+  caseId?: import('./rcaCases').CaseId;
+  documentText?: { zh: string; en: string };
 }
 
 export interface WikiSearchItem {
@@ -263,8 +268,15 @@ export async function generateEntityWiki(
 
   let secondarySeries: EntityTimeSeriesResult | undefined;
   const ledgers: WikiLedger[] = [];
-  const profile = await appendWikiRecords(pg, sel, simTime, sources, detail, facts, ledgers);
-  if (profile) {
+  const graph=await readGraphWiki(pg,entityKey,sources);
+  const profile = graph.entity ? undefined : await appendWikiRecords(pg, sel, simTime, sources, detail, facts, ledgers);
+  if(graph.entity){
+    const e=graph.entity;
+    titleZh=e.title_zh;titleEn=e.title_en;className=e.class_name;
+    const catalog=CITY_SEMANTIC_BUNDLES[activeVersion].classCatalog[className];
+    kindZh=catalog.labelZh;kindEn=catalog.labelEn;
+    facts.push(...graph.facts);
+  }else if (profile) {
     ({ titleZh, titleEn, className } = profile);
     const entry = CITY_SEMANTIC_BUNDLES[activeVersion].classCatalog[className];
     kindZh = entry.labelZh;
@@ -868,7 +880,7 @@ export async function generateEntityWiki(
   } else if (sel.type === 'company' || sel.type === 'merchant' || sel.type === 'person') {
     throw new Error('Unknown Wiki entity ' + entityKey);
   } else {
-    const asset = await urbanWiki(pg, sel, timeSeries, simTime, sources);
+    const asset = await urbanWiki(pg, sel as UrbanSelection, timeSeries, simTime, sources);
     className = asset.title.cls;
     titleZh = asset.title.zh;
     titleEn = asset.title.en;
@@ -878,7 +890,7 @@ export async function generateEntityWiki(
     facts.push(...asset.facts);
     secondarySeries = asset.secondary;
   }
-  if (!['person', 'building', 'company', 'merchant', 'emergency', 'vehicle', 'flood_sensor'].includes(sel.type)) {
+  if (!graph.entity && !['person', 'building', 'company', 'merchant', 'emergency', 'vehicle', 'flood_sensor'].includes(sel.type)) {
     const links = await urbanLinks(pg, entityKey, options.previousKey);
     outgoingLinks.push(...links.outgoing);
     backlinks.push(...links.incoming);
@@ -910,6 +922,8 @@ export async function generateEntityWiki(
     const links = log.type === 'journey' ? outgoingLinks : backlinks;
     for (const record of log.rows) links.push(record.link);
   }
+  outgoingLinks.unshift(...graph.outgoing);
+  backlinks.unshift(...graph.incoming);
   if (options.previousKey && backlinks.length > 15) {
     const i = backlinks.findIndex(l => l.targetKey === options.previousKey);
     if (i > 0) backlinks.unshift(...backlinks.splice(i, 1));
@@ -925,6 +939,8 @@ export async function generateEntityWiki(
   return {
     entityKey,
     selection: sel,
+    turtle:graphTurtle(entityKey,className,graph.links,graph.entity,graph.action),
+    documentText:graph.documentText,caseId:graph.entity?.case_id??undefined,
     kindZh,
     kindEn,
     titleZh,
@@ -972,7 +988,8 @@ export const wikiInventory = `
         UNION ALL SELECT 'edge:' || id, name_zh, name_en, ':RoadSegment' FROM gis.roads
         UNION ALL SELECT 'vehicle:' || id, plate_zh, plate_en, ':Vehicle' FROM traffic.vehicles
         UNION ALL SELECT 'pump:' || id, id || ' · ' || name_zh, id || ' · ' || name_en, ':DrainagePump' FROM ops.drainage_pumps
-        UNION ALL SELECT 'emergency:' || id, id || ' · ' || plate_zh, id || ' · ' || plate_en, ':EmergencyVehicle' FROM ops.emergency_vehicles`;
+        UNION ALL SELECT 'emergency:' || id, id || ' · ' || plate_zh, id || ' · ' || plate_en, ':EmergencyVehicle' FROM ops.emergency_vehicles
+        UNION ALL SELECT entity_key,title_zh,title_en,class_name FROM semantic.entities WHERE class_name IN (':TimeWindow',':IncidentEvent',':RootCauseEvent',':ActionType',':ActionExecution',':Document')`;
 
 export interface WikiCitation {
   aliases?: string[];
@@ -1033,7 +1050,19 @@ export async function searchWikiEntities(
   activeVersion: SemanticVersionId,
   detail = true,
 ): Promise<WikiSearchItem[]> {
-  const q = query.trim().toLowerCase();
+  const raw = query.trim().toLowerCase();
+  const q =
+    (
+      {
+        事件: 'event:',
+        根因: 'rootcauseevent',
+        时间窗口: 'time:',
+        timeline: 'time:',
+        预案: 'doc:sop',
+        工单: 'doc:ticket',
+        动作: 'action',
+      } as Record<string, string>
+    )[raw] ?? raw;
   const items: WikiSearchItem[] = [];
 
   for (const h of HERO_WIKI_SHORTCUTS) {

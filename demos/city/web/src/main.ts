@@ -6,6 +6,7 @@ import './styles/global.css';
 import './styles/explorer.css';
 import './styles/city.css';
 import './styles/copilot.css';
+import './styles/builder.css';
 
 import {
   getCommonString,
@@ -78,7 +79,8 @@ async function bootstrap(): Promise<void> {
 
   const cityRoot = app.querySelector<HTMLElement>('[data-city]');
   if (cityRoot) {
-    initCity(cityRoot, signal);
+    const view=new URLSearchParams(location.search).get('view');
+    initCity(cityRoot, signal,view==='builder'||view==='layers'?view:'city');
   }
 
   window.addEventListener('pagehide', () => controller.abort(), { once: true });
