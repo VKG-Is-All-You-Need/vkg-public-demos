@@ -20,6 +20,7 @@ import { createCityActionEngine, type ActionExecutionResult, type ActionProposal
 import { createCityEvolutionEngine, type CityEvolutionResult } from './cityEvolution';
 import { insertEntityNoteInTx, listProvRecords, type CityProvRecord } from './cityProv';
 import {
+  ensureAllDaysHydrated,
   ensureDayHydrated,
   listPgQueries,
   queryEntityTimeSeries,
@@ -101,6 +102,7 @@ export interface CityEngine {
     actor?: string,
   ): Promise<CityEvolutionResult>;
   listAudit(limit?: number): Promise<{ records: CityProvRecord[]; verification: ProvChainVerification }>;
+  ensureAllDaysHydrated(): Promise<void>;
   introspectAllSchemas(): Promise<SchemaIntrospection[]>;
   appendAgentNote(input: {
     entityKey: string;
@@ -183,6 +185,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
 
   return {
     init,
+    ensureAllDaysHydrated: () => ensureAllDaysHydrated(pg),
     runRootCauseAnalysis,
     close: () => pg.close(),
     isReady: () => pg.isReady() && initialShaclReport !== null,

@@ -12,7 +12,7 @@ import { tCity, type CityMessageKey } from './i18n/dict';
 import { dayMarkers } from './lib/city/calendar';
 import { cityQueries, queryGroups } from './lib/city/queries';
 import { ALL_SOURCES, SOURCES, sourceById } from './lib/city/sources';
-import { DAY_END, DAY_START, DAYS, dayOf, formatTime, hours, timeOfDay } from './lib/city/time';
+import { DAY_END, DAYS, dayOf, formatTime, hours, timeOfDay } from './lib/city/time';
 import { DAY_WEATHER, observationAt } from './lib/city/weather';
 import { termIn } from './lib/geo/names';
 import { highlight } from './lib/highlight';
@@ -22,7 +22,7 @@ const cityToggle = (lang: Locale) => {
   return lang === 'en' ? { ...meta, label: 'EN · ZH' } : meta;
 };
 
-const percent = (seconds: number) => ((seconds - DAY_START) / (DAY_END - DAY_START)) * 100;
+const percent = (seconds: number) => (seconds / DAY_END) * 100;
 
 const PRESET_KEY_MAP: Record<string, CityMessageKey> = {
   all: 'ui.presetAll',
@@ -538,9 +538,9 @@ export function renderCityPage(lang: Locale): string {
               </div>
               <div class="track">
                 <div class="markers" aria-hidden="true" data-city-markers>${renderMarkersHtml(initialDay, lang)}</div>
-                <input type="range" min="${DAY_START}" max="${DAY_END - 60}" step="60" value="${timeOfDay(first.suggest)}" data-i18n-aria="ui.time" aria-label="${escapeHtml(tCity(lang, 'ui.time'))}" data-city-time />
+                <input type="range" min="0" max="${DAY_END - 60}" step="60" value="${timeOfDay(first.suggest)}" data-i18n-aria="ui.time" aria-label="${escapeHtml(tCity(lang, 'ui.time'))}" data-city-time />
                 <div class="ticks" aria-hidden="true">
-                  ${[6, 9, 12, 15, 18, 21, 24].map((h) => `<span style="left:${percent(hours(h))}%">${h}:00</span>`).join('')}
+                  ${[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => `<span style="left:${percent(hours(h))}%">${h}:00</span>`).join('')}
                 </div>
               </div>
               <div class="timeline-tools">

@@ -48,9 +48,9 @@ import {
 } from '../lib/city/roads';
 import { SOURCES, sourceById, type DataSource, type SourceId } from '../lib/city/sources';
 import { ENV_SENSORS, STATION, readingAt, sensorById } from '../lib/city/sensors';
-import { at, dayOf, hours } from '../lib/city/time';
-import { queuesAt, statesAt, tripsOf, type VehicleState } from '../lib/city/traffic';
-import { vehicles, type Vehicle } from '../lib/city/vehicles';
+import { at, dayOf, hours, formatTime } from '../lib/city/time';
+import { queuesAt, statesAt, tripsOf, vehicleFix, type VehicleState } from '../lib/city/traffic';
+import { vehicles, vehicleById, type Vehicle } from '../lib/city/vehicles';
 import { crosswalks } from '../lib/city/walk';
 import { cloudAt, fogAt, observationAt, rainAt, stormAt, windAt } from '../lib/city/weather';
 import type { OperationalSnapshotOverlay } from '../engine/cityQueriesPg';
@@ -2145,6 +2145,7 @@ export async function createCityScene(
     const pinned: Point[] = [];
     for (const item of focus.items) {
       const target = parseEntityKey(item.key);
+      let fixTime='';
       let p: Point | undefined = urbanAt(target)?.p;
       if (target.type === 'building') p = focus.tone === 'route' ? entrance(target.id) : centerOf(target.id);
       if (target.type === 'node') p = nodeById.get(target.id);
@@ -2158,8 +2159,10 @@ export async function createCityScene(
       }
       if (target.type === 'person') p = personAt(target.id, focus.time) ?? undefined;
       if (target.type === 'vehicle') {
-        const v = vehicleViewById.get(target.id);
-        if (v?.active) p = planOf(v.position);
+        const vehicle = vehicleById.get(target.id);
+        const fix=vehicle && vehicleFix(vehicle,focus.time);
+        p=fix?.point;
+        if(fix&&!fix.live)fixTime=' · '+formatTime(fix.time);
       }
       if (target.type === 'sensor') p ??= sensorById.get(target.id)?.at;
       if (target.type === 'pump') p = operationalOverlay?.drainagePumps.find(v => v.id === target.id);
@@ -2175,9 +2178,9 @@ export async function createCityScene(
         halo.renderOrder = 24 + (tint === color ? 1 : 0);
         copilotGroup.add(halo);
       }
-      if (labels >= 5 || pinned.some(q => Math.hypot(q.x-p!.x,q.y-p!.y) < 84)) continue;
+      if (labels >= (focus.tone === 'green' ? 12 : 5) || pinned.some(q => Math.hypot(q.x-p!.x,q.y-p!.y) < 84)) continue;
       pinned.push(p);
-      const name = focus.label && !labels ? focus.label : tr(item.zh,item.en);
+      const name = focus.label && !labels ? focus.label : tr(item.zh,item.en)+fixTime;
       const pin = stage.addPin(`<b>${++labels}</b>${escapeHtml(name)}`, toWorld(p, 30), 'pin-copilot', 'city');
       pin.element.dataset.entity = item.key;
     }
@@ -2189,12 +2192,16 @@ export async function createCityScene(
       pin.element.style.borderColor = '#' + start.color.toString(16).padStart(6,'0');
       pin.element.style.borderWidth = '2px';
     }
+    for (const pin of pinLayer.querySelectorAll<HTMLElement>('.pin-copilot[data-entity]')) {
+      pin.tabIndex = 0;
+      pin.setAttribute('role', 'button');
+    }
     if (!fly || !points.length) return;
     follow = null;
     const box = new THREE.Box2().setFromPoints(points.map(p => new THREE.Vector2(p.x,p.y)));
     const middle = box.getCenter(new THREE.Vector2());
     const span = box.getSize(new THREE.Vector2());
-    const distance = Math.max(455, Math.max(span.x,span.y) * (people.length ? 2.35 : 2.18) + 150) * frame(1,1.6);
+    const distance = Math.max(455, Math.max(span.x,span.y) * (focus.tone==='green' && focus.items.length>4 ? 2.55 : people.length ? 2.35 : 2.18) + 150) * frame(1,1.6);
     const center = toWorld(middle,4);
     stage.flyToPose(center.clone().add(new THREE.Vector3(0.16,0.94,0.52).normalize().multiplyScalar(distance)),center,850);
   };

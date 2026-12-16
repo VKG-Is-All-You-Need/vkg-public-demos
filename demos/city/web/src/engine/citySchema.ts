@@ -493,6 +493,15 @@ CREATE TABLE IF NOT EXISTS audit.runtime_meta (
   value TEXT NOT NULL
 );
 
+-- Read-only mobility projections use the same identities and timed vehicle
+-- intervals as the Wiki. One trip here means one person's ride, including drivers.
+CREATE OR REPLACE VIEW mobility.people AS SELECT * FROM community.people;
+CREATE OR REPLACE VIEW mobility.vehicles AS SELECT * FROM traffic.vehicles;
+CREATE OR REPLACE VIEW mobility.trips AS
+  SELECT visit_id AS id, day_idx, person_id, split_part(venue_key, ':', 2) AS vehicle_id,
+    kind, sim_time AS start_time, end_time
+  FROM mobility.visits WHERE venue_key LIKE 'vehicle:%';
+
 -- The chat SQL tool runs as a non-owner without access to proposal/audit payloads.
 CREATE ROLE city_public_reader NOLOGIN;
 CREATE ROLE city_detail_reader NOLOGIN;

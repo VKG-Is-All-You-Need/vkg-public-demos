@@ -311,6 +311,30 @@ export async function generateEntityWiki(
       valueEn: `${termIn(bRow?.kind ?? '建筑', 'en')} · ${bRow?.floors ?? bMem?.floors ?? 1} floors`,
     });
 
+    if (bRow?.kind === '博物馆' && sources.has('gis')) {
+      // Distances are measured from the museum footprint to surveyed plantings.
+      const { rows } = await pg.query<{ key: string; zh: string; en: string; meters: number }>(
+        `
+        SELECT u.key,u.zh,u.en, round(sqrt(greatest(b.x-p.x,0,p.x-b.x-b.w)^2+
+          greatest(b.y-p.y,0,p.y-b.y-b.h)^2))::int AS meters
+        FROM gis.buildings b CROSS JOIN gis.plantings p JOIN gis.urban_index u ON u.key=p.kind||':'||p.id
+        WHERE b.id=$1 AND p.kind='tree' ORDER BY meters,u.key LIMIT 3`,
+        [sel.id],
+      );
+      if (rows.length)
+        facts.push({
+          source: 'gis',
+          connected: true,
+          labelZh: '最近的树木',
+          labelEn: 'Nearest trees',
+          valueZh: '',
+          valueEn: '',
+          links: rows.map((p) =>
+            link(p.key, p.zh + ' · ' + p.meters + ' m', p.en + ' · ' + p.meters + ' m', '邻近', 'Nearby'),
+          ),
+        });
+    }
+
     if (isHospital) {
       const lifeRes = await pg.query<{ id: number; name_zh: string; name_en: string; status: string }>(
         'SELECT id, name_zh, name_en, status FROM gis.roads WHERE is_hospital_lifeline = TRUE ORDER BY id',
@@ -936,14 +960,14 @@ export const HERO_WIKI_SHORTCUTS: readonly {
 ];
 
 // Shared by fuzzy search and exact, permission-aware citation lookup.
-const wikiInventory = `
+export const wikiInventory = `
         SELECT 'company:' || slug AS key, name_zh AS zh, name_en AS en, ':Company' AS cls FROM hr.companies
         UNION ALL SELECT 'merchant:' || slug, name_zh, name_en, ':Merchant' FROM commerce.shops
         UNION ALL SELECT 'building:' || id, name_zh, name_en, CASE WHEN id = 10 THEN ':Hospital' ELSE ':Building' END FROM gis.buildings
         UNION ALL SELECT 'sensor:' || id, '客流计 ' || id, 'Footfall Counter ' || id, ':FootfallSensor' FROM iot.devices WHERE kind = 'footfall'
         UNION ALL SELECT 'sensor:' || id, id || ' · ' || mount_zh, id || ' · ' || mount_en, ':EnvSensor' FROM iot.devices WHERE kind = 'env'
         UNION ALL SELECT 'person:' || id, coalesce(name_zh, '访客 ' || id), coalesce(name_en, 'Guest ' || id), ':Person'
-          FROM community.people WHERE $2 AND (name_zh IS NOT NULL OR lower(id) = ANY($1::text[]) OR 'person:' || lower(id) = ANY($1::text[]))
+          FROM community.people WHERE $2 AND ('person:*' = ANY($1::text[]) OR name_zh IS NOT NULL OR lower(id) = ANY($1::text[]) OR 'person:' || lower(id) = ANY($1::text[]))
         UNION ALL SELECT 'node:' || id, name_zh, name_en, ':Intersection' FROM gis.intersections
         UNION ALL SELECT 'edge:' || id, name_zh, name_en, ':RoadSegment' FROM gis.roads
         UNION ALL SELECT 'vehicle:' || id, plate_zh, plate_en, ':Vehicle' FROM traffic.vehicles

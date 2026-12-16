@@ -246,6 +246,8 @@
 .cp-md-table td { border-top: 1px solid var(--line); }
 .cp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
 .cp-chip:hover, .cp-list button:hover { text-decoration: underline; }
+.cp-more summary { color: var(--cp-tint); cursor: pointer; font-weight: 600; }
+.cp-answer .cp-list:has(+ .cp-more[open]) { display: none; }
 .cp-list {
   background: var(--surface-2);
   border: 1px solid var(--line);
@@ -257,6 +259,8 @@
   overflow: auto;
   scrollbar-width: thin;
 }
+.cp-list.cp-catalog { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 12px; max-height: 390px; }
+.cp-list.cp-catalog li { padding-block: 8px; }
 .cp-list li { display: flex; align-items: center; gap: 9px; padding: 9px 0; }
 .cp-swatch { flex: 0 0 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00263a44; }
 .cp-list .cp-group { position: sticky; top: 0; background: var(--surface-2); font-size: 12px; }
@@ -311,6 +315,8 @@
 .copilot-on:has(.detail-card:not([hidden])) [data-view="city"] .geo-pin:not(.pin-selected,.pin-action),
 .copilot-on [data-highlight] .geo-pin:not(.pin-copilot,.pin-selected) { visibility: hidden; }
 .xp .pins .pin-copilot {
+  pointer-events: auto;
+  cursor: pointer;
   background: #053953;
   border-color: #50e2ff;
   max-width: 160px;

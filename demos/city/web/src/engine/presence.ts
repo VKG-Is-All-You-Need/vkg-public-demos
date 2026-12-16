@@ -57,7 +57,14 @@ const occupancySql = `SELECT b.id AS building_id, b.kind, count(DISTINCT v.perso
   GROUP BY b.id ORDER BY occupancy DESC, b.id`;
 
 async function occupancy(args: Args, ctx: ToolContext) {
-  if (args.scope === 'workplaces') return workplaces(args, ctx);
+  if (
+    args.scope === 'workplaces' ||
+    args.company ||
+    args.scope === 'latest_checkout' ||
+    args.scope === 'latest_on_duty'
+  )
+    return workplaces(args, ctx);
+  if (args.building) return occupants(args, ctx);
   const t = await prepare(args, ctx, 'mobility');
   const { rows } = await ctx.pg.query<{
     building_id: number;
@@ -93,15 +100,91 @@ async function occupancy(args: Args, ctx: ToolContext) {
   );
 }
 
-const staffSql = `SELECT c.slug, c.name_zh AS zh, c.name_en AS en, c.building_id, p.id, p.name_zh, p.name_en, w.start_time
+const insideSql = `SELECT DISTINCT p.id,p.name_zh,p.name_en,v.kind,v.sim_time
+ FROM mobility.visits v JOIN community.people p ON p.id=v.person_id
+ WHERE venue_key=$1 AND day_idx=$2 AND sim_time<=$3 AND end_time>$3 ORDER BY v.sim_time,p.id`;
+async function occupants(args: Args, ctx: ToolContext) {
+  const place = await findEntity(ctx, String(args.building), ['building']);
+  const t = await prepare(args, ctx, 'mobility');
+  const { rows } = await ctx.pg.query<Identity & { kind: string; sim_time: number }>(insideSql, [
+    place.key,
+    dayOf(t),
+    t,
+  ]);
+  map(ctx, [counted(place, rows.length)], 'green');
+  const occupants = ctx.detail
+    ? rows.map((p) => ({ person: 'person:' + p.id, mode: p.kind, entry: formatTime(p.sim_time) }))
+    : undefined;
+  return result(
+    ctx,
+    'get_building_occupancy',
+    `${clock(t)}，${place.zh}内共有 ${rows.length} 人。`,
+    `At ${clock(t)}, ${rows.length} people are inside ${place.en}.`,
+    { ...stamp(t), building: place.key, total: rows.length, ...(occupants ? { occupants } : {}) },
+    [place],
+    ctx.detail ? rows.map((p) => ({ ...person(p), value: formatTime(p.sim_time) })) : [],
+    insideSql,
+  );
+}
+
+const staffSql = `SELECT c.slug, c.name_zh AS zh, c.name_en AS en, c.building_id, p.id, p.name_zh, p.name_en, w.start_time, w.end_time
   FROM hr.work_sessions w JOIN hr.companies c ON c.id=w.company_id
   JOIN community.people p ON p.id=w.person_id
-  WHERE w.day_idx=$1 AND w.start_time <= $2 AND w.end_time > $2 ORDER BY c.id,w.start_time,p.id`;
+  WHERE w.day_idx=$1 AND ($3 OR (w.start_time <= $2 AND w.end_time > $2))
+    AND ($4::text IS NULL OR c.slug=$4) AND ($5::int IS NULL OR c.building_id=$5)
+  ORDER BY c.id,w.start_time,p.id`;
 async function workplaces(args: Args, ctx: ToolContext) {
+  const latest = args.scope === 'latest_checkout' || args.scope === 'latest_on_duty';
+  if (latest && !ctx.detail) throw Error('Privacy aggregate');
+  const org = args.company ? await findEntity(ctx, String(args.company), ['company']) : undefined;
+  const site = args.building ? await findEntity(ctx, String(args.building), ['building']) : undefined;
   const t = await prepare(args, ctx, 'hr');
   const { rows } = await ctx.pg.query<
-    Identity & { slug: string; zh: string; en: string; building_id: number; start_time: number }
-  >(staffSql, [dayOf(t), t]);
+    Identity & {
+      slug: string;
+      zh: string;
+      en: string;
+      building_id: number;
+      start_time: number;
+      end_time: number;
+    }
+  >(staffSql, [
+    dayOf(t),
+    t,
+    args.scope === 'latest_checkout',
+    org?.key.split(':')[1] ?? null,
+    site ? Number(site.key.split(':')[1]) : null,
+  ]);
+  if (latest && rows.length) {
+    const last = Math.max(...rows.map((p) => p.end_time));
+    const ties = rows.filter((p) => p.end_time === last);
+    const staff = ties.map(person);
+    const places = [...new Set(ties.map((p) => p.building_id).filter(Boolean))].map(building);
+    const checkout = clock(last);
+    const full = args.scope === 'latest_checkout';
+    map(ctx, places, 'green');
+    return result(
+      ctx,
+      'get_building_occupancy',
+      `${full ? '全天排班' : clock(t) + ' 在岗人员'}中，最晚签退时间为 ${checkout}，共 ${ties.length} 人。`,
+      `Latest checkout for ${full ? 'the entire day' : 'staff on duty at ' + clock(t)} is ${checkout} (${ties.length} people).`,
+      {
+        ...stamp(t),
+        scope: args.scope,
+        checkout,
+        total: rows.length,
+        latest: ties.map((p) => ({
+          person: 'person:' + p.id,
+          company: 'company:' + p.slug,
+          checkIn: formatTime(p.start_time),
+          checkout,
+        })),
+      },
+      [...staff, ...places],
+      staff.map((p) => ({ ...p, value: checkout })),
+      staffSql,
+    );
+  }
   const groups = [...new Set(rows.map((r) => r.slug))].map((slug) => {
     const staff = rows.filter((r) => r.slug === slug);
     const { zh, en, building_id } = staff[0];
@@ -123,7 +206,7 @@ async function workplaces(args: Args, ctx: ToolContext) {
       ? staff.map((p) => {
           const who = person(p);
           list.push({ ...who, value: clock(p.start_time) });
-          return { person: who.key, checkIn: clock(p.start_time) };
+          return { person: who.key, checkIn: formatTime(p.start_time), checkout: clock(p.end_time) };
         })
       : undefined;
     return {
@@ -274,7 +357,7 @@ async function locate(args: Args, ctx: ToolContext) {
 const employeesSql = `SELECT p.id,p.name_zh,p.name_en,c.building_id FROM hr.employment e
   JOIN hr.companies c ON c.id=e.company_id JOIN community.people p ON p.id=e.person_id
   WHERE c.slug=$1 ORDER BY p.id`;
-async function traceCompany(args: Args, ctx: ToolContext) {
+export async function traceCompany(args: Args, ctx: ToolContext) {
   if (!ctx.detail) throw Error('Privacy aggregate');
   if (!ctx.sources.has('hr')) throw Error('HR disconnected');
   const company = await findEntity(ctx, String(args.company), ['company']);
@@ -308,11 +391,14 @@ export const presenceTools = [
   tool(
     'get_building_occupancy',
     '查询楼内人数与在岗人员',
-    'Rank all buildings by current occupancy. For everyone at work grouped by employer with check-in times, use scope workplaces.',
+    'Rank buildings, or filter by building for occupants. For staff select workplaces and filter by building or company. latest_checkout ranks the entire selected day. latest_on_duty ranks only current staff.',
     {
       simTime,
       limit: { type: 'integer', minimum: 1, maximum: 100 },
-      scope: { ...str, enum: ['all', 'workplaces'] },
+      building: str,
+      company: str,
+      dayIdx: { type: 'integer', minimum: 0, maximum: 6 },
+      scope: { ...str, enum: ['all', 'workplaces', 'latest_checkout', 'latest_on_duty'] },
     },
     [],
     occupancy,

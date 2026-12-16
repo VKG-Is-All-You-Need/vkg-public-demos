@@ -1,3 +1,4 @@
+import { parseWhen, retrievalIntent } from './retrievalIntent';
 import { cases } from './cityRca';
 import { DAY, dayOf, formatTime } from '../lib/city/time';
 import { companies } from '../lib/city/people';
@@ -26,21 +27,9 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
   const q = prompt.trim();
   const call = (id: string, args: Record<string, unknown> = {}) => invokeCityTool(id, args, ctx);
   if (/^(?:select|with)\b/i.test(q)) return call('query_city_sql', { sql: q });
-  const days = [
-    '周一|星期一|monday',
-    '周二|星期二|tuesday',
-    '周三|星期三|wednesday',
-    '周四|星期四|thursday',
-    '周五|星期五|friday',
-    '周六|星期六|saturday',
-    '周日|星期日|sunday',
-  ];
-  const day = days.findIndex((d) => RegExp(d, 'i').test(q));
-  const time =
-    q.match(/\b\d{1,2}[:：]\d{2}\b/)?.[0].replace('：', ':') ??
-    (/晚高峰|evening/i.test(q) ? '18:15' : /早高峰|morning/i.test(q) ? '08:30' : undefined);
-  const when = { ...(day >= 0 ? { day_index: day } : {}), ...(time ? { sim_time: time } : {}) };
-  const now = day >= 0 || time ? { simTime: resolveTime(when, ctx.simTime) } : {};
+  const plan=retrievalIntent(q,ctx);
+  if(plan)return call(plan.id,plan.args);
+  const {day,time,when,text}=parseWhen(q);
   const company = companies.find(
     (c) =>
       q.includes(c.name) ||
@@ -54,25 +43,6 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
     const target = company ? 'company:' + company.slug : (previousCompany ?? previousKey);
     if (!target?.startsWith('company:')) throw Error('Unknown entity');
     return call('trace_company_people_days', { company: target, ...when });
-  }
-  if (
-    /谁.*(?:公司|在岗|上班)|(?:在公司|在岗|上班|在办公室).*?(?:谁|[哪那]些人)|who(?:'s| is| are).*?(?:at work|in the office|on duty)/i.test(
-      q,
-    )
-  )
-    return call('get_building_occupancy', { scope: 'workplaces', ...now });
-  if (
-    /(?:建筑|楼).*?(?:人.*最多|人数|排行)|(?:最多人|人最多).*?(?:楼|建筑)|(?:building.*(?:most people|busiest|occupancy)|busiest building)/i.test(
-      q,
-    )
-  )
-    return call('get_building_occupancy', now);
-  if (/在哪|在哪里|where is|^locate\b/i.test(q)) {
-    const person = q
-      .replace(/^(?:请|帮我|查一下|where is|locate)\s*/gi, '')
-      .replace(/现在|此刻|在哪[里儿]?|right now|currently|now|[?？。]/gi, '')
-      .trim();
-    return call('locate_person', { person, ...now });
   }
   const cafe = /客流|拾光咖啡|S01|为什么人这么多|footfall|caf[ée]|surge/i.test(q);
   const spike = cafe && /突增|激增|误报|人这么多|busy|surge|异常|^(?:客流|拾光咖啡|S01|footfall)$/i.test(q);
@@ -126,7 +96,7 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
   )
     return call('query_city_environment', when);
   if (/追踪|行程|的一天|轨迹|去了哪里|where did|trace|a day in|itinerary|[’']s day|schedule/i.test(q)) {
-    const withoutDay = day >= 0 ? q.replace(new RegExp(days[day], 'i'), '') : q;
+    const withoutDay = text;
     const who = withoutDay
       .replace(/都?去了哪里|where did | go on /gi, '')
       .replace(
@@ -157,7 +127,7 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
       .replace(/的?百科|[?？。]/g, '')
       .trim();
   const target = /^(它|那里|他|她|it|them)$/i.test(entity) && previousKey ? previousKey : entity;
-  const found = await call('search_city_entities', { query: target });
+  const found = await call('search_entities', { query: target });
   if (found.chips?.length && (keys || found.chips.length === 1 || /定位|打开|百科|focus|open/i.test(q))) {
     const entity_id = found.chips[0].key;
     await call('focus_3d_entity', { entity_id, open_wiki: /定位|打开|百科|focus|open/i.test(q) });

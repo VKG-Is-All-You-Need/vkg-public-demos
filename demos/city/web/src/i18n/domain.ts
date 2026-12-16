@@ -333,7 +333,7 @@ export function formatByokError(message: string, locale: Locale): string {
   if (/Cancelled/.test(message)) return tr('已停止本轮对话。','Turn stopped.');
   if (/Privacy/.test(message)) return tr('聚合模式已隐藏个人信息。请切换到明细。','Personal information is hidden. Switch to Detail.');
   if (/SQL|SELECT|permission denied/i.test(message)) return tr('只允许查询当前可见数据的单条只读 SELECT。请检查表名和权限。','Use one read-only SELECT on visible data. Check tables and permissions.');
-  if (/06:00/.test(message)) return tr('模拟时间范围为 06:00–23:59。','Use a time between 06:00 and 23:59.');
+  if (/00:00|06:00/.test(message)) return tr('模拟时间范围为 00:00–23:59。','Use a time between 00:00 and 23:59.');
   if (/disconnected/.test(message)) return tr('请先在数据源面板接入所需数据。','Enable the required data sources first.');
   if (/Unknown entity/.test(message)) return tr('未找到对象，请试试完整名称或编号。','No match. Try a full name or ID.');
   return tr('请求未完成。请检查模型是否支持工具调用，或尝试内置助手。','Request failed. Check tool-calling support or try the built-in assistant.');

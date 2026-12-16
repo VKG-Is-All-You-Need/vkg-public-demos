@@ -656,6 +656,17 @@ const NONE: Segment[] = [];
 const segmentsOf = (vehicle: Vehicle, day: number) =>
   trafficOf(day).segments.get(vehicle.id) ?? NONE;
 
+// Parked or off-map vehicles have no live fix. Expose only a dated,
+// recorded endpoint for navigation so it cannot be mistaken for a live fix.
+export function vehicleFix(vehicle: Vehicle, t: number) {
+  const live = vehicleAt(vehicle, t);
+  if (live) return { point: live, time: t, live: true };
+  const segments = segmentsOf(vehicle, dayOf(t));
+  const previous = segments.filter((s) => s.t1 <= t).at(-1);
+  if (previous) return { point: previous.to, time: previous.t1, live: false };
+  if (segments.length) return { point: segments[0].from, time: segments[0].t0, live: false };
+}
+
 /** 某一天的用车记录（自驾与网约车）。 */
 export const tripsOf = (day: number) => trafficOf(day).trips;
 

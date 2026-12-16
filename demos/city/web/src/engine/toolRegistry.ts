@@ -17,7 +17,7 @@ import { rushAt } from '../lib/city/roads';
 import { observationAt } from '../lib/city/weather';
 import type { ActionProposal, ActionToolId, createCityActionEngine } from './cityActions';
 import { queryEntityTimeSeries } from './cityQueriesPg';
-import { generateEntityWiki, searchWikiEntities } from './cityWiki';
+import { generateEntityWiki } from './cityWiki';
 import {
   CITY_SEMANTIC_BUNDLES,
   type CityToolId,
@@ -34,6 +34,8 @@ export interface ToolContext {
   sources: ReadonlySet<SourceId>;
   activeVersion: SemanticVersionId;
   detail: boolean;
+  selectedEntity?: string;
+  referents?: import('./retrievalIntent').Referents;
   scene?: (command: SceneCommand) => void;
   onResult?: (result: ToolInvocationResult, args: Record<string, unknown>) => void;
   progress?: (id: string) => void;
@@ -264,8 +266,8 @@ const TOOLS: RegisteredTool[] = [
     applicableClasses: [':Hospital', ':Intersection', ':RoadSegment', ':DrainagePump', ':EmergencyVehicle', ':FloodSensor', ...urbanClasses],
     labelZh: '查询实体时序曲线',
     labelEn: 'Query Entity Time Series',
-    descriptionZh: '从 PGlite 索引表检索实体当日 06:00–24:00 时序观测与安全阈值。',
-    descriptionEn: 'Queries indexed daily 06:00–24:00 time-series observations and safety threshold from PGlite.',
+    descriptionZh: '从 PGlite 索引表检索实体当日 00:00–24:00 时序观测与安全阈值。',
+    descriptionEn: 'Queries indexed daily 00:00–24:00 time-series observations and safety threshold from PGlite.',
     parametersSchema: {
       type: 'object',
       properties: {
@@ -306,42 +308,6 @@ const TOOLS: RegisteredTool[] = [
       };
     },
   },
-  {
-    toolId: 'search_entities',
-    kind: 'read',
-    minVersion: 'v1.0',
-    applicableClasses: [':Building', ':Hospital', ':Intersection', ':RoadSegment', ...urbanClasses],
-    labelZh: '检索城市实体目录',
-    labelEn: 'Search City Entities',
-    descriptionZh: '按关键词搜索建筑、路段、传感器或防涝设施，返回可用于 Wiki 的 entityKey。',
-    descriptionEn: 'Searches buildings, roads, sensors, or kinetic assets by keyword.',
-    parametersSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Search keyword (e.g. hospital, PUMP, FS-01)' },
-      },
-      required: ['query'],
-      additionalProperties: false,
-    },
-    validateArgs(raw) {
-      const obj = asObject(raw, 'search_entities');
-      assertAllowedKeys(obj, ['query'], 'search_entities');
-      return { query: reqString(obj, 'query', 'search_entities', 60) };
-    },
-    async execute(args, ctx) {
-      const matches = await searchWikiEntities(ctx.pg, String(args.query), ctx.activeVersion, ctx.detail);
-      return {
-        toolId: 'search_entities',
-        kind: 'read',
-        semanticVersion: ctx.activeVersion,
-        summaryZh: `${matches.length} 个匹配对象`,
-        summaryEn: `Matches · ${matches.length}`,
-        data: { matches },
-        impactedEntities: matches.slice(0, 3).map((m) => m.entityKey),
-      };
-    },
-  },
-
   // ── 2. Deterministic Ontology Functions (Read PGlite + Compute) ──
   {
     toolId: 'computeCongestionCascade',
@@ -837,15 +803,30 @@ const TOOL_MAP = new Map<CityToolId, RegisteredTool>(TOOLS.map((t) => [t.toolId,
 // Use explicit proposal names on the wire. Existing guided scenarios and
 // older clients retain their original registry IDs and validation paths.
 const modelNames = new Map<CityToolId, string>([
-  ['computeCongestionCascade', 'compute_congestion_cascade'],
-  ['predictBypassETA', 'predict_emergency_detour_eta'],
-  ['estimateFloodImpact', 'assess_storm_drainage_impact'],
-  ['adjust_signal_timing', 'propose_signal_plan'],
+  ['search_entities', 'search_entities'],
+  ['query_city_sql', 'query_sql'],
+  ['locate_on_map', 'locate_on_map'],
+  ['read_entity_wiki', 'get_entity_wiki'],
+  ['describe_city_ontology_and_schema', 'introspect_schema'],
+  ['get_building_occupancy', 'get_building_occupancy'],
+  ['locate_person', 'locate_person'],
+  ['trace_person_day', 'trace_person_day'],
+  ['get_traffic_overview', 'get_traffic_congestion'],
+  ['run_root_cause_analysis', 'run_root_cause_analysis'],
+  ['adjust_signal_timing', 'propose_signal_timing'],
   ['activate_emergency_corridor', 'propose_emergency_corridor'],
-  ['dispatch_drainage_pump', 'propose_pump_boost'],
-  ['close_road_corridor', 'propose_close_road_corridor'],
+  ['dispatch_drainage_pump', 'propose_drainage_pump'],
+  ['close_road_corridor', 'close_road_corridor'],
 ]);
-const registryNames = new Map([...modelNames].map(([id, alias]) => [alias, id]));
+const registryNames = new Map<string, CityToolId>([
+  ...[...modelNames].map(([id, alias]) => [alias, id] as const),
+  ['compute_congestion_cascade', 'computeCongestionCascade'],
+  ['predict_emergency_detour_eta', 'predictBypassETA'],
+  ['assess_storm_drainage_impact', 'estimateFloodImpact'],
+  ['propose_signal_plan', 'adjust_signal_timing'],
+  ['propose_pump_boost', 'dispatch_drainage_pump'],
+  ['propose_close_road_corridor', 'close_road_corridor'],
+]);
 
 export function listToolsForVersion(activeVersion: SemanticVersionId): ToolDescriptor[] {
   const allowed = new Set<string>(CITY_SEMANTIC_BUNDLES[activeVersion].allowedToolIds);
@@ -866,17 +847,16 @@ export function getToolDescriptor(toolId: string): ToolDescriptor | null {
 }
 
 export function toOpenAiTools(activeVersion: SemanticVersionId) {
-  return listToolsForVersion(activeVersion).map((t) => ({
-    type: 'function' as const,
-    function: {
-      name: modelNames.get(t.toolId) ?? t.toolId,
-      description: `${t.descriptionEn} [${t.kind}; minVersion=${t.minVersion}]`,
-      parameters: t.toolId === 'run_vkg_query' ? {
-        ...t.parametersSchema,
-        properties: { query_id: { type: 'string', enum: CITY_SEMANTIC_BUNDLES[activeVersion].allowedQueryIds } },
-      } : t.parametersSchema,
-    },
-  }));
+  return listToolsForVersion(activeVersion)
+    .filter((t) => modelNames.has(t.toolId))
+    .map((t) => ({
+      type: 'function' as const,
+      function: {
+        name: modelNames.get(t.toolId) ?? t.toolId,
+        description: `${t.descriptionEn} [${t.kind}; minVersion=${t.minVersion}]`,
+        parameters: t.parametersSchema,
+      },
+    }));
 }
 
 export async function invokeCityTool(

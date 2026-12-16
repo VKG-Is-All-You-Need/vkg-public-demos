@@ -13,7 +13,7 @@ import { getToolDescriptor } from '../engine/toolRegistry';
 import { tCity } from '../i18n/dict';
 import { currentLang, tr } from '../i18n/runtime';
 import { sourceById } from '../lib/city/sources';
-import { DAY, DAY_END, DAY_START, dayOf, formatTime } from '../lib/city/time';
+import { DAY, DAY_END, dayOf, formatTime } from '../lib/city/time';
 
 const CHEVRON_DOWN =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
@@ -51,8 +51,8 @@ function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string
   const h = 68;
   const padX = 8;
   const padY = 8;
-  const dayStart = dayOf(simTime) * DAY + DAY_START;
-  const daySpan = DAY_END - DAY_START;
+  const dayStart = dayOf(simTime) * DAY;
+  const daySpan = DAY_END;
 
   const vals = pts.map((p) => p.value);
   if (ts.threshold !== null) vals.push(ts.threshold);
@@ -104,7 +104,7 @@ function renderSparklineSvg(ts: EntityTimeSeriesResult, simTime: number): string
         <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="3.6" fill="${strokeColor}" stroke="#ffffff" stroke-width="1.3" />
       </svg>
       <div class="wiki-spark-axis">
-        <span>06:00</span>
+        <span>00:00</span>
         <span>${escapeHtml(formatTime(simTime))}</span>
         <span>24:00</span>
       </div>

@@ -26,7 +26,7 @@ import { platformOf } from '../lib/city/plans';
 import { brightnessAt, lampSpots, plantings } from '../lib/city/urban';
 import { BUS_LOOP, gates, isGate, nodeById, roads, rushAt, speedAt } from '../lib/city/roads';
 import { ENV_SENSORS, STATION, FAULTS, readingAt } from '../lib/city/sensors';
-import { DAY, DAY_COUNT, DAY_END, DAY_START, at, hours } from '../lib/city/time';
+import { DAY, DAY_COUNT, DAY_END, at, hours } from '../lib/city/time';
 import { tripsOf } from '../lib/city/traffic';
 import { vehicles } from '../lib/city/vehicles';
 import { observationAt, rainAt } from '../lib/city/weather';
@@ -284,7 +284,7 @@ export function buildCityBaseSeedSql(): string[] {
   // Sample env readings every 30 min across 7 days + exact query suggest instants
   const envTimestamps = new Set<number>();
   for (let d = 0; d < DAY_COUNT; d += 1) {
-    for (let sec = DAY_START; sec < DAY_END; sec += 1800) {
+    for (let sec = 0; sec < DAY_END; sec += 1800) {
       envTimestamps.add(d * DAY + sec);
     }
   }
@@ -310,10 +310,10 @@ export function buildCityBaseSeedSql(): string[] {
     ),
   );
 
-  // 7. weather.observations (7 days × 108 10-min intervals)
+  // 7. weather.observations (7 days × 144 10-min intervals)
   const weatherRows: string[] = [];
   for (let d = 0; d < DAY_COUNT; d += 1) {
-    for (let sec = DAY_START; sec < DAY_END; sec += 600) {
+    for (let sec = 0; sec < DAY_END; sec += 600) {
       const t = d * DAY + sec;
       const o = observationAt(t);
       weatherRows.push(
@@ -471,8 +471,8 @@ export function buildCityBaseSeedSql(): string[] {
       lampSpots.map((a) => `(${a.id}, ${a.p.x}, ${a.p.y}, ${a.edgeId}, ${sqlStr(a.sensorId)}, ${a.ratedWatts})`),
       'ON CONFLICT DO NOTHING'),
     ...batchInsert('iot.lamp_schedule', ['second_of_day', 'brightness_pct'],
-      Array.from({ length: (DAY_END - DAY_START) / 600 }, (_, i) => {
-        const t = DAY_START + i * 600;
+      Array.from({ length: DAY_END / 600 }, (_, i) => {
+        const t = i * 600;
         return `(${t}, ${brightnessAt(t)})`;
       }), 'ON CONFLICT DO NOTHING'),
     ...batchInsert('gis.bus_stops', ['id', 'x', 'y'], BUS_LOOP.map((id) => {
@@ -488,7 +488,7 @@ export function buildCityBaseSeedSql(): string[] {
   // Use the same culvert alert level before and after gauge onboarding.
   const culvertAlert = V11_FLOOD_SENSORS.find(sensor => sensor.id === 'FS-01')!.alertThresholdCm;
   for (let d = 0; d < DAY_COUNT; d += 1) {
-    for (let sec = DAY_START; sec < DAY_END; sec += 1800) {
+    for (let sec = 0; sec < DAY_END; sec += 1800) {
       const simTime = d * DAY + sec;
       const rush = rushAt(simTime);
       const rain = rainAt(simTime);
@@ -662,7 +662,7 @@ export function buildV11FloodSensorSeedSql(): string[] {
 
   const readingRows: string[] = [];
   for (let d = 0; d < DAY_COUNT; d += 1) {
-    for (let sec = DAY_START; sec < DAY_END; sec += 1800) {
+    for (let sec = 0; sec < DAY_END; sec += 1800) {
       const simTime = d * DAY + sec;
       for (const s of V11_FLOOD_SENSORS) {
         const depth = syntheticFloodDepthAt(s.roadId, simTime, s.peakBonusCm);

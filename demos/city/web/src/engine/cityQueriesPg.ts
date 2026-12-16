@@ -15,7 +15,7 @@ import { currentLang, tr } from '../i18n/runtime';
 import { term } from '../lib/geo/names';
 import { cityQueries, type CityContext, type CityQuery, type CityResult } from '../lib/city/queries';
 import type { SourceId } from '../lib/city/sources';
-import { DAY, DAY_END, DAY_START, at, dayOf, formatTime, startOfDay } from '../lib/city/time';
+import { DAY, DAY_END, at, dayOf, formatTime, startOfDay } from '../lib/city/time';
 import type { CityQueryId, SemanticVersionId } from './semanticBundles';
 import { buildDayEventSeedSql } from './citySeeder';
 
@@ -138,17 +138,83 @@ const hydratedDays = new WeakMap<PgRuntime, Map<number, Promise<void>>>();
 
 export function ensureDayHydrated(pg: PgRuntime, dayIdx: number): Promise<void> {
   const day = Math.max(0, Math.min(6, Math.floor(dayIdx)));
+  return hydrateDay(pg, day);
+}
+
+function hydrateDay(pg: PgRuntime, day: number, prepared?: string[]) {
   const days = hydratedDays.get(pg) ?? new Map<number, Promise<void>>();
   hydratedDays.set(pg, days);
   const pending = days.get(day);
   if (pending) return pending;
-  const load = pg.runTransaction(async tx => {
-    for (const sql of buildDayEventSeedSql(day)) await tx.exec(sql);
-  }).catch(error => {
+  const load = (async () => {
+    const statements = prepared ?? buildDayEventSeedSql(day);
+    await pg.runTransaction(async (tx) => {
+      let lastYield = performance.now();
+      for (const sql of statements) {
+        await tx.exec(sql);
+        // Allow painting and input between WASM batches during a cold week load.
+        if (typeof window !== 'undefined' && performance.now() - lastYield > 24) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          lastYield = performance.now();
+        }
+      }
+    });
+  })().catch((error) => {
     days.delete(day);
     throw error;
   });
   days.set(day, load);
+  return load;
+}
+
+const weeks = new WeakMap<PgRuntime, Promise<void>>();
+
+// Reuse in-flight snapshot transactions. A failed day can be retried without
+// materializing the other days twice or sharing data across database instances.
+export function ensureAllDaysHydrated(pg: PgRuntime): Promise<void> {
+  const prior = weeks.get(pg);
+  if (prior) return prior;
+  const load = (async () => {
+    const missing = Array.from({ length: 7 }, (_, i) => i).filter((day) => !hydratedDays.get(pg)?.has(day));
+    let generator: Worker | undefined;
+    if (typeof Worker !== 'undefined' && missing.length) {
+      try {
+        generator = new Worker(new URL('./weekSeed.worker.ts', import.meta.url), { type: 'module' });
+      } catch {
+        /* Some embedded browsers disallow workers. Use the same inline seeder. */
+      }
+    }
+    const prepare = (day: number | undefined) => {
+      if (day === undefined || !generator) return;
+      const worker = generator;
+      return new Promise<string[] | undefined>((resolve) => {
+        worker.onmessage = ({ data }) => resolve(data);
+        worker.onerror = (event) => {
+          event.preventDefault();
+          worker.terminate();
+          generator = undefined;
+          resolve(undefined);
+        };
+        worker.postMessage(day);
+      });
+    };
+    try {
+      let next = prepare(missing[0]);
+      for (const [i, day] of missing.entries()) {
+        const statements = await next;
+        next = prepare(missing[i + 1]);
+        await hydrateDay(pg, day, statements);
+      }
+      // A foreground snapshot may already have been hydrating another day.
+      await Promise.all(Array.from({ length: 7 }, (_, day) => ensureDayHydrated(pg, day)));
+    } finally {
+      generator?.terminate();
+    }
+  })().catch((error) => {
+    weeks.delete(pg);
+    throw error;
+  });
+  weeks.set(pg, load);
   return load;
 }
 
@@ -720,7 +786,7 @@ ORDER BY depth_cm DESC, fs.id`;
 }
 
 /**
- * Queries a downsampled 06:00–24:00 daily time-series directly from PGlite
+ * Queries a downsampled 00:00–24:00 daily time-series directly from PGlite
  * for Entity Wiki sparklines and Agent `query_timeseries` calls.
  */
 export async function queryEntityTimeSeries(
@@ -731,7 +797,7 @@ export async function queryEntityTimeSeries(
   preferredMetric?: string,
 ): Promise<EntityTimeSeriesResult> {
   const day = dayOf(simTime);
-  const from = day * DAY + DAY_START;
+  const from = day * DAY;
   const to = day * DAY + DAY_END - 1;
   const t0 = nowMs();
 

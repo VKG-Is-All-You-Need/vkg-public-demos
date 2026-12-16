@@ -1,6 +1,6 @@
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
 import { city } from '../lib/geo/city';
-import { DAY, DAY_END, DAY_START, dayOf } from '../lib/city/time';
+import { DAY, DAY_END, dayOf, startOfDay } from '../lib/city/time';
 import { shops } from '../lib/city/commerce';
 import { companies } from '../lib/city/people';
 import type { EntityTimeSeriesResult } from './cityQueriesPg';
@@ -50,7 +50,10 @@ export async function attendanceSeries(
   ) SELECT instant, count(t)::int AS n FROM samples LEFT JOIN events
     ON t ${metric === 'entries' ? '<' : '<='} instant ${cumulative ? '' : 'AND end_time > instant'}
     GROUP BY instant ORDER BY instant`;
-  const params = [ref, d, d * DAY + DAY_START, d * DAY + DAY_END - 1, time];
+  // The counter's business day starts at 06:00, as in the shop ledger.
+  // All overnight readings remain available to raw SQL and presence metrics.
+  const from = metric === 'entries' ? startOfDay(d) : d * DAY;
+  const params = [ref, d, from, d * DAY + DAY_END - 1, time];
   const { rows } = await pg.query<{ instant: number; n: number }>(sql, params);
   const points = rows.map(r => ({ simTime: r.instant, threshold: null,
     value: metric === 'visitor_density' ? Math.round(r.n / parkHectares * 100) / 100 : r.n }));

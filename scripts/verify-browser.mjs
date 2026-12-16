@@ -2423,7 +2423,7 @@ async function verifyCityMarkdown(browser, baseUrl, screenshotsDir) {
     const headers = { 'access-control-allow-origin':'*', 'access-control-allow-methods':'POST, OPTIONS',
       'access-control-allow-headers':'Authorization, Content-Type' };
     if (request.method() === 'OPTIONS') return route.fulfill({status:204,headers});
-    const system = request.postDataJSON().messages[0].content;
+    const system = request.postDataJSON().messages.at(-1).content;
     const copy = replies[prompts.length];
     prompts.push(system);
     const content = [...copy,'',prompts.length === 1 ? '### 查询示例' : '### Example query',
@@ -2448,7 +2448,7 @@ async function verifyCityMarkdown(browser, baseUrl, screenshotsDir) {
     const top = await answer.evaluate(el => el.querySelector('.cp-author').getBoundingClientRect().top -
       el.closest('[data-chat-thread]').getBoundingClientRect().top);
     if (top < 10 || top > 28) throw new Error('Clipped or misplaced reply header '+top);
-    if (!prompts[i]?.includes(i ? 'City Hospital' : '市立医院') || !prompts[i].includes('"dayIdx":1,"simTime":152100') || /stateRevision|PII/.test(prompts[i])) {
+    if (!prompts[i]?.includes(i ? 'City Hospital' : '市立医院') || !prompts[i].includes('day_idx=1 | sim_time=152100') || /stateRevision|PII/.test(prompts[i])) {
       throw new Error('Unlocalized snapshot or internal debug metadata');
     }
     return body;

@@ -67,11 +67,12 @@ function suggestions() {
   });
 }
 
-function resultList(result: ToolInvocationResult) {
-  const rows = result.rows!;
+function resultList(result: ToolInvocationResult, rows = result.rows!) {
+  const catalog = result.toolId === 'search_entities' || result.toolId === 'locate_on_map';
   const traffic = result.toolId === 'get_traffic_overview';
   const timeline = result.toolId === 'trace_person_day';
   const list = element('ol', undefined, 'cp-list' + (timeline ? ' cp-day' : traffic ? ' cp-traffic' : ''));
+  if (catalog) list.classList.add('cp-catalog');
   list.dataset.chatList = '';
   rows.forEach((r, i) => {
     const li = element('li');
@@ -121,7 +122,22 @@ function dataTable(rows: Record<string, unknown>[]) {
   const body = table.createTBody();
   for (const row of rows) {
     const tr = body.insertRow();
-    tr.append(...keys.map((k) => element('td', String(row[k] ?? '—').slice(0, 100))));
+    tr.append(
+      ...keys.map((k) => {
+        const v = row[k];
+        const isTime =
+          /^(?:sim_time|start_time|end_time|request_time|pickup_time|arrive_time|tap_time|purchase_time)$/i.test(
+            k,
+          );
+        const display =
+          isTime && typeof v === 'number' && v >= 0 && v <= 604800
+            ? k === 'end_time' && v > 0 && v % 86400 === 0
+              ? '24:00'
+              : formatTime(v)
+            : String(v ?? '—');
+        return element('td', display.slice(0, 100));
+      }),
+    );
   }
   wrap.append(table);
   return wrap;
@@ -143,7 +159,7 @@ function evidence(turn: Turn) {
     );
     if (r?.rca) section.append(...r.rca.evidence.map(proofEntry));
     if (r?.sql) section.append(element('pre', r.sql));
-    if (r && ['query_city_sql', 'describe_city_ontology_and_schema', 'run_vkg_query'].includes(r.toolId)) {
+    if (r) {
       section.append(element('pre', JSON.stringify(r.data, null, 2)));
     }
     proof.append(section);
@@ -186,7 +202,7 @@ function report(turn: Turn) {
   const chips = new Map(turn.results.flatMap((r) => r.chips ?? []).map((c) => [c.key, c]));
   const buttons = element('div', undefined, 'cp-chips');
   for (const c of chips.values()) {
-    if (turn.error || buttons.childElementCount >= 8) continue;
+    if (turn.error || buttons.childElementCount >= 8 || (turn.endpoint && cited.size && !visible)) continue;
     if (
       !cited.has(c.key) &&
       (!used.has(c.key) || (visible?.toolId === 'trace_person_day' && /^(person|company):/.test(c.key)))
@@ -195,7 +211,18 @@ function report(turn: Turn) {
     }
   }
   if (buttons.childElementCount) article.append(buttons);
-  if (visible) article.append(resultList(visible));
+  if (visible) {
+    const items = visible.rows!;
+    const count = visible.toolId === 'trace_company_people_days' ? 6 : 5;
+    if (turn.endpoint && items.length > count) {
+      const more = element('details', undefined, 'cp-more');
+      more.append(
+        element('summary', tr('展开全部', 'Show all') + ' (' + items.length + ')'),
+        resultList(visible),
+      );
+      article.append(resultList(visible, items.slice(0, count)), more);
+    } else article.append(resultList(visible));
+  }
   if (rows?.length) article.append(dataTable(rows));
   if (turn.steps.length) article.append(evidence(turn));
   const diagnosis = [...turn.results].reverse().find((r) => r.rca)?.rca;
@@ -454,7 +481,13 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
             );
           if (
             'chips' in res &&
-            ['get_building_occupancy', 'locate_person', 'trace_company_people_days'].includes(res.toolId)
+            [
+              'get_building_occupancy',
+              'locate_person',
+              'trace_company_people_days',
+              'trace_person_day',
+              'locate_on_map',
+            ].includes(res.toolId)
           ) {
             for (const chip of res.chips ?? []) {
               if (res.summaryZh.includes(chip.zh) || res.summaryEn.includes(chip.en))

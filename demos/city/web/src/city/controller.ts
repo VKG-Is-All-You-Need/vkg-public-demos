@@ -42,7 +42,6 @@ import {
   DAY,
   DAY_COUNT,
   DAY_END,
-  DAY_START,
   dayOf,
   endOfDay,
   formatTime,
@@ -1067,7 +1066,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const setTimeOfDay = (seconds: number) => {
-    t = dayOf(t) * DAY + Math.min(DAY_END - 1, Math.max(DAY_START, seconds));
+    t = dayOf(t) * DAY + Math.min(DAY_END - 1, Math.max(0, seconds));
     syncTime();
     requestSnapshot(false);
   };
@@ -2343,7 +2342,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
   };
 
   const moveClock = (time: number, playing = false) => {
-    t = Math.max(startOfDay(dayOf(time)), Math.min(endOfDay(dayOf(time)), time));
+    t = Math.max(0, Math.min(DAY_COUNT * DAY - 1, time));
     setPlaying(playing);
   };
   const chatScene = (command: SceneCommand) => {
@@ -2390,6 +2389,15 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
         break;
     }
   };
+  const openPin = (event: Event) => {
+    const pin = (event.target as HTMLElement).closest<HTMLElement>('.pin-copilot[data-entity]');
+    if (!pin?.dataset.entity) return;
+    if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    void openEntityByKey(pin.dataset.entity);
+  };
+  pinLayer.addEventListener('click', openPin, { signal });
+  pinLayer.addEventListener('keydown', openPin, { signal });
   const copilot = setupCopilot(root, {
     context() {
       // A slow provider must not replace a newer case, time window or action.
@@ -2397,6 +2405,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       const submittedAt = Math.floor(t / 60);
       return {
         ...engine!.createToolContext({ simTime: t, sources: new Set(activeSourcesSet), detail }),
+        selectedEntity: card.hidden ? undefined : card.dataset.activeEntityKey,
         scene(command) {
           if (command.type === 'rca' && (seq !== rcaReqSeq || submittedAt !== Math.floor(t / 60))) return;
           chatScene(command);

@@ -1,4 +1,4 @@
-import { DAY, DAY_START, DAY_END, dayOf, timeOfDay } from '../lib/city/time';
+import { DAY, DAY_END, dayOf, timeOfDay } from '../lib/city/time';
 import type { CityQueryId, ExplorationTool } from './semanticBundles';
 import { searchWikiEntities, type WikiSearchItem } from './cityWiki';
 import type { RegisteredTool, ToolContext, ToolInvocationResult } from './toolRegistry';
@@ -68,9 +68,12 @@ export function tool(
           (key === 'limit' && (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 100)) ||
           (schema.type === 'string' &&
             !(key === 'sim_time' && typeof value === 'number') &&
-            (typeof value !== 'string' || !value.trim() || value.length > (key === 'sql' ? 4000 : 128))) ||
+            (typeof value !== 'string' ||
+              (!value.trim() && !(id === 'search_entities' && key === 'query')) ||
+              value.length > (key === 'sql' ? 4000 : 128))) ||
           (schema.type === 'boolean' && typeof value !== 'boolean') ||
-          (key === 'day_index' && (!Number.isInteger(value) || Number(value) < 0 || Number(value) > 6)) ||
+          ((key === 'day_index' || key === 'dayIdx') &&
+            (!Number.isInteger(value) || Number(value) < 0 || Number(value) > 6)) ||
           (schema.enum && !schema.enum.includes(String(value)))
         )
           throw Error('Invalid tool argument: ' + key);
@@ -108,7 +111,7 @@ export function result(
 export function resolveTime(args: Args, current: number) {
   const raw = args.time_str ?? args.sim_time ?? args.simTime ?? current;
   const base = typeof raw === 'number' ? dayOf(raw) : dayOf(current);
-  const d = Number(args.day_index ?? base);
+  const d = Number(args.day_index ?? args.dayIdx ?? base);
   const parts =
     typeof raw === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(raw) ? raw.split(':').map(Number) : null;
   const local = parts
@@ -116,7 +119,7 @@ export function resolveTime(args: Args, current: number) {
     : typeof raw === 'number' && raw >= 0 && raw < 7 * DAY
       ? timeOfDay(raw)
       : NaN;
-  if (!Number.isFinite(local) || local < DAY_START || local >= DAY_END) throw Error('Use 06:00–23:59');
+  if (!Number.isFinite(local) || local < 0 || local >= DAY_END) throw Error('Use 00:00–23:59');
   return d * DAY + local;
 }
 

@@ -1,12 +1,12 @@
-import { dayOf, formatTime } from '../lib/city/time';
+import { DAY, dayOf, formatTime } from '../lib/city/time';
 import { queuesAt, statesAt } from '../lib/city/traffic';
 import { itinerary, personAt } from '../lib/city/mobility';
 import { CITY_DOMAIN_SCHEMAS } from './citySchema';
 import { CITY_SEMANTIC_BUNDLES, type CityQueryId } from './semanticBundles';
-import { ensureDayHydrated, listPgQueries, queryEntityTimeSeries, runPgCityQuery } from './cityQueriesPg';
-import { generateEntityWiki, searchWikiEntities } from './cityWiki';
+import { ensureAllDaysHydrated, listPgQueries, queryEntityTimeSeries, runPgCityQuery } from './cityQueriesPg';
+import { resolveWikiCitations, generateEntityWiki, searchWikiEntities } from './cityWiki';
 import { queryCitySql } from './reader';
-import type { RegisteredTool, ToolContext } from './toolRegistry';
+import type { RegisteredTool, ToolContext, ToolInvocationResult } from './toolRegistry';
 
 import {
   str,
@@ -24,7 +24,8 @@ import {
   type Args,
   type MapFocus,
 } from './explorationSupport';
-import { presenceTools } from './presence';
+import { catalogTools } from './catalog';
+import { presenceTools, traceCompany } from './presence';
 export {
   findEntity,
   resolveTime,
@@ -90,7 +91,17 @@ const identitySql = `SELECT p.name_zh, p.name_en, r.home_building_id, c.slug, c.
  FROM community.people p LEFT JOIN community.residents r ON r.id = p.id
  LEFT JOIN hr.employment e ON e.person_id = p.id LEFT JOIN hr.companies c ON c.id = e.company_id WHERE p.id = $1`;
 
-async function trace(args: Args, ctx: ToolContext) {
+const ownedSql = 'SELECT id FROM traffic.vehicles WHERE owner_id=$1 ORDER BY id';
+const weeklySql = `SELECT v.venue_key, count(*)::int AS visits,
+ round(sum(v.end_time-v.sim_time))::int AS seconds, b.id=c.building_id AS workplace
+ FROM mobility.visits v JOIN gis.buildings b ON v.venue_key='building:'||b.id
+ LEFT JOIN hr.employment e ON e.person_id=v.person_id LEFT JOIN hr.companies c ON c.id=e.company_id
+ WHERE v.person_id=$1 AND v.day_idx BETWEEN 0 AND 6 AND v.end_time>v.sim_time
+ GROUP BY v.venue_key,b.id,c.building_id ORDER BY visits DESC,seconds DESC,v.venue_key`;
+
+async function trace(args: Args, ctx: ToolContext): Promise<ToolInvocationResult> {
+  if (args.company && !args.person_query) return traceCompany(args, ctx);
+  if (!args.person_query || args.company) throw Error('Specify one person_query or company');
   if (!ctx.detail) throw Error('Privacy aggregate');
   if (!ctx.sources.has('mobility')) throw Error('Mobility disconnected');
   const who = await findEntity(ctx, String(args.person_query), ['person']);
@@ -98,7 +109,23 @@ async function trace(args: Args, ctx: ToolContext) {
   const t = resolveTime(args, ctx.simTime),
     d = dayOf(t);
   jump(ctx, t);
-  await ensureDayHydrated(ctx.pg, d);
+  await ensureAllDaysHydrated(ctx.pg);
+  ctx.signal?.throwIfAborted();
+  const { rows: owned } = await ctx.pg.query<{ id: string }>(ownedSql, [id]);
+  const { rows: weekly } = await ctx.pg.query<{
+    venue_key: string;
+    visits: number;
+    seconds: number;
+    workplace: boolean;
+  }>(weeklySql, [id]);
+  const ownedVehicle = owned.length ? 'vehicle:' + owned[0].id : null;
+  const weeklyTopPlaces = weekly.map((p) => ({
+    key: p.venue_key,
+    visits: p.visits,
+    seconds: p.seconds,
+    workplace: !!p.workplace,
+  }));
+  const outside = weeklyTopPlaces.filter((p) => !p.workplace);
   const {
     rows: [profile],
   } = await ctx.pg.query<{
@@ -116,7 +143,12 @@ async function trace(args: Args, ctx: ToolContext) {
   const { rows: badges } = await ctx.pg.query<{ kind: string; sim_time: number }>(accessSql, [id, d]);
   const keys = [...new Set(visits.flatMap((v) => [v.venue_key, ...(v.slug ? ['merchant:' + v.slug] : [])]))];
   if (profile.home_building_id) keys.push('building:' + profile.home_building_id);
-  const places = await Promise.all([...new Set(keys)].slice(0, 30).map((k) => findEntity(ctx, k)));
+  const refs = await resolveWikiCitations(ctx.pg, ctx.activeVersion, true, [
+    ...keys,
+    ...outside.map((p) => p.key),
+    ...(ownedVehicle ? [ownedVehicle] : []),
+  ]);
+  const places = [...new Set(keys)].flatMap((k) => refs.get(k.toLowerCase()) ?? []);
   const chips = [who, ...places];
   const rows: Insight[] = visits.map((v) => {
     const place = places.find((c) => c.key === v.venue_key);
@@ -134,7 +166,10 @@ async function trace(args: Args, ctx: ToolContext) {
       });
   }
   const state = personAt(id, t);
+  const hhmm = (value: number) => (value === (d + 1) * DAY ? '24:00' : formatTime(value));
   const current = itinerary(id, d).map((leg) => ({
+    from: hhmm(leg.start),
+    until: hhmm(leg.end),
     start: leg.start,
     end: leg.end,
     mode: leg.mode,
@@ -145,6 +180,45 @@ async function trace(args: Args, ctx: ToolContext) {
   const here = places.find(
     (p) => p.key === (now?.building ? 'building:' + now.building : 'vehicle:' + now?.vehicle),
   );
+  const usedVehicles = [...new Set(current.flatMap((l) => (l.vehicle ? ['vehicle:' + l.vehicle] : [])))];
+  const facts = {
+    ownedVehicle,
+    usedVehicles,
+    weeklyTopPlaces,
+    access: badges.map((b) => ({ kind: b.kind, clock: hhmm(b.sim_time) })),
+  };
+  if (args.focus === 'ownership') {
+    const car = ownedVehicle ? refs.get(ownedVehicle.toLowerCase()) : undefined;
+    return result(
+      ctx,
+      'trace_person_day',
+      car ? who.zh + '名下登记车辆为' + car.zh + '。' : who.zh + '名下没有登记车辆。',
+      car ? who.en + ' owns ' + car.en + '.' : who.en + ' has no registered vehicle.',
+      { person: who.key, ...facts },
+      [who, ...(car ? [car] : [])],
+      [],
+      ownedSql,
+    );
+  }
+  if (args.focus === 'weekly') {
+    const locations = outside.flatMap((p) => refs.get(p.key.toLowerCase()) ?? []);
+    const top = outside[0];
+    if (locations.length) map(ctx, locations.slice(0, 5), 'green');
+    return result(
+      ctx,
+      'trace_person_day',
+      top
+        ? `${who.zh}本周除工作地点外，最常去${locations[0].zh}，共 ${top.visits} 次，累计 ${Math.round(top.seconds / 60)} 分钟。`
+        : '本周没有其他建筑停留记录。',
+      top
+        ? `Outside work, ${who.en} visited ${locations[0].en} most often this week (${top.visits} visits, ${Math.round(top.seconds / 60)} minutes).`
+        : 'No other building visits this week.',
+      { person: who.key, ...facts },
+      [who, ...locations],
+      locations.map((c, i) => ({ ...c, value: String(outside[i].visits) })),
+      weeklySql,
+    );
+  }
   map(
     ctx,
     places.filter((p) => /^(building|station|park):/.test(p.key)),
@@ -157,6 +231,7 @@ async function trace(args: Args, ctx: ToolContext) {
     `${who.zh} · ${formatTime(t)} ${here ? '在' + here.zh : state ? '正在途中' : '不在街区'}。全天 ${visits.length} 条停留与通行记录，${badges.length} 次门禁打卡。`,
     `${who.en} · ${formatTime(t)} · ${here?.en ?? (state ? 'In transit' : 'Outside the district')}. ${visits.length} visits and passages, ${badges.length} badge events.`,
     {
+      ...facts,
       person: who,
       profile,
       visits,
@@ -167,7 +242,7 @@ async function trace(args: Args, ctx: ToolContext) {
     },
     chips,
     rows.sort((a, b) => a.time! - b.time!),
-    [identitySql, journeySql, accessSql].join(';\n'),
+    [identitySql, journeySql, accessSql, ownedSql, weeklySql].join(';\n'),
   );
 }
 
@@ -284,6 +359,7 @@ async function environment(args: Args, ctx: ToolContext) {
 
 export const explorationTools: RegisteredTool[] = [
   ...presenceTools,
+  ...catalogTools,
   tool(
     'describe_city_ontology_and_schema',
     '查看城市数据目录',
@@ -326,13 +402,7 @@ export const explorationTools: RegisteredTool[] = [
     { sql: str },
     ['sql'],
     async (a, ctx) => {
-      const data = await queryCitySql(
-        ctx.pg,
-        String(a.sql),
-        ctx.activeVersion,
-        ctx.detail,
-        dayOf(ctx.simTime),
-      );
+      const data = await queryCitySql(ctx.pg, String(a.sql), ctx.activeVersion, ctx.detail);
       return result(
         ctx,
         'query_city_sql',
@@ -356,9 +426,9 @@ export const explorationTools: RegisteredTool[] = [
   tool(
     'trace_person_day',
     '追踪一天',
-    'Full fictional itinerary, access log, employer, home, map route and current position in Detail mode',
-    { ...when, person_query: str },
-    ['person_query'],
+    'Pass exactly one person_query or company. Full day including later trips, checkouts, owned vehicle and weekly visits. Company maps all employees in one call.',
+    { ...when, person_query: str, company: str, focus: { ...str, enum: ['day', 'ownership', 'weekly'] } },
+    [],
     trace,
   ),
   tool(
@@ -449,7 +519,7 @@ export const explorationTools: RegisteredTool[] = [
   tool(
     'set_simulation_time',
     '调整城市时间',
-    'Set the clock (06:00–23:59) or change playback',
+    'Set the clock (00:00–23:59) or change playback',
     { time_str: str, day_index: day, playing: bool },
     ['time_str'],
     async (a, ctx) => {

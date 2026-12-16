@@ -13,8 +13,9 @@
  * 6. Action tools ONLY create pending proposals + SHACL dry-runs; commit remains strictly
  *    behind the human Approve button in the UI.
  */
+import { retrievalIntent } from './retrievalIntent';
 import { currentLang } from '../i18n/runtime';
-import { cityPrompt, toolMessage } from './modelContext';
+import { cityPrompt, liveContext, toolMessage } from './modelContext';
 import type { ActionProposal } from './cityActions';
 import type { PlaybookStepLog } from './playbooks';
 import { invokeCityTool, toOpenAiTools, type ToolContext } from './toolRegistry';
@@ -196,16 +197,20 @@ function textHistory(history: ChatMessage[]) {
   const pairs: ChatMessage[] = [];
   let question = '';
   for (const m of history) {
-    if (m.role === 'user') question = m.content?.trim() ?? '';
+    if (m.role === 'user') question = m.content ?? '';
     if (question && m.role === 'assistant' && !m.tool_calls?.length && m.content?.trim()) {
-      pairs.push(
-        { role: 'user', content: question.slice(0, 2000) },
-        { role: 'assistant', content: m.content.slice(0, 2000) },
-      );
+      pairs.push({ role: 'user', content: question }, { role: 'assistant', content: m.content });
       question = '';
     }
   }
-  return pairs.slice(-12);
+  // Keep long conversations append-only until the history budget is reached.
+  // Drop whole exchanges without ever rewriting either side of a retained pair.
+  let size = 0;
+  for (let i = pairs.length - 2; i >= 0; i -= 2) {
+    size += pairs[i].content!.length + pairs[i + 1].content!.length;
+    if (size > 32000) return pairs.slice(i + 2);
+  }
+  return pairs;
 }
 
 async function fetchChatCompletion(
@@ -297,6 +302,7 @@ export async function runByokAgentTurn(input: {
   allowLocalhostHttp?: boolean;
   maxRounds?: number;
   history?: ChatMessage[];
+  rememberQuestion?: (text: string) => void;
   lang?: 'zh' | 'en';
 }): Promise<ByokTurnResult> {
   const steps: PlaybookStepLog[] = [];
@@ -312,21 +318,30 @@ export async function runByokAgentTurn(input: {
     const maxRounds = Math.min(MAX_BYOK_ROUNDS, Math.max(1, input.maxRounds ?? MAX_BYOK_ROUNDS));
     const tools = toOpenAiTools(input.ctx.activeVersion);
     const lang = input.lang ?? currentLang();
+    const question = input.prompt.trim().slice(0, 4000) + '\n\n' + (await liveContext(input.ctx, lang));
+    input.rememberQuestion?.(question);
     const messages: ChatMessage[] = [
-      { role: 'system', content: await cityPrompt(input.ctx, lang) },
+      { role: 'system', content: cityPrompt() },
       ...textHistory(input.history ?? []),
-      { role: 'user', content: input.prompt.trim().slice(0, 1000) },
+      { role: 'user', content: question },
     ];
 
+    const plan = retrievalIntent(input.prompt, input.ctx);
     let finalReply = '';
     while (rounds < maxRounds) {
       rounds += 1;
-      const resp = await fetchChatCompletion(endpoint, input.apiKey.trim(), {
-        model,
-        messages,
-        tools,
-        tool_choice: 'auto',
-      }, 25_000, input.ctx.signal);
+      const resp = await fetchChatCompletion(
+        endpoint,
+        input.apiKey.trim(),
+        {
+          model,
+          messages,
+          tools,
+          tool_choice: 'auto',
+        },
+        25_000,
+        input.ctx.signal,
+      );
       input.ctx.signal?.throwIfAborted();
       const msg = resp.choices?.[0]?.message;
       if (!msg) {
@@ -336,6 +351,35 @@ export async function runByokAgentTurn(input: {
       const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
       if (toolCalls.length === 0) {
         finalReply = String(msg.content ?? '').trim();
+        // The provider can answer without using a tool even on a factual follow-up.
+        // Never accept such guesses on recognized city lookups. Render the verified
+        // result itself and record the same audit step as a provider-requested read.
+        if (plan && !steps.length && finalReply) {
+          const inv = await invokeCityTool(plan.id, plan.args, input.ctx);
+          steps.push({
+            stepIndex: 1,
+            toolId: inv.toolId,
+            kind: inv.kind,
+            args: plan.args,
+            summaryZh: inv.summaryZh,
+            summaryEn: inv.summaryEn,
+            impactedEntities: inv.impactedEntities,
+          });
+          finalReply = lang === 'zh' ? inv.summaryZh : inv.summaryEn;
+          for (const chip of inv.chips ?? []) {
+            if (finalReply.includes(chip[lang]))
+              finalReply = finalReply.replace(chip[lang], '[[' + chip.key + ']]');
+          }
+          if (inv.data.latest) finalReply += ' ' + inv.rows!.map((r) => '[[' + r.key + ']]').join(' ');
+          if (inv.toolId === 'trace_person_day' && inv.data.access && inv.data.schedule) {
+            const badges = inv.data.access as { kind: string; clock: string }[];
+            finalReply +=
+              ' ' +
+              badges
+                .map((b) => b.clock + ' ' + (lang === 'zh' ? (b.kind === 'in' ? '签到' : '签退') : b.kind))
+                .join(' · ');
+          }
+        }
         break;
       }
 
@@ -360,9 +404,19 @@ export async function runByokAgentTurn(input: {
         const toolName = tc.function.name;
         let toolOutput: string;
         try {
-          const parsedArgs = tc.function?.arguments
-            ? (JSON.parse(tc.function.arguments) as unknown)
-            : {};
+          const parsedArgs = tc.function?.arguments ? (JSON.parse(tc.function.arguments) as unknown) : {};
+          // Keep "inside there" scoped to the selected building, even when
+          // the gateway supplied an unfiltered workplaces request.
+          if (
+            plan?.id === 'get_building_occupancy' &&
+            toolName === plan.id &&
+            parsedArgs &&
+            typeof parsedArgs === 'object' &&
+            !Array.isArray(parsedArgs)
+          ) {
+            if (plan.args.building || plan.args.company || String(plan.args.scope).startsWith('latest'))
+              Object.assign(parsedArgs, plan.args);
+          }
           const inv = await invokeCityTool(toolName, parsedArgs, input.ctx);
           steps.push({
             stepIndex: steps.length + 1,
@@ -401,13 +455,9 @@ export async function runByokAgentTurn(input: {
     }
 
     if (!finalReply) {
-      // Keep the final tool responses directly adjacent to their assistant.
-      // Append the synthesis directive to the system message, preserving one user turn.
-      messages[0].content +=
-        '\n' +
-        (lang === 'zh'
-          ? '根据已有结果直接用简短中文回答原问题，缺少证据请说明。用 [[entity_id]] 引用每个对象，时间写成 HH:MM。不要列出数据目录、SQL 或原始表格。'
-          : 'Answer the original question in concise English from the available evidence. Explain any gaps. Cite every entity with [[entity_id]] and use HH:MM. Omit schema, SQL and raw tables.');
+      messages.push({role:'user',content:lang==='zh'
+        ? '根据已有结果直接用简短中文回答原问题，缺少证据请说明。用 [[entity_id]] 引用每个对象，时间写成 HH:MM。不要列出数据目录、SQL 或原始表格。'
+        : 'Answer the original question in concise English from the available evidence. Explain any gaps. Cite every entity with [[entity_id]] and use HH:MM. Omit schema, SQL and raw tables.'});
       const response = await fetchChatCompletion(
         endpoint,
         input.apiKey.trim(),

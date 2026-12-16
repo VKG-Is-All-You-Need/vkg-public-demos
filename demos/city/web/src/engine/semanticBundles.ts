@@ -34,7 +34,7 @@ export type CityQueryId =
 
 export const EXPLORATION_TOOLS = [
   'describe_city_ontology_and_schema', 'query_city_sql', 'get_traffic_overview', 'trace_person_day',
-  'get_building_occupancy', 'locate_person', 'trace_company_people_days',
+  'locate_on_map', 'search_entities', 'get_building_occupancy', 'locate_person', 'trace_company_people_days',
   'search_city_entities', 'query_venue_footfall_or_attendance', 'query_city_environment',
   'focus_3d_entity', 'highlight_3d_entities', 'set_simulation_time', 'set_view_mode', 'run_vkg_query',
 ] as const;
@@ -44,7 +44,6 @@ export type CityToolId =
   | 'read_entity_wiki'
   | 'run_root_cause_analysis'
   | 'query_timeseries'
-  | 'search_entities'
   | 'computeCongestionCascade'
   | 'predictBypassETA'
   | 'estimateFloodImpact'
@@ -410,7 +409,6 @@ const V10_TOOLS: readonly CityToolId[] = [
   'read_entity_wiki',
   'run_root_cause_analysis',
   'query_timeseries',
-  'search_entities',
   'computeCongestionCascade',
   'predictBypassETA',
   'estimateFloodImpact',

@@ -15,7 +15,7 @@ import {
   validateByokBaseUrl,
 } from '../engine/byokClient';
 import { resolveWikiCitations } from '../engine/cityWiki';
-import { cityPrompt, toolMessage } from '../engine/modelContext';
+import { cityPrompt, liveContext, toolMessage } from '../engine/modelContext';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
 import { renderWikiDossierHtml } from '../city/wikiView';
 import { answerData, CopilotSession } from '../city/copilotSession';
@@ -76,9 +76,10 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
   it('exports flat, closed schemas with typed arrays and versioned tools', () => {
     for (const v of ['v1.0', 'v1.1'] as const) {
       const wire = toOpenAiTools(v);
-      expect(wire).toHaveLength(CITY_SEMANTIC_BUNDLES[v].allowedToolIds.length);
+      expect(wire).toHaveLength(14);
+      expect(CITY_SEMANTIC_BUNDLES[v].allowedToolIds.length).toBeGreaterThan(wire.length);
       expect(wire.map((t) => t.function.name)).toEqual(
-        expect.arrayContaining(['get_building_occupancy', 'locate_person', 'trace_company_people_days']),
+        expect.arrayContaining(['get_building_occupancy', 'locate_person', 'trace_person_day', 'locate_on_map']),
       );
       for (const { function: fn } of wire) {
         expect(fn.name).toMatch(/^[\w-]{1,64}$/);
@@ -207,7 +208,8 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     const session = new CopilotSession();
     const config = { baseUrl: 'https://example.org/v1', model: 'mock' };
     session.configure(config, 'exact-credential');
-    for (let i = 0; i < 10; i++) session.start('q' + i, undefined, 'en').turn.reply = 'a' + i;
+    for (let i = 0; i < 10; i++) session.start('q' + i, undefined, 'en').turn.reply =
+      i < 4 ? 'long reply '.repeat(3000) : 'a' + i;
     const calls = Array.from({ length: 10 }, (_, i) => ({
       id: 'id-' + i,
       type: 'function',
@@ -262,7 +264,7 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     expect(session.statusFor(next.turn)).toEqual({ connection: 'connected', failure: '' });
     expect(requests[2].messages.slice(1).map((m) => m.content)).toEqual([
       ...Array.from({ length: 6 }, (_, i) => ['q' + (i + 4), 'a' + (i + 4)]).flat(),
-      'retry',
+      expect.stringMatching(/^retry\n/),
     ]);
     expect(JSON.stringify(requests[2].messages.slice(1))).not.toMatch(/tool|think|failed/);
     vi.unstubAllGlobals();
@@ -303,10 +305,10 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     );
     expect(await run(ctx)).toMatchObject({ ok: true, replyText: reply });
     expect(turn.results).toHaveLength(3);
+    turn.reply=reply;
     const { visible, rows } = answerData(turn);
     expect(rows).toBeUndefined();
-    expect(visible?.toolId).toBe('get_building_occupancy');
-    expect(visible?.rows?.every((r) => !!r.key)).toBe(true);
+    expect(visible).toBeUndefined();
     expect(answerData({ ...turn, results: turn.results.slice(0, 2) }).visible).toBeUndefined();
     expect(answerData({ ...turn, question: 'SELECT id FROM gis.buildings' }).rows).toHaveLength(6);
     const refs = await resolveWikiCitations(
@@ -349,8 +351,8 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
       expect(fetch).toHaveBeenCalledTimes(maxRounds + 1);
       const last = JSON.parse(fetch.mock.calls.at(-1)![1].body);
       expect(last.tools).toBeUndefined();
-      expect(last.messages[0].content).toContain('Answer the original question');
-      expect(last.messages.at(-1).role).toBe('tool');
+      expect(last.messages[0].content).toBe(cityPrompt());
+      expect(last.messages.at(-1).content).toContain('Answer the original question');
       vi.unstubAllGlobals();
     },
   );
@@ -362,8 +364,8 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
 
     // Commit tool MUST never be exposed to model tool schema
     expect(toolNames).not.toContain('executeProposal');
-    expect(toolNames).toContain('propose_signal_plan');
-    expect(toolNames).toContain('query_city_sql');
+    expect(toolNames).toContain('propose_signal_timing');
+    expect(toolNames).toContain('query_sql');
     expect(toolNames).not.toContain('evaluateFloodSensorGrid');
     expect(toolNames).not.toContain('dispatch_flood_sensor_pump');
 
@@ -481,7 +483,7 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
         expect(init.headers.Authorization).toBe('Bearer ' + key);
         const { model, messages } = JSON.parse(init.body);
         expect(model).toBe(config.model);
-        requests.push(messages.at(-1).content);
+        requests.push(messages.at(-1).content.split('\n')[0]);
         return Response.json({ choices: [{ message: { content: 'From external model' } }] });
       }),
     );
@@ -609,13 +611,13 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
   it('projects named business entities and local time without sending revision bookkeeping', async () => {
     const ctx = engine.createToolContext({simTime:at(1,18,15), sources:fullSources, detail:true});
     for (const lang of ['zh','en'] as const) {
-      const prompt = await cityPrompt(ctx,lang);
+      const prompt = cityPrompt() + await liveContext(ctx,lang);
       expect(prompt).toContain(lang==='zh'?'周二 18:15':'Tuesday 18:15');
       expect(prompt).toContain(lang==='zh'?'市立医院':'City Hospital');
       expect(prompt).toContain(lang==='zh'?'梧桐路急救通道':'Hospital Lifeline Rd');
       expect(prompt).toContain('[[entity_id]]');
       expect(prompt).not.toMatch(/stateRevision|PII|state_rev/i);
-      expect(prompt).toContain('"dayIdx":1,"simTime":152100');
+      expect(prompt).toContain('day_idx=1 | sim_time=152100');
       expect(prompt).toContain('get_building_occupancy');
       const tool = await invokeCityTool('estimateFloodImpact',{pumpId:'PUMP-01'},ctx);
       const msg = JSON.parse(await toolMessage(ctx,tool,lang));
