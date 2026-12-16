@@ -1,4 +1,6 @@
 import type { Locale } from 'vkg-i18n';
+import { DAYS, dayOf, formatTime } from '../lib/city/time';
+import { termIn } from '../lib/geo/names';
 import type { CityEngine } from '../engine/cityEngine';
 import type { ActionPreview } from '../engine/cityActions';
 import { graphTurtle, type GraphEntity, type GraphLink } from '../engine/graphWiki';
@@ -36,7 +38,7 @@ export type Sandbox = {
   book: PlaybookId;
   role: 'Ops' | 'Viewer';
   green: number;
-  rdf: boolean;
+  spec: 'plain' | 'technical';
   preview?: ActionPreview;
   presets?: Record<number, boolean>;
   error?: boolean;
@@ -123,4 +125,169 @@ export function actionSpec(lang: Locale, book: PlaybookId, model?: ConceptModel)
     target: links.find((l) => l.predicate === 'targets')?.dst ?? target,
     title: entity?.[lang === 'zh' ? 'title_zh' : 'title_en'] ?? actions[book][lang === 'zh' ? 0 : 1],
   };
+}
+
+// Human descriptions share the same playbook keys as the executable candidates.
+export function plainSpec(lang: Locale, book: PlaybookId) {
+  const t = (zh: string, en: string) => (lang === 'zh' ? zh : en);
+  const history = t(
+    '记录时间、操作人和改动前后的差别。最近一次改动可以一键撤回。',
+    'See who changed what and when. Undo the last change.',
+  );
+  const title = actions[book][lang === 'zh' ? 0 : 1];
+  switch (book) {
+    case 'hospital_signal_opt':
+      return {
+        title,
+        target: t('梧桐路 × 人民路', 'Parasol × People'),
+        inputs: t(
+          '南北、东西方向的绿灯时长和行人过街时间，单位为秒。',
+          'Green time in both directions and pedestrian crossing time.',
+        ),
+        safety: t(
+          '只有调度员能改。绿灯须为 15–50 秒，行人过街时间至少 8 秒。',
+          'A dispatcher must allow 15–50 seconds for green and at least 8 seconds for pedestrians to cross.',
+        ),
+        effect: t(
+          '调整红绿灯时长，重新估算排队车辆数和救护车到达时间。',
+          'Update the lights, recalculate the queue and estimate when the ambulance will arrive.',
+        ),
+        history,
+      };
+    case 'emergency_bypass':
+      return {
+        title,
+        target: t('救护车 AMB-01 及沿途两个路段', 'Ambulance AMB-01 and two roads on its route'),
+        inputs: t(
+          '选择救护车和需要优先通行的路段。',
+          'Choose an ambulance and the roads where it needs priority.',
+        ),
+        safety: t(
+          '调度员才能开通。沿途道路须开放，积水低于 35 厘米，通行能力至少保留 40%。',
+          'A dispatcher must choose open roads with less than 35 cm of water and at least 40% of normal capacity.',
+        ),
+        effect: t(
+          '让救护车优先通行，重新估算到达医院的时间。',
+          'Give the ambulance priority and update its expected arrival time.',
+        ),
+        history,
+        trial: t('让救护车 AMB-01 在沿途两个路段优先通行', 'Give AMB-01 priority on both roads'),
+      };
+    case 'stormwater_pump':
+      return {
+        title,
+        target: t('涵洞泵站 PUMP-01', 'Underpass pump PUMP-01'),
+        inputs: t('选择泵站，设置目标功率。', 'Choose a pump and set its power level.'),
+        safety: t(
+          '调度员才能启泵。功率须在 0–100% 之间，变电站还要有足够的供电余量。',
+          'Only dispatchers can start the pump. Power must stay within 0–100%, and the grid must have spare capacity.',
+        ),
+        effect: t(
+          '调整水泵功率，更新涵洞积水深度和道路通行能力。',
+          'Adjust pump power, then update water depth and road capacity.',
+        ),
+        history,
+        trial: t('把涵洞泵站功率调至 92%', 'Set the underpass pump to 92% power'),
+      };
+    case 'guardrail_block_hospital':
+      return {
+        title: t('封路安全拦截', 'Check a road closure'),
+        target: t('医院西路段（唯一急救通道）', 'West ER Access, the only ambulance route'),
+        inputs: t('选择要封闭的路段，填写封路原因。', 'Choose a road and give a reason for closing it.'),
+        safety: t(
+          '即使是调度员，也必须为市立医院保留至少一条急救通道。',
+          'Even a dispatcher must leave at least one ambulance route open to City Hospital.',
+        ),
+        effect: t(
+          '这条路一封，救护车就无法抵达医院。系统会拦截封路请求。',
+          'Closing this road would cut off ambulance access. The system blocks the closure.',
+        ),
+        history: t(
+          '正式提交时，系统记录申请人、时间和拦截原因，路段保持开放。',
+          'If submitted, the log records who tried to close the road, when, and why it was blocked. The road stays open.',
+        ),
+        trial: t('尝试封闭医院唯一急救通道', 'Try closing the only ambulance route to City Hospital'),
+      };
+  }
+}
+
+export const logTime = (lang: Locale, simTime: number) =>
+  termIn(DAYS[dayOf(simTime)].label, lang) + ' ' + formatTime(simTime);
+
+type CheckedPreview = Extract<ActionPreview, { authorized: true }>;
+
+// Read the two states returned by the transaction. Some time slots have no observation.
+export function expectedEffect(lang: Locale, r: CheckedPreview) {
+  const t = (zh: string, en: string) => (lang === 'zh' ? zh : en);
+  const change = (label: string, key: string, unit: string, field?: string) => {
+    const value = (state: Record<string, unknown>) =>
+      field ? (state[key] as Record<string, unknown>)[field] : state[key];
+    const before = value(r.beforeState),
+      after = value(r.afterState);
+    return before == null || after == null ? '' : `${label} ${before}${unit} → ${after}${unit}`;
+  };
+  switch (r.toolId) {
+    case 'adjust_signal_timing':
+      return [
+        change(t('南北绿灯', 'Green light'), 'intersection', t(' 秒', ' s'), 'green_ns_sec'),
+        change(t('路口排队', 'Cars waiting'), 'queue', t(' 辆', '')),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    case 'activate_emergency_corridor':
+      return change(
+        t('救护车预计到达用时', 'Time to hospital'),
+        'emergencyVehicle',
+        t(' 分钟', ' min'),
+        'eta_minutes',
+      );
+    case 'dispatch_drainage_pump':
+    case 'dispatch_flood_sensor_pump':
+      return [
+        change(t('水泵功率', 'Pump power'), 'pump', '%', 'power_pct'),
+        change(t('涵洞积水', 'Water depth'), 'depth', t(' 厘米', ' cm')),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    case 'close_road_corridor':
+      return t('路段由开放改为封闭。', 'The road would close to traffic.');
+  }
+}
+
+export function blockReason(lang: Locale, r: CheckedPreview) {
+  const t = (zh: string, en: string) => (lang === 'zh' ? zh : en);
+  const failed = (name: string) => r.shaclReport.results.some((v) => v.sourceShape.endsWith('#' + name));
+  if (failed('HospitalMinAmbulanceRoutesProp'))
+    return t(
+      '触碰安全红线：医院西路段是市立医院唯一的急救生命线，必须至少保留 1 条开放通道。',
+      'West ER Access is the only ambulance route to City Hospital. At least one route must stay open.',
+    );
+  if (failed('SignalGreenRangeProp')) {
+    const green = Number(r.args.greenNsSec);
+    return green < 15
+      ? t(
+          `触碰安全红线：南北绿灯 ${green} 秒低于最低 15 秒安全要求。`,
+          `A ${green}-second green is too short. The minimum is 15 seconds.`,
+        )
+      : t(
+          `触碰安全红线：南北绿灯 ${green} 秒超过了 50 秒的上限。`,
+          `A ${green}-second green is too long. The maximum is 50 seconds.`,
+        );
+  }
+  if (failed('CorridorClearanceProp'))
+    return t('沿途有路段已封闭或积水过深。', 'A road on the route is closed or flooded.');
+  if (failed('BypassCapacityProp'))
+    return t(
+      '沿途有路段的通行能力低于正常水平的 40%。',
+      'A road on the route has less than 40% of its usual capacity.',
+    );
+  if (failed('PumpGridHeadroomProp'))
+    return t(
+      '变电站供电余量不足，无法安全启泵。',
+      'The grid has too little spare capacity to start this pump safely.',
+    );
+  return t(
+    '这次改动未通过安全检查。请展开下方详情查看原因。',
+    'The proposed change failed a safety check. Open the details below to see why.',
+  );
 }

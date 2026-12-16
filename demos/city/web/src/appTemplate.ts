@@ -269,7 +269,7 @@ export function renderCityPage(lang: Locale): string {
           <button type="button" class="cp-launch" data-copilot-launch aria-expanded="false">
             ${renderIcon('sparkles', 18)}<span data-i18n="chat.open">${escapeHtml(tCity(lang,'chat.open'))}</span>
           </button>
-          <span class="topbar-pill is-ver" data-topbar-version>v1.0 · PGlite</span>
+          <span class="topbar-pill is-ver" data-topbar-version hidden>v1.0 · PGlite</span>
           <button type="button" class="topbar-pill" data-lang-toggle="${escapeHtml(toggleMeta.nextLocale)}" title="${escapeHtml(toggleMeta.ariaLabel)}" aria-label="${escapeHtml(toggleMeta.ariaLabel)}" aria-pressed="${String(toggleMeta.ariaPressed)}">${escapeHtml(toggleMeta.label)}</button>
           <button type="button" class="topbar-pill" data-theme-toggle>${escapeHtml(tCity(lang, isDark ? 'common.themeDark' : 'common.themeLight'))}</button>
         </div>

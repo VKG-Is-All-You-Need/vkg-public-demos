@@ -184,7 +184,7 @@ html:root {
   border-bottom: 1px solid var(--line-strong);
 }
 #concept-design #concept-overview {
-  padding-top: 22px;
+  padding-top: clamp(22px, 4.5vh, 44px);
 }
 #concept-design #concept-semantics {
   padding-top: 28px;
@@ -192,6 +192,7 @@ html:root {
 #concept-design #concept-kinetics {
   padding-top: 28px;
 }
+#concept-design #concept-overview,
 #concept-design #concept-three-graphs {
   min-height: calc(100vh - var(--header-h));
 }
@@ -208,7 +209,11 @@ html:root {
 #concept-design h2 {
   font-size: clamp(28px, 2.5vw, 40px);
   letter-spacing: -0.035em;
-  margin: 8px 0 20px;
+  margin: 7px 0 10px;
+}
+#concept-design h2 + p {
+  font-size: 16px;
+  text-wrap: pretty;
 }
 #concept-design h3 {
   font-size: 19px;
@@ -238,7 +243,7 @@ html:root {
   align-items: center;
   grid-template-columns: 1.55fr 1fr;
   gap: 2%;
-  margin-bottom: 21px;
+  margin-bottom: 28px;
 }
 #concept-design .concept-lead p {
   max-width: 43em;
@@ -272,36 +277,61 @@ html:root {
 #concept-design small + h3 {
   margin-top: 6px;
 }
-#concept-design :is(.equation, .math) {
-  font:
-    italic 31px/1.35 Georgia,
-    'Times New Roman',
-    serif;
-  color: var(--ink);
-  margin: 10px 0;
+
+#concept-design .pillars h3 {
+  font-size: 23px;
+  margin: 7px 0 12px;
+}
+#concept-design :is(.pillars, .distinctions) p {
+  margin-top: 9px;
+  text-wrap: pretty;
+}
+#concept-design .pillars {
+  margin-top: 22px;
 }
 #concept-design .math {
-  font-size: 22px;
+  font:
+    italic 21px/1.4 Georgia,
+    serif;
   color: var(--accent-ink);
-  margin: 6px 0;
-}
-#concept-design em {
-  color: var(--accent-ink);
+  margin: 9px 0;
 }
 #concept-design .concept-flow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 20px 0 0;
-  padding: 13px 24px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  list-style: none;
+  margin: 22px 0;
+  padding: 22px 0;
   background: var(--accent-soft);
+  border-radius: 14px;
+}
+#concept-design .concept-flow li {
+  padding: 0 24px;
+  position: relative;
+}
+#concept-design .concept-flow li:not(:last-child)::after {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  translate: 50% -50%;
+  content: '→';
   color: var(--accent-ink);
-  border-radius: 9px;
+  font-size: 19px;
 }
 #concept-design .concept-flow b {
-  font: 550 15px var(--font-mono);
+  font: 600 14px var(--font-mono);
+  color: var(--accent-ink);
+  margin-right: 9px;
+}
+#concept-design .concept-flow strong {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+#concept-design .concept-flow span {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--muted);
 }
 #concept-design .distinctions {
   margin-top: 20px;
@@ -319,32 +349,50 @@ html:root {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-top: 22px;
 }
+
 #concept-design .tiers h3 {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 17px;
+  gap: 10px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+#concept-design .tiers h3 span {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 450;
+  margin-left: auto;
 }
 #concept-design .tiers b {
-  font: 600 22px var(--font-mono);
+  font: 600 18px var(--font-mono);
   color: var(--accent-ink);
 }
 #concept-design .tiers article {
-  padding: 21px;
+  padding: 20px;
   display: grid;
   grid-row: span 5;
   grid-template-rows: subgrid;
   row-gap: 0;
 }
 #concept-design .tiers article div {
-  font: 500 13px/1.6 var(--font-mono);
+  display: grid;
+  grid-template-columns: 5em 1fr;
+  align-items: baseline;
+  gap: 9px;
+  font-size: 14px;
+  line-height: 1.6;
   border-top: 1px solid var(--line);
-  padding: 10px 0 5px;
+  padding: 12px 0;
 }
-#concept-design .tiers small {
-  display: block;
-  color: var(--muted);
-  margin-bottom: 4px;
+#concept-design .tiers article div:last-child {
+  padding-bottom: 0;
+}
+#concept-design .tiers strong {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+#concept-design .tiers article:last-child {
+  background: color-mix(in srgb, var(--surface), var(--accent) 4%);
 }
 #concept-design .sources-flow {
   margin-top: 20px;
@@ -356,7 +404,7 @@ html:root {
   margin-top: 16px;
 }
 #concept-design .sources-flow b {
-  font: 500 13px var(--font-mono);
+  font: 550 13px var(--font-sans);
   color: var(--accent-ink);
   background: var(--accent-soft);
   padding: 7px 10px;
@@ -394,7 +442,7 @@ html:root {
   flex-wrap: wrap;
 }
 #concept-design .action-pills {
-  margin-bottom: 18px;
+  margin: 18px 0 16px;
 }
 #concept-design .action-pills [aria-pressed='true'] {
   background: var(--accent-ink);
@@ -423,6 +471,39 @@ html:root {
   border-radius: 9px;
   margin: 14px 0;
 }
+#concept-design .spec dl {
+  margin-top: 14px;
+}
+#concept-design .spec dl div {
+  display: grid;
+  grid-template-columns: 5.7em 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+#concept-design .spec dl div:last-child {
+  padding-bottom: 0;
+}
+#concept-design .spec dt {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+#concept-design .spec dd {
+  margin: 0;
+}
+#concept-design .spec dl div:first-child dd {
+  font-weight: 600;
+  color: var(--ink);
+}
+#concept-design .definitions p {
+  font-size: 13px;
+}
+#concept-design .trial {
+  padding: 10px 0 0;
+  font-weight: 550;
+}
 #concept-design .sandbox h3 {
   margin-bottom: 13px;
 }
@@ -430,7 +511,7 @@ html:root {
   margin: 14px 0;
 }
 #concept-design .green-input :is(button, output) {
-  font: 600 13px var(--font-mono);
+  font: 600 13px var(--font-sans);
   padding: 6px 9px;
 }
 #concept-design .green-input input {
@@ -445,7 +526,7 @@ html:root {
   color: var(--error);
 }
 #concept-design [data-result] {
-  min-height: 182px;
+  min-height: 185px;
   font-size: 14px;
 }
 #concept-design [data-outcome] {
@@ -465,22 +546,41 @@ html:root {
   align-items: center;
   font-size: 17px;
 }
-#concept-design [data-outcome] p {
-  margin-top: 4px;
-}
-#concept-design :is(.check-shape, .check-log, details) {
-  font: 500 12px/1.6 var(--font-mono);
-}
-#concept-design .check-shape {
-  margin-top: 8px;
-}
+
 #concept-design summary {
   cursor: pointer;
   color: var(--accent-ink);
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+#concept-design [data-outcome] details {
+  font: 500 12px/1.6 var(--font-mono);
+}
+#concept-design [data-outcome] summary {
+  font-family: var(--font-sans);
+}
+#concept-design [data-outcome] p {
   margin-top: 7px;
+  text-wrap: pretty;
 }
 #concept-design details ul {
-  padding-inline-start: 15px;
+  padding-inline-start: 17px;
+}
+#concept-design .academic {
+  margin: 23px 0;
+  font-size: 14px;
+}
+#concept-design .academic .concept-pair {
+  margin-top: 15px;
+}
+#concept-design .academic summary {
+  font-size: 14px;
+  color: var(--muted);
+  width: fit-content;
+}
+#concept-design summary:hover {
+  text-decoration: underline;
 }
 #concept-design .concept-trio p {
   font-size: 14px;
@@ -491,26 +591,23 @@ html:root {
   align-items: center;
   gap: 15px;
 }
-#concept-design i {
-  font:
-    italic 28px Georgia,
-    serif;
-  color: var(--accent-ink);
-}
+
 #concept-design [data-count] {
   display: block;
   color: var(--accent-ink);
-  font: 550 18px var(--font-mono);
+  font: 600 clamp(18px, 1.52vw, 22px) / 1.4 var(--font-sans);
   margin: 12px 0;
 }
-#concept-design .retrieval {
-  margin-top: 20px;
-  padding-block: 18px;
+#concept-design #concept-three-graphs .concept-trio article {
+  padding: 26px 23px;
+}
+#concept-design #concept-three-graphs .concept-trio p {
+  font-size: 15px;
 }
 #concept-design .transition {
   margin-top: 22px;
   background: linear-gradient(110deg, #0b3443, #095365);
-  padding: 23px 28px;
+  padding: 30px 34px;
   color: white;
   border-radius: 15px;
 }
@@ -522,6 +619,10 @@ html:root {
   font-size: clamp(20px, 2vw, 29px);
   font-weight: 600;
   margin: 7px 0 14px;
+}
+#concept-design .transition p {
+  margin: 0 0 20px;
+  color: #def1f4;
 }
 #concept-design .transition div {
   display: flex;
@@ -536,7 +637,29 @@ html:root {
 #concept-design .transition [data-jump]:hover {
   background: #ffffff30;
 }
+@media (max-width: 1100px) {
+  #concept-design .concept-flow li {
+    padding: 0 13px;
+  }
+  #concept-design .tiers article div {
+    display: block;
+  }
+}
 @media (max-width: 960px) {
+  #concept-design .concept-flow {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 16px;
+  }
+  #concept-design .concept-flow li::after {
+    display: none;
+  }
+  #concept-design .tiers article div {
+    display: grid;
+  }
+  #concept-design .tiers article {
+    grid-row: auto;
+  }
+
   #concept-design :is(.concept-pair, .tiers, .concept-trio) {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -552,6 +675,9 @@ html:root {
   }
 }
 @media (max-width: 680px) {
+  #concept-design #concept-overview {
+    padding-top: 20px;
+  }
   #concept-design .concept-lead {
     display: block;
   }
@@ -565,8 +691,8 @@ html:root {
   #concept-design h1 {
     font-size: 31px;
   }
-  #concept-design .equation {
-    font-size: 22px;
+  #concept-design .pillars h3 {
+    font-size: 20px;
   }
   #concept-design button {
     padding: 6px 9px;
@@ -588,6 +714,49 @@ html:root {
   }
   #concept-design .concept-flow b {
     font-size: 12px;
+    margin-right: 5px;
+  }
+  #concept-design .concept-flow strong {
+    font-size: 14px;
+  }
+  #concept-design .concept-flow li {
+    padding: 0 4px;
+  }
+  #concept-design .concept-flow span {
+    font-size: 12px;
+  }
+  #concept-design .transition {
+    padding: 20px;
+  }
+  #concept-design .green-input {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: stretch;
+  }
+  #concept-design .green-input input {
+    width: 100%;
+  }
+  #concept-design .green-input label {
+    white-space: nowrap;
+  }
+  #concept-design .action-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #concept-design .action-pills button {
+    min-height: 100%;
+    padding-inline: 5px;
+    gap: 5px;
+  }
+  #concept-design .choices button {
+    flex: auto;
+  }
+  #concept-design .sandbox h3 {
+    font-size: 17px;
+  }
+  #concept-design .tiers article div,
+  #concept-design .spec dl div {
+    grid-template-columns: 4.5em 1fr;
   }
 }
 

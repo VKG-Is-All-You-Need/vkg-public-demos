@@ -1798,6 +1798,23 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
   const check = (ok, what) => {
     if (!ok) throw Error('City showcase: ' + what);
   };
+  const checkCopy = async (lang) => {
+    const text = await page.locator('#concept-design').innerText();
+    check(
+      !/从传统\s*VKG|OBDA|语义投影|研究抽象|谓词|回滚事务内预检|ΔS|t=\d+|(?:node|edge|building):\d+|prov:Activity|audit\.prov_operations|ABox|TBox|ActionType|ObjectType|LinkType|\w+Shape|V⁺|𝒯/.test(
+        text,
+      ),
+      'technical copy leaked',
+    );
+    check((await page.locator('[data-spec=plain][aria-pressed=true]').count()) === 1, 'plain spec default');
+    check((await page.locator('.spec dt').count()) === 5, 'five action fields');
+    check(
+      (await page.locator('#concept-design details[open], .spec pre').count()) === 0,
+      'technical defaults',
+    );
+    if (lang === 'en') assertNoCjk('City English concept', text);
+    return text;
+  };
   const shot = async (name) => {
     if (!screenshotsDir) return;
     await page.mouse.move(1, 1);
@@ -1919,28 +1936,45 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
       'lazy landing',
     );
     await fit();
-    await shot('01-concept-hero-vkg-vs-dynamic-1440-zh');
+    check((await checkCopy('zh')).includes('基于 VKG 的动态本体'), 'Chinese headline');
+    await shot('01-hero-vkg-dynamic-1440-zh');
     await page.setViewportSize({ width: 1280, height: 800 });
     await go('concept-semantics');
-    await shot('02-concept-metamodel-m2-m1-m0-1280-zh');
+    await shot('02-city-model-layers-1280-zh');
     await page.setViewportSize({ width: 1440, height: 900 });
     await go('concept-kinetics');
     await wait('[data-outcome=pass]');
-    await shot('03-concept-action-sandbox-pass-and-block-1440-zh');
+    check((await checkCopy('zh')).includes('周一 18:15 · 调整信号配时 · 梧桐路 × 人民路'), 'readable log');
+    await shot('03-action-plain-spec-and-sandbox-1440-zh');
     await click('[data-role=Viewer]');
     await wait('[data-outcome=viewer]');
+    check((await checkCopy('zh')).includes('普通访客只能查看'), 'authorization reason');
     await click('[data-role=Ops]');
     await click('[data-green="5"]');
     await wait('[data-outcome=block]');
+    check((await checkCopy('zh')).includes('5 秒低于最低 15 秒'), 'green minimum');
+    await click('[data-result] summary');
+    check(
+      (await page.locator('[data-result] details').innerText()).includes('SignalTimingSafetyShape · node:7'),
+      'signal constraint',
+    );
+    for (const id of ['emergency_bypass', 'stormwater_pump']) {
+      await click('[data-book=' + id + ']');
+      await wait('[data-outcome=pass]');
+      await checkCopy('zh');
+    }
     await click('[data-book=guardrail_block_hospital]');
     await wait('[data-outcome=block]');
+    check((await checkCopy('zh')).includes('唯一的急救生命线'), 'hospital reason');
+    await click('[data-result] summary');
     check(
-      (await page.locator('[data-result]').innerText()).includes('HospitalLifelineAccessShape'),
+      (await page.locator('[data-result]').innerText()).includes('HospitalLifelineAccessShape · building:10'),
       'hospital constraint',
     );
-    await click('[data-spec=rdf]');
-    check((await page.locator('.spec pre').innerText()).includes('act:ActionType'), 'RDF');
-    await click('[data-spec=yaml]');
+    await click('[data-spec=technical]');
+    const technical = await page.locator('.spec').innerText();
+    check(technical.includes('act:ActionType') && technical.includes('Parameters:'), 'YAML and RDF');
+    await click('[data-spec=plain]');
     await click('[data-book=hospital_signal_opt]');
     await click('[data-green="37"]');
     await wait('[data-outcome=pass]');
@@ -1949,13 +1983,33 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
       (await audit()) === 0 && (await page.locator('canvas').count()) === 0,
       'preview wrote audit or created scene',
     );
-    await shot('04-concept-three-graphs-cta-1440-zh');
+    check((await checkCopy('zh')).includes('已记录 0 次操作'), 'preview count');
+    await shot('04-ai-agents-and-cta-1440-zh');
+    await click('.academic summary');
+    const note = await page.locator('.academic').innerText();
+    check(
+      ['V⁺', 'ABox', 'TBox', 'M2 / M1 / M0', '𝒯'].every((x) => note.includes(x)),
+      'academic reference',
+    );
+    await click('.academic summary');
     await go('concept-kinetics');
     await click('[data-theme-toggle]');
     await click('.city-topbar [data-lang-toggle]');
     await wait('[data-outcome=pass]');
-    assertNoCjk('City English concept', await page.locator('#concept-design').innerText());
-    await shot('06-concept-dark-en-1440');
+    check((await checkCopy('en')).includes('Mon 18:15'), 'English log');
+    await shot('05-concept-dark-en-1440');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await go('concept-overview');
+    for (const lang of ['en', 'zh']) {
+      if (lang === 'zh') await click('.city-topbar [data-lang-toggle]');
+      await checkCopy(lang);
+      check(
+        await page.locator('.concept-nav').evaluate((n) => n.scrollWidth <= n.clientWidth),
+        'compact navigation',
+      );
+      await fit();
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     console.log('[verify-browser] City concept and previews passed');
     await page.goto(url + '?view=builder&lang=zh#concept-overview');
     await wait('#concept-design');
@@ -1971,7 +2025,9 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     await page.goto(url + '?view=layers');
     await checkRoute('layers');
     // Let the cold route finish its scene and database fetches before navigating away.
-    await page.waitForFunction(() => window.__CITY_DEBUG__.dbReady && window.__CITY_DEBUG__.getFrameCount() > 0);
+    await page.waitForFunction(
+      () => window.__CITY_DEBUG__.dbReady && window.__CITY_DEBUG__.getFrameCount() > 0,
+    );
     await page.goto(url + '?view=city#live-runtime');
     await checkRoute('city');
     await page.waitForFunction(
@@ -1997,7 +2053,6 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     await drag('[data-tour]', '.tour-drag-grip');
     await page.evaluate(() => window.__CITY_DEBUG__.endTour());
     await go('live-runtime');
-    await shot('05-live-runtime-below-1440-zh');
     await page.evaluate(() => window.__CITY_DEBUG__.setPlaying(true));
     await go('concept-overview');
     await freeze();
@@ -2078,7 +2133,9 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     check((await audit()) === 1, 'audit after commit');
     console.log('[verify-browser] RCA and commit passed');
     await go('concept-three-graphs');
-    await page.waitForFunction(() => document.querySelector('[data-count=E]').textContent.startsWith('1 '));
+    await page.waitForFunction(() =>
+      document.querySelector('[data-count=E]').textContent.includes('已记录 1 次操作'),
+    );
     await go('live-runtime');
     await page.evaluate(() => window.__CITY_DEBUG__.evolveToV11());
     await click('[data-city-view=layers]');

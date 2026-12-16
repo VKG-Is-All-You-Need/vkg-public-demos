@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createCityEngine } from '../engine/cityEngine';
 import { at } from '../lib/city/time';
 import { Parser } from 'n3';
-import { actionSpec, readConceptModel } from '../city/conceptModel';
+import { actionSpec, candidate, readConceptModel, type Sandbox } from '../city/conceptModel';
 import { renderConcept, renderNavigation } from '../city/conceptShowcase';
 import { CITY_PLAYBOOKS } from '../engine/playbooks';
 import { actions } from '../city/actionCatalog';
@@ -72,12 +72,84 @@ it.each([
     );
 });
 
+// Keep summaries, including their technical opt-in labels, but skip closed details bodies.
+const visibleText = (html: string) =>
+  html
+    .replace(/<details[^>]*>\s*(<summary>.*?<\/summary>)[\s\S]*?<\/details>/g, '$1')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ');
+const banned =
+  /研究抽象|语义投影|谓词|载体|回滚事务内预检|显式闭世界|开放世界|本地演示角色策略|从传统\s*VKG|OBDA|ABox|TBox|\bM[012]\b|ΔS|V⁺|𝒯|G_[DAE]|ObjectType|LinkType|ActionType|t=\d+|(?:node|edge|building):\d+|action:OP-|prov:Activity|audit\.prov_operations|\w+Shape|\w+_\w+|Authorized\(u\)/;
+
+it.each(['zh', 'en'] as const)(
+  'keeps the %s walkthrough and all four plain action specs readable',
+  async (lang) => {
+    const model = await readConceptModel(engine);
+    const checkCopy = (html: string) => {
+      const text = visibleText(html);
+      expect(text).not.toMatch(banned);
+      if (lang === 'en') expect(text).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(text).toContain(lang === 'zh' ? '动作说明' : 'Plain spec');
+      expect(text).toContain(lang === 'zh' ? '学术参考' : 'Academic note');
+      expect(text).toContain(lang === 'zh' ? '市立医院' : 'City Hospital');
+      expect(text).toContain(lang === 'zh' ? '医院路口' : 'Hospital Junction');
+      expect(html).toContain('V⁺ = ⟨T, M, D, F, A, R, S⟩');
+      expect(html).toContain('M2 / M1 / M0');
+      expect(html).not.toContain('<details open');
+      expect(html).not.toContain('<div class="definitions">');
+      return text;
+    };
+    checkCopy(renderNavigation(lang) + renderConcept(lang));
+    const before = await snapshot();
+    for (const { id: book } of CITY_PLAYBOOKS) {
+      const state: Sandbox = { book, role: 'Ops', green: 37, spec: 'plain' };
+      state.preview = await engine.previewAction(candidate(state));
+      const html = renderConcept(lang, state, model);
+      const copy = checkCopy(html);
+      expect(html).toContain(actions[book][3]);
+      expect(html.match(/<dt>/g) ?? []).toHaveLength(5);
+      const tech = renderConcept(lang, { ...state, spec: 'technical' }, model);
+      expect(visibleText(tech)).toContain('act:ActionType');
+      expect(visibleText(tech)).toContain('Parameters:');
+      if (lang === 'en') expect(tech).not.toMatch(/[\u4e00-\u9fff]/);
+      switch (book) {
+        case 'hospital_signal_opt':
+          expect(copy).toContain(lang === 'zh' ? '周一 18:15' : 'Mon 18:15');
+          expect(copy).toContain(lang === 'zh' ? '25 秒 → 37 秒' : '25 s → 37 s');
+          expect(copy).toContain(lang === 'zh' ? '5.4 辆 → 2.3 辆' : '5.4 → 2.3');
+          break;
+        case 'emergency_bypass':
+          expect(copy).toContain(lang === 'zh' ? '6.8 分钟 → 3.5 分钟' : '6.8 min → 3.5 min');
+          break;
+        case 'stormwater_pump':
+          expect(copy).toContain('25% → 92%');
+          break;
+        case 'guardrail_block_hospital':
+          expect(copy).toContain(lang === 'zh' ? '唯一的急救生命线' : 'only ambulance route');
+          break;
+      }
+    }
+    for (const [role, green, zh, en] of [
+      ['Viewer', 37, '普通访客只能查看', 'Viewers can inspect'],
+      ['Ops', 5, '5 秒低于最低 15 秒', 'minimum is 15 seconds'],
+      ['Ops', 55, '55 秒超过了 50 秒', 'maximum is 50 seconds'],
+    ] as const) {
+      const state: Sandbox = { book: 'hospital_signal_opt', role, green, spec: 'plain' };
+      state.preview = await engine.previewAction(candidate(state));
+      const copy = checkCopy(renderConcept(lang, state, model));
+      expect(copy).toContain(lang === 'zh' ? zh : en);
+      expect(copy).toContain(lang === 'zh' ? '系统状态未发生任何变化' : 'Nothing changed in the city');
+    }
+    expect(await snapshot()).toEqual(before);
+  },
+);
 it('renders both locales and the active graph including real ActionType triples', async () => {
   const model = await readConceptModel(engine);
   const zh = renderConcept('zh', undefined, model);
   const en = renderConcept('en', undefined, model);
   expect(en + renderNavigation('en')).not.toMatch(/[\u4e00-\u9fff]/);
-  expect(zh).toContain('从传统 VKG 到动态本体');
+  expect(zh).toContain('基于 VKG 的动态本体');
+  expect(en).toContain('VKG-Based Dynamic Ontology');
   expect(en).toContain('𝒯<sub>valid</sub>');
   for (const { id } of CITY_PLAYBOOKS) {
     const spec = actionSpec('en', id, model);
@@ -93,10 +165,10 @@ it('renders both locales and the active graph including real ActionType triples'
     ['en', en],
     ['zh', zh],
   ] as const) {
-    expect(html).toContain(model.stats.entities + (lang === 'zh' ? ' 实体' : ' entities'));
-    expect(html).toContain(model.stats.links + (lang === 'zh' ? ' 关系' : ' links'));
-    expect(html).toContain('4 ActionType');
-    expect(html).toContain('0 prov:Activity');
+    expect(html).toContain(model.stats.entities + (lang === 'zh' ? ' 个核心对象' : ' core objects'));
+    expect(html).toContain(model.stats.links + (lang === 'zh' ? ' 条关联' : ' links'));
+    expect(html).toContain(lang === 'zh' ? '4 项受控城市动作' : '4 governed city actions');
+    expect(html).toContain(lang === 'zh' ? '已记录 0 次操作' : '0 logged actions');
   }
   await expect(
     engine.previewAction({ role: 'Ops', toolId: 'close_road_corridor', args: { roadId: 999 }, simTime: 100 }),
@@ -110,7 +182,7 @@ it('renders both locales and the active graph including real ActionType triples'
   const changed = await readConceptModel(engine);
   expect(changed.stats.executions).toBe(1);
   expect(changed.stats.entities).toBeGreaterThan(model.stats.entities);
-  expect(renderConcept('en', undefined, changed)).toContain('1 prov:Activity');
+  expect(renderConcept('en', undefined, changed)).toContain('1 logged action');
   await engine.evolveToV11(at(0, 18, 15));
   const preview = await engine.previewAction({
     role: 'Ops',
