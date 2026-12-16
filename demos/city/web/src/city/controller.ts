@@ -1,3 +1,5 @@
+import { mountEvolution, renderCapacity } from './evolutionView';
+import { ER, type PackId } from '../engine/cityEvolutionPacks';
 import { actionComparison, missingSources, sourceComparison, versionComparison, versionSnapshot, type VersionChange } from './changeComparison';
 import { mountGuide } from './pageGuide';
 import { createInspector } from './soloLayerView';
@@ -27,7 +29,7 @@ import type { EntityWikiDossier, WikiSearchItem, WikiSelection } from '../engine
 import { parseEntityKey, selectionToEntityKey } from '../engine/cityWiki';
 import { renderAgentResult, renderScenarioHeader, renderStages } from './agentView';
 import { CITY_PLAYBOOKS, type PlaybookId, type PlaybookSpec, type PlaybookStepLog } from '../engine/playbooks';
-import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
+import { type CityQueryId, type SemanticVersionId } from '../engine/semanticBundles';
 import { tCity, type CityMessageKey } from '../i18n/dict';
 import {
   formatProvActionLabel,
@@ -174,6 +176,10 @@ function focusFor(queryId: CityQueryId, row: ResultRow): FocusTarget | null {
       : { type: 'building', id: event.venue.id };
   };
   switch (queryId) {
+    case 'erCapacity':
+      return { type: 'building', id: 10 };
+    case 'tidalHotspot':
+      return { type: 'node', id: Number(key.split(':')[2]) };
     case 'floodRiskCorridors': {
       const id = key.startsWith('fs:') ? key.slice(3) : key;
       return { type: 'flood_sensor', id };
@@ -553,6 +559,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       if (scroll) scroll.scrollTop = prevScrollTop;
       card.scrollTop = prevScrollTop;
     }
+    renderCapacity(card, wiki);
     card.dataset.activeEntityKey = wiki.entityKey;
     card.classList.toggle('is-linked-wiki', /^(company|merchant|person|sensor|vehicle):/.test(wiki.entityKey) ||
       wiki.selection.type === 'building' && wiki.selection.id !== 10);
@@ -713,7 +720,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     renderQueryButtonsList();
 
     // Update Technical Evidence semantic artifacts
-    const bundle = CITY_SEMANTIC_BUNDLES[activeVersion];
+    const bundle = engine.getActiveBundle();
+    evolution.render();
     if (evMappingEl) evMappingEl.innerHTML = highlight(bundle.mappingTurtle);
     if (evOntologyEl) evOntologyEl.innerHTML = highlight(bundle.ontologyTurtle);
     if (evShaclEl) evShaclEl.innerHTML = highlight(bundle.shaclTurtle);
@@ -955,7 +963,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     if (engine && engine.isReady()) {
       const [pgRes, overlay, wiki] = await Promise.all([
         engine.runQuery(activeQueryId, { t, sources: activeSourcesSet, detail }),
-        engine.getOperationalOverlay(actionVisible() ? guardrailFlashRoadId : null),
+        engine.getOperationalOverlay(actionVisible() ? guardrailFlashRoadId : null, t),
         !infoTarget && selection
           ? engine.getEntityWiki(selectionToEntityKey(selection as WikiSelection), {
               simTime: t,
@@ -1130,7 +1138,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       void engine
         .refreshGraph()
         .then(() => {
-          if (view === 'builder') return builder.refresh();
+          if (view === 'builder' && root.dataset.mode !== 'evolution') return builder.refresh();
         })
         .catch((err) => console.error('[city] graph', err));
     }
@@ -1687,7 +1695,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     }
   };
 
-  const changeVersion = async (target: SemanticVersionId) => {
+  const changeVersion = async (target: SemanticVersionId | PackId[]) => {
     const db = engine!;
     const at = t;
     const snapshot = () => versionSnapshot(db).catch(error => {
@@ -1695,10 +1703,30 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       return undefined;
     });
     const before = await snapshot();
-    const result = target === 'v1.1' ? await db.evolveToV11(at) : await db.switchVersion(target,at);
+    const result = Array.isArray(target)
+      ? await db.applyPacks(target, at)
+      : target === 'v1.1'
+        ? await db.evolveToV11(at)
+        : await db.switchVersion(target, at);
     const after = !result.rolledBack && before?.version !== result.activeVersion ? await snapshot() : undefined;
     versionChange = before && after ? { before, after } : undefined;
     renderEvolutionSteps(result);
+    evolution.render(result);
+    if (!result.rolledBack) {
+      snapshotSeq++;
+      // The hospital remains a valid map object after its optional feed retires.
+      if (!result.activePacks.includes(ER)) card.querySelector('.er-capacity')?.remove();
+      if (!db.listQueries().some((q) => q.id === activeQueryId)) {
+        if (activeQueryId === 'tidalHotspot') select(null);
+        showQuery('queues', false);
+      }
+      if (wikiSearchInput.value.trim()) wikiSearchInput.dispatchEvent(new Event('input'));
+      if (selection?.type === 'flood_sensor' && result.activeVersion === 'v1.0') select(null);
+      lastSelectionKey = '';
+      lastWikiDossier = null;
+      requestSnapshot(false);
+      void sandbox().refresh();
+    }
     return result;
   };
 
@@ -1841,6 +1869,56 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     },
     signal,
   );
+  root.dataset.mode =
+    initial === 'builder' && new URL(location.href).searchParams.get('mode') === 'evolution'
+      ? 'evolution'
+      : 'build';
+  function showBuilder() {
+    if (root.dataset.mode === 'evolution') builder.hide();
+    else builder.show();
+    evolution.render();
+  }
+  function openBuilder(diff: boolean) {
+    root.dataset.mode = diff ? 'evolution' : 'build';
+    const url = new URL(location.href);
+    url.hash = '';
+    if (diff) url.searchParams.set('mode', 'evolution');
+    else url.searchParams.delete('mode');
+    history.replaceState(history.state, '', url);
+    if (view === 'builder') showBuilder();
+    else setView('builder');
+    root.scrollIntoView({ block: 'start' });
+  }
+  const evolution = mountEvolution(root, {
+    engine: () => engine,
+    navigate: openBuilder,
+    async change(ids) {
+      let result: CityEvolutionResult | undefined;
+      await withAgentLock(async () => {
+        await resetAgent();
+        result = await changeVersion(ids);
+        await syncVersionUi();
+      });
+      return result;
+    },
+    inspect(query, key) {
+      setView('city');
+      setPlaying(false);
+      windows.minimize('left', false);
+      switchWorkbenchTab(query === 'erCapacity' ? 'evolution' : 'queries');
+      select(null);
+      showQuery(query);
+      if (key) {
+        windows.minimize('wiki', false);
+        void openEntityByKey(key);
+      }
+    },
+    sandbox() {
+      void sandbox().present('boundary');
+      document.getElementById('concept-kinetics')!.scrollIntoView({ block: 'start' });
+    },
+  });
+  evolution.render();
   const inspector = createInspector(root.querySelector<HTMLElement>('[data-inspector]')!, {
     context() {
       if (!engine || !inspectorQuery || inspectorQuery.queryId !== activeQueryId) return null;
@@ -1879,6 +1957,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     view = next;
     const url = new URL(location.href);
     url.searchParams.set('view', view);
+    if (view === 'builder' && root.dataset.mode === 'evolution') url.searchParams.set('mode', 'evolution');
+    else url.searchParams.delete('mode');
     history.replaceState(history.state, '', url);
     if (next === 'builder') suspendedLayer = solo;
     if (view !== 'layers') solo = null;
@@ -1892,7 +1972,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       endTour();
       setPlaying(false);
       startDbBoot();
-      builder.show();
+      showBuilder();
       root.scrollIntoView({ block: 'start' });
       return;
     }
@@ -2000,7 +2080,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     },
     async run(action,ticket){
       if(action==='viewer'||action==='short'||action==='safe')return sandbox().present(action);
-      if(action==='builder')return setView('builder');
+      if (action === 'builder' || action === 'evolution') return openBuilder(action === 'evolution');
       if(action==='assistant')return copilot.open(true);
       if(action==='ontology'||action==='sources'||action==='all')return setSoloLayer(layerActions[action]);
       const db=await startDbBoot();
@@ -2263,7 +2343,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         return null;
       }
       engine = created;
-      if (view === 'builder') builder.show();
+      if (view === 'builder') showBuilder();
       for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-sample]')) btn.disabled = false;
       syncAgentControls();
       if (window.__CITY_DEBUG__) window.__CITY_DEBUG__.dbReady = true;
@@ -2456,7 +2536,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     syncSceneStatus();
     syncDay(true);
     syncViewButton();
-    if (view === 'builder') builder.show();
+    evolution.render();
+    if (view === 'builder') showBuilder();
     syncPlayButtonLabel();
     syncNightButton();
     syncFullscreenLabel();
@@ -2510,7 +2591,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     scene?.setPaused(!visible() || view === 'builder' || !!solo);
     if (!visible()) return;
     void startDbBoot();
-    if (view === 'builder') builder.show();
+    if (view === 'builder') showBuilder();
     else {
       void loadScene();
       if (engine) requestSnapshot(false);
@@ -2527,7 +2608,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     syncVisibility();
   });
   loader.observe(stage);
-  if (initial === 'builder') builder.show();
+  if (initial === 'builder') showBuilder();
   loader.observe(root.closest('#live-runtime')!);
 
   const zoomHint = viewport.querySelector<HTMLElement>('[data-wheel-hint]')!;
@@ -2564,7 +2645,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   showQuery(activeQueryId);
   return {
     bootDatabase,refreshGuide,
-    navigate(next: PageView | 'agent') {
+    navigate(next: PageView | 'agent' | 'evolution') {
+      if (next === 'evolution' || next === 'builder') return openBuilder(next === 'evolution');
       setView(next === 'agent' ? 'city' : next);
       if (next === 'agent') switchWorkbenchTab('agent');
     },

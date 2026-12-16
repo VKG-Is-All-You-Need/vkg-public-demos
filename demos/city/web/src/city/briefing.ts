@@ -50,7 +50,7 @@ export const stops = [
       background: '为了让救护车尽快通过，调度员可以调整绿灯时长。每次改动都要兼顾行人过街和其他方向的车流。',
       takeaway:
         '试算先核对操作权限，再检查安全规则。普通访客的申请和过短的绿灯都会被拦截，合规方案交给调度员确认。',
-      metrics: ['权限实时核验', '绿灯限 15–50 秒', '试算零写入'],
+      metrics: ['权限实时核验', '绿灯时长校验', '试算零写入'],
     },
     en: {
       chapter: 'Safety',
@@ -59,7 +59,7 @@ export const stops = [
         'An ambulance needs a clear route. Dispatchers must also allow pedestrians to cross and traffic to move in other directions.',
       takeaway:
         'The preview checks permissions and safety limits. It blocks a viewer’s request or a dangerously short green. A dispatcher can review a safe plan before applying it.',
-      metrics: ['Access checks', '15–50 s green', 'Preview only'],
+      metrics: ['Access checks', 'Green time checks', 'Preview only'],
     },
   },
   {
@@ -154,7 +154,7 @@ export const stops = [
   {
     id: 'builder',
     targets: ['[data-city-view="builder"]', '.city-topbar [data-copilot-launch]'],
-    actions: ['assistant', 'builder'],
+    actions: ['assistant', 'builder', 'evolution'],
     zh: {
       chapter: '在线扩展与 AI',
       title: '接入新设备，城市服务照常运行',
@@ -187,7 +187,8 @@ export type Demo =
   | 'sources'
   | 'all'
   | 'assistant'
-  | 'builder';
+  | 'builder'
+  | 'evolution';
 export interface LiveState {
   sandbox?: ActionPreview;
   green: number;
@@ -216,6 +217,7 @@ export function demoLabel(action: Demo, state: LiveState) {
     sources: tr('看 L1 异构源', 'L1 Sources'),
     all: tr('看全部 4 层', 'All 4 layers'),
     assistant: tr('打开城市助手', 'Open City Copilot'),
+    evolution: tr('看本体动态演进 Diff', 'See live ontology changes'),
     builder: tr('看五步本体构造', 'Open five-step Builder'),
   }[action];
 }

@@ -64,7 +64,11 @@ const sqlFor = (extended: boolean) => `WITH inventory AS (
 ), places AS (
   SELECT i.*, split_part(key,':',1) AS family,
     coalesce(b.kind,split_part(key,':',1)) AS category,
-    lower(concat_ws(' ',key,zh,en,cls,b.kind,s.category_zh,s.category_en,s.id,c.id,p.role_zh,p.role_en,v.kind,v.role)) AS terms
+    lower(concat_ws(' ',key,zh,en,cls,b.kind,
+      CASE WHEN key='building:10' AND EXISTS(SELECT 1 FROM audit.runtime_meta WHERE runtime_meta.key='active_packs' AND value::jsonb ? 'er_capacity_api')
+        THEN '急诊余床 急诊承载 hospital beds emergency capacity ercapacity'
+        WHEN key='edge:14' AND EXISTS(SELECT 1 FROM audit.runtime_meta WHERE runtime_meta.key='active_packs' AND value::jsonb ? 'tidal_hotspot_view')
+        THEN '潮汐负荷热区 潮汐热区 rush-hour hotspot tidalhotspot' END,s.category_zh,s.category_en,s.id,c.id,p.role_zh,p.role_en,v.kind,v.role)) AS terms
   FROM inventory i
   LEFT JOIN gis.buildings b ON key='building:'||b.id
   LEFT JOIN commerce.shops s ON key='merchant:'||s.slug

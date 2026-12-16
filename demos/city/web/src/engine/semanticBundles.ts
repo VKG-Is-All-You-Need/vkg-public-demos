@@ -30,6 +30,8 @@ export type CityQueryId =
   | 'commuteCars'
   | 'weatherTaxi'
   | 'busShopping'
+  | 'erCapacity'
+  | 'tidalHotspot'
   | 'floodRiskCorridors';
 
 export const EXPLORATION_TOOLS = [

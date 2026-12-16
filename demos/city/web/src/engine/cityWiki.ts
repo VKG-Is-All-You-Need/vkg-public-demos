@@ -1,3 +1,5 @@
+import { ER, TIDAL, RED, readPacks, resolvePacks } from './cityEvolutionPacks';
+import { capacitySql, hotspotQuery } from './evolutionData';
 import {readGraphWiki,graphTurtle,semanticKey} from './graphWiki';
 /**
  * LLM Wiki style "Entity Dossier" generator for `demos/city`.
@@ -60,6 +62,7 @@ export interface WikiLinkItem {
 }
 
 export interface WikiFactRow {
+  capacity?: { available: number; beds: number; eta_minutes: number; observed_at: number };
   labelLink?: WikiLinkItem;
   links?: WikiLinkItem[];
   source: SourceId | 'ops' | 'hydro_ext';
@@ -348,6 +351,24 @@ export async function generateEntityWiki(
     }
 
     if (isHospital) {
+      if (sel.id === 10 && (await readPacks(pg)).includes(ER)) {
+        const {
+          rows: [r],
+        } = await pg.query<{ available: number; beds: number; eta_minutes: number; observed_at: number }>(
+          capacitySql,
+          [Math.floor(simTime)],
+        );
+        if (r)
+          facts.unshift({
+            capacity: r,
+            source: 'ops',
+            connected: true,
+            labelZh: '急诊承载与余床',
+            labelEn: 'Emergency capacity',
+            valueZh: `急诊余床 ${r.available} / ${r.beds} 张 · 到院 ${r.eta_minutes} 分钟 · 本地模拟 REST 接口`,
+            valueEn: `${r.available} of ${r.beds} beds free · ETA ${r.eta_minutes} min · Simulated local REST feed`,
+          });
+      }
       const lifeRes = await pg.query<{ id: number; name_zh: string; name_en: string; status: string }>(
         'SELECT id, name_zh, name_en, status FROM gis.roads WHERE is_hospital_lifeline = TRUE ORDER BY id',
       );
@@ -765,13 +786,15 @@ export async function generateEntityWiki(
 
       if (row) {
         const curVal = timeSeries.currentValue ?? Number(row.latest_depth_cm);
+        const status =
+          row.status === 'maintenance' ? row.status : curVal >= row.alert_threshold_cm ? 'alert' : 'online';
         facts.push({
           source: 'hydro_ext',
           connected: sources.has('iot'),
           labelZh: '积水深度遥测',
           labelEn: 'Water Depth',
-          valueZh: `${curVal.toFixed(1)} cm（预警阈值 ${Number(row.alert_threshold_cm).toFixed(0)} cm）· 状态 ${formatOperationalStatus(row.status, 'zh')}`,
-          valueEn: `${curVal.toFixed(1)} cm (alert ${Number(row.alert_threshold_cm).toFixed(0)} cm) · status ${formatOperationalStatus(row.status, 'en')}`,
+          valueZh: `${curVal.toFixed(1)} cm（预警阈值 ${Number(row.alert_threshold_cm).toFixed(0)} cm）· 状态 ${formatOperationalStatus(status, 'zh')}`,
+          valueEn: `${curVal.toFixed(1)} cm (alert ${Number(row.alert_threshold_cm).toFixed(0)} cm) · status ${formatOperationalStatus(status, 'en')}`,
         });
         const roadName = edgeById.get(Number(row.road_id))?.name;
         const bName = city.buildings.find((b) => b.id === Number(row.building_id))?.name;
@@ -902,6 +925,44 @@ export async function generateEntityWiki(
     const column = sel.type === 'edge' ? 'road_id' : 'building_id';
     const sensors = await pg.query<{id: string}>(`SELECT id FROM hydro_ext.flood_sensors WHERE ${column} = $1`, [sel.id]);
     for (const sensor of sensors.rows) backlinks.push(link('flood_sensor:' + sensor.id, sensor.id, sensor.id, '水位计', 'Water gauge'));
+  }
+  if (entityKey === 'edge:14' || entityKey === 'node:7') {
+    const active = await readPacks(pg);
+    if (active.includes(TIDAL)) {
+      const {
+        rows: [r],
+      } = await pg.query<{ departures: number; purchases: number; queue: number }>(hotspotQuery, [
+        Math.floor(simTime),
+      ]);
+      if (r)
+        facts.unshift({
+          source: 'traffic',
+          connected: ['traffic', 'commerce', 'hr'].every((id) => sources.has(id as SourceId)),
+          labelZh: '潮汐负荷热区 · 半小时',
+          labelEn: 'Rush-hour hotspot · 30 min',
+          valueZh: `离场 ${r.departures} 人 · 消费 ${r.purchases} 笔 · 平均排队 ${r.queue} 辆`,
+          valueEn: `${r.departures} departures · ${r.purchases} purchases · average queue of ${r.queue} vehicles`,
+        });
+    }
+    const policy = resolvePacks(active).policy;
+    if (entityKey === 'edge:14')
+      facts.unshift({
+        source: 'ops',
+        connected: true,
+        labelZh: '涵洞积水预警',
+        labelEn: 'Underpass flood alert',
+        valueZh: `水深达到 ${policy.floodAlert} cm 时预警 · 通行上限 35 cm`,
+        valueEn: `Alert at ${policy.floodAlert} cm · road access limit 35 cm`,
+      });
+    else if (active.includes(RED))
+      facts.unshift({
+        source: 'ops',
+        connected: true,
+        labelZh: '南北绿灯下限',
+        labelEn: 'Minimum north–south green',
+        valueZh: policy.greenMin + ' 秒',
+        valueEn: policy.greenMin + ' s',
+      });
   }
   // Project existing graph neighbors inline, and feed structured facts back
   // into the relationship index. A link is never inferred from translated text.
@@ -1087,6 +1148,17 @@ export async function searchWikiEntities(
   }
 
   if (q.length > 0) {
+    const active = await readPacks(pg);
+    for (const item of items) {
+      if (item.entityKey === 'building:10' && active.includes(ER)) {
+        item.titleZh += ' · 急诊余床';
+        item.titleEn += ' · Emergency beds (ErCapacity)';
+      }
+      if (item.entityKey === 'edge:14' && active.includes(TIDAL)) {
+        item.titleZh += ' · 潮汐负荷热区';
+        item.titleEn += ' · Rush-hour hotspot (TidalHotspot)';
+      }
+    }
     const urban = await searchUrban(pg, q);
     // "tree" is also a substring of every English street name.
     if (['树', '树木', 'tree'].includes(q)) return urban;

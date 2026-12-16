@@ -166,6 +166,7 @@ const PROV_ACTION_LABELS: Record<string, { zh: string; en: string }> = {
   dispatch_flood_sensor_pump: { zh: '水位联动排涝', en: 'dispatch_flood_sensor_pump' },
   close_road_corridor: { zh: '路段封闭校验', en: 'close_road_corridor' },
   evolve_ontology_v1_1: { zh: '本体演进 v1.1', en: 'evolve_ontology_v1_1' },
+  apply_ontology_packs: { zh: '本体动态演进', en: 'Ontology update' },
   switch_semantic_version: { zh: '语义版本切换', en: 'switch_semantic_version' },
 };
 
@@ -290,6 +291,10 @@ export function formatProvRecordSummary(
         : `${fromVer} → v1.1 · 接入 ${count} 个水位计`;
     }
 
+    case 'apply_ontology_packs': {
+      const codes = Array.isArray(req?.activeCodes) ? req.activeCodes.join(' + ') : '';
+      return locale === 'en' ? 'Active · ' + (codes || 'v1.0') : '当前启用 · ' + (codes || 'v1.0');
+    }
     case 'switch_semantic_version': {
       const fromVer = String(req?.fromVersion ?? before?.activeVersion ?? 'v1.1');
       const toVer = String(req?.toVersion ?? after?.activeVersion ?? record.semanticVersion);

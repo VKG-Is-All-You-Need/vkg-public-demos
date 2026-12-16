@@ -1,3 +1,4 @@
+import { ER, TIDAL, effectiveBundle, readPacks, resolvePacks } from './cityEvolutionPacks';
 import { DAY, dayOf, formatTime } from '../lib/city/time';
 import { queuesAt, statesAt } from '../lib/city/traffic';
 import { itinerary, personAt } from '../lib/city/mobility';
@@ -326,7 +327,7 @@ async function environment(args: Args, ctx: ToolContext) {
   const lamp = await queryEntityTimeSeries(ctx.pg, 'lamp:1', t, ctx.activeVersion);
   const sample = await queryEntityTimeSeries(ctx.pg, 'tree:' + trees[0].sample, t, ctx.activeVersion);
   const cooling = Math.abs(sample.currentValue ?? 0);
-  const floodRisk = pumps[0].water_cm >= 15;
+  const floodRisk = pumps[0].water_cm >= resolvePacks(await readPacks(ctx.pg)).policy.floodAlert;
   const total = trees.reduce((s, r) => s + r.trees, 0);
   const chips = trees.map((r) => ({ key: 'tree:' + r.sample, zh: r.species_zh, en: r.species_en }));
   const rows: Insight[] = chips.map((c, i) => ({ ...c, value: String(trees[i].trees) }));
@@ -367,7 +368,9 @@ export const explorationTools: RegisteredTool[] = [
     {},
     [],
     async (_, ctx) => {
+      const ids = await readPacks(ctx.pg);
       const schemas = [
+        ...(ids.includes(ER)||ids.includes(TIDAL)?['evolution']:[]),
         ...CITY_DOMAIN_SCHEMAS,
         'ops',
         'audit','semantic',
@@ -382,7 +385,9 @@ export const explorationTools: RegisteredTool[] = [
           };
         }),
       );
-      const bundle = CITY_SEMANTIC_BUNDLES[ctx.activeVersion];
+      const bundle = effectiveBundle(
+        ids.length ? ids : ctx.activeVersion === 'v1.1' ? ['hydro_flood_v11'] : [],
+      );
       const classes = Object.keys(bundle.classCatalog);
       return result(
         ctx,
@@ -558,7 +563,8 @@ export const explorationTools: RegisteredTool[] = [
     ['query_id'],
     async (a, ctx) => {
       const id = a.query_id as CityQueryId;
-      if (!listPgQueries(ctx.activeVersion).some((q) => q.id === id)) throw Error('Query unavailable');
+      if (!listPgQueries(ctx.activeVersion, await readPacks(ctx.pg)).some((q) => q.id === id))
+        throw Error('Query unavailable');
       const data = await runPgCityQuery(
         ctx.pg,
         id,

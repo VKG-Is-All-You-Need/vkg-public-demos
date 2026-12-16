@@ -1,3 +1,4 @@
+import { readPacks, resolvePacks, effectiveShapes } from './cityEvolutionPacks';
 import { Parser } from 'n3';
 import {graphTurtle,type GraphEntity} from './graphWiki';
 /**
@@ -49,6 +50,7 @@ export interface CityShaclStateSnapshot {
 }
 
 export interface CityShaclValidationResult {
+  shapesTurtle: string;
   report: ShaclReport;
   dataTurtle: string;
   state: CityShaclStateSnapshot;
@@ -195,6 +197,7 @@ export function buildCityCandidateTurtle(state: CityShaclStateSnapshot): string 
   for (const sig of state.signals) {
     lines.push(`<https://vkg.city/entity/node/${sig.id}> a city:TrafficSignal ;`);
     lines.push(`    rdfs:label "${escTurtle(sig.nameZh)}"@zh ;`);
+    lines.push(`    city:greenNsSeconds ${xsdInt(sig.greenNsSec)} ;`);
     lines.push(`    city:greenSeconds ${xsdInt(sig.greenNsSec)} , ${xsdInt(sig.greenEwSec)} ;`);
     lines.push(`    city:pedestrianClearanceSec ${xsdInt(sig.pedestrianClearanceSec)} .`);
     lines.push('');
@@ -232,6 +235,7 @@ export async function validateCityTxShacl(
   tx: Pick<PgTransaction, 'query'>,
   activeVersion: SemanticVersionId,
   candidateCorridorIds: readonly number[] = [],
+  previewMinimum?: number,
 ): Promise<CityShaclValidationResult> {
   const state = await readShaclStateFromTx(tx, activeVersion, candidateCorridorIds);
   const graph = await tx.query<GraphEntity & import('./graphWiki').Activity>(
@@ -243,13 +247,14 @@ export async function validateCityTxShacl(
       graphTurtle(e.entity_key, e.class_name, [], e, e.class_name === ':ActionExecution' ? e : undefined),
     ),
   ].join('\n');
-  const shapesTurtle = CITY_SEMANTIC_BUNDLES[activeVersion].shaclTurtle;
+  const minimum = previewMinimum ?? resolvePacks(await readPacks(tx)).policy.greenMin;
+  const shapesTurtle = effectiveShapes(CITY_SEMANTIC_BUNDLES[activeVersion], minimum);
   const report = await validateShaclTurtle({
     shapesTurtle,
     dataTurtle,
     failOnWarning: false,
   });
-  return { report, dataTurtle, state };
+  return { report, dataTurtle, state, shapesTurtle };
 }
 
 export interface ShapeCheck {
@@ -264,10 +269,11 @@ export function describeShapeChecks(
   version: SemanticVersionId,
   dataTurtle: string,
   report: ShaclReport,
+  shapesTurtle = CITY_SEMANTIC_BUNDLES[version].shaclTurtle,
 ): ShapeCheck[] {
   const sh = 'http://www.w3.org/ns/shacl#';
   const type = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
-  const shapes = new Parser().parse(CITY_SEMANTIC_BUNDLES[version].shaclTurtle);
+  const shapes = new Parser().parse(shapesTurtle);
   const types = new Parser().parse(dataTurtle).filter((q) => q.predicate.value === type);
   const checks: ShapeCheck[] = [];
   for (const row of shapes.filter((q) => q.predicate.value === type && q.object.value === sh + 'NodeShape')) {

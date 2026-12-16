@@ -16,7 +16,9 @@ export interface BuilderNode extends Point {
   tone: string;
   stage: number;
 }
+export type DiffTone = 'baseline' | 'added' | 'modified' | 'removed';
 interface Edge {
+  diff?: DiffTone;
   src: string;
   dst: string;
   label: string;
@@ -420,9 +422,24 @@ export function renderDiagram(
   graph: BuilderGraph,
   step: number,
   selected: string,
+  parent: undefined,
+  prefix: 'diff',
+): SVGSVGElement;
+export function renderDiagram(
+  graph: BuilderGraph,
+  step: number,
+  selected: string,
+  parent?: string,
+  prefix?: 'solo' | 'ob',
+): string;
+export function renderDiagram(
+  graph: BuilderGraph,
+  step: number,
+  selected: string,
   parent?: string,
   prefix = 'solo',
 ) {
+  if (prefix === 'diff') return diffSvg(graph);
   const { nodes, links, width, height, cardWidth: w, cardHeight: h } = graph;
   const focus = nodes.some((n) => n.key === selected || n.key === parent);
   const neighbors = new Set([selected, parent]);
@@ -470,4 +487,39 @@ export function renderDiagram(
     `<marker id="${id}" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><polygon points="0 0,8 4,0 8" fill="${color}"/></marker>`;
   return `<svg viewBox="0 0 ${width} ${height}" role="group" aria-label="${tr('语义关系图', 'Semantic graph')}">
     <defs>${marker(prefix + '-tip', 'var(--wire)')}${marker(prefix + '-focus-tip', 'var(--accent-ink)')}</defs>${paths}${cards}</svg>`;
+}
+
+// Non-interactive, DOM-only variant for side-by-side comparisons.
+function diffSvg(graph: BuilderGraph) {
+  const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,string|number>, label?: string) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,String(v));
+    if (label) node.textContent=label;
+    return node;
+  };
+  const {width,height,cardWidth:w,cardHeight:h}=graph;
+  const root=svg('svg',{viewBox:`0 0 ${width} ${height}`,class:'diff-svg','text-anchor':'middle'});
+  for(const l of graph.links){
+    const group=svg('g',{class:'diff-'+l.diff});
+    const end=l.points.at(-1)!,prev=l.points.at(-2)!;
+    const angle=Math.atan2(end.y-prev.y,end.x-prev.x)*180/Math.PI;
+    group.append(svg('path',{d:path(l.points),fill:'none',stroke:'currentColor','stroke-width':2}),
+      svg('path',{d:'M-9 -5 L1 0 L-9 5 Z',fill:'currentColor',transform:`translate(${end.x} ${end.y}) rotate(${angle})`}));
+    const {x,y}=l.caption;
+    group.append(svg('text',{x,y,fill:'currentColor','font-size':15},l.label));
+    root.append(group);
+  }
+  for(const n of graph.nodes){
+    const group=svg('g',{class:'diff-'+n.tone,transform:`translate(${n.x} ${n.y})`,'data-diff-node':n.key});
+    group.append(svg('rect',{x:-w/2,y:-h/2,width:w,height:h,rx:13,stroke:'currentColor','stroke-width':1.5}));
+    const text=(label:string,y:number,size:number)=>svg('text',{y,'font-size':Math.min(size,(w-18)/textWidth(label,1))},label);
+    group.append(text(n.label,-5,20),text(n.subtitle,21,16));
+    if(n.tag){
+      const tw=Math.ceil(textWidth(n.tag,14))+20;
+      group.append(svg('rect',{class:'diff-tag',x:-tw/2,y:-h/2-14,width:tw,height:24,rx:9}),
+        svg('text',{class:'diff-tag-text',y:-h/2+3,'font-size':14},n.tag));
+    }
+    root.append(group);
+  }
+  return root;
 }

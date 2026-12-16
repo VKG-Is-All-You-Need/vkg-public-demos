@@ -1,3 +1,4 @@
+import { resolvePacks } from '../engine/cityEvolutionPacks';
 import type { Locale } from 'vkg-i18n';
 import { DAYS, dayOf, formatTime } from '../lib/city/time';
 import { termIn } from '../lib/geo/names';
@@ -30,7 +31,13 @@ export async function readConceptModel(engine: CityEngine) {
   const { rows: links } = await pg.query<GraphLink>(`SELECT * FROM semantic.links WHERE
     src IN (SELECT id FROM semantic.capabilities) OR (dst IN (SELECT id FROM semantic.capabilities)
     AND predicate='responseOption') OR (src='event:er_congestion' AND dst='building:10') ORDER BY src, dst`);
-  return { stats, entities, links, bundle: engine.getActiveBundle() };
+  return {
+    stats,
+    entities,
+    links,
+    minimum: resolvePacks(engine.getActivePacks()).policy.greenMin,
+    bundle: engine.getActiveBundle(),
+  };
 }
 
 export type ConceptModel = Awaited<ReturnType<typeof readConceptModel>>;
@@ -90,7 +97,11 @@ export function actionSpec(lang: Locale, book: PlaybookId, model?: ConceptModel)
   const [name, delta, sideEffect] = effects[book];
   const active = bundle.shaclTurtle.includes('city:' + shape + ' a sh:NodeShape');
   const constraint = active
-    ? constraints[book][lang === 'zh' ? 0 : 1]
+    ? book === 'hospital_signal_opt' && model?.minimum === 20
+      ? lang === 'zh'
+        ? '南北绿灯 20–50 秒，东西 15–50 秒，行人至少 8 秒'
+        : 'N–S 20–50 s · E–W 15–50 s · Pedestrians ≥ 8 s'
+      : constraints[book][lang === 'zh' ? 0 : 1]
     : lang === 'zh'
       ? '未评估'
       : 'Unevaluated';
@@ -128,7 +139,7 @@ export function actionSpec(lang: Locale, book: PlaybookId, model?: ConceptModel)
 }
 
 // Human descriptions share the same playbook keys as the executable candidates.
-export function plainSpec(lang: Locale, book: PlaybookId) {
+export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
   const t = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const history = t(
     '记录时间、操作人和改动前后的差别。最近一次改动可以一键撤回。',
@@ -144,7 +155,7 @@ export function plainSpec(lang: Locale, book: PlaybookId) {
           '南北、东西方向的绿灯时长和行人过街时间，单位为秒。',
           'Green time in both directions and pedestrian crossing time.',
         ),
-        safety: t(
+        safety: minimum===20?t('调度员可设南北绿灯 20–50 秒，东西绿灯 15–50 秒，行人过街至少 8 秒。','Dispatchers can set 20–50 seconds north to south and 15–50 east to west. Allow at least 8 seconds for pedestrians.'):t(
           '只有调度员能改。绿灯须为 15–50 秒，行人过街时间至少 8 秒。',
           'A dispatcher must allow 15–50 seconds for green and at least 8 seconds for pedestrians to cross.',
         ),
@@ -261,6 +272,11 @@ export function blockReason(lang: Locale, r: CheckedPreview) {
     return t(
       '触碰安全红线：医院西路段是市立医院唯一的急救生命线，必须至少保留 1 条开放通道。',
       'West ER Access is the only ambulance route to City Hospital. At least one route must stay open.',
+    );
+  if (failed('NorthSouthMinimum'))
+    return t(
+      `南北绿灯 ${r.args.greenNsSec} 秒低于应急下限 20 秒。`,
+      `The ${r.args.greenNsSec}-second green falls below the emergency minimum of 20 seconds.`,
     );
   if (failed('SignalGreenRangeProp')) {
     const green = Number(r.args.greenNsSec);

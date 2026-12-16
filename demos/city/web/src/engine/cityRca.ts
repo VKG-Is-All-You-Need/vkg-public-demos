@@ -1,3 +1,4 @@
+import { alertSql } from './cityEvolutionPacks';
 import type { PgRuntime, PgTransaction } from 'vkg-browser-runtime/pgRuntime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
 import { at, dayOf, DAY, DAY_COUNT, DAYS, formatTime, startOfDay } from '../lib/city/time';
@@ -139,7 +140,7 @@ const devicesSql = `SELECT count(*)::int AS total, count(*) FILTER (WHERE d.stat
  WHERE d.kind='env' AND (d.x-$2)^2+(d.y-$3)^2 <= $4^2 HAVING count(*)>0`;
 const pumpSql = `SELECT power_pct,status,target_road_id FROM ops.drainage_pumps
  WHERE id=$1 AND target_road_id=$2`;
-const modelSql = `SELECT value AS depth,threshold,sim_time FROM ops.entity_observations_ts
+const modelSql = `SELECT value AS depth,${alertSql} AS threshold,sim_time FROM ops.entity_observations_ts
  WHERE entity_id=$1 AND metric='flood_depth_cm' AND sim_time=$2 AND threshold IS NOT NULL`;
 const gaugeSql = `SELECT s.id,s.road_id,s.linked_pump_id,s.alert_threshold_cm AS threshold,r.depth_cm AS depth,r.sim_time
  FROM hydro_ext.flood_sensors s JOIN hydro_ext.flood_readings r ON s.id=r.sensor_id

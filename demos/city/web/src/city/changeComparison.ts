@@ -229,7 +229,9 @@ export async function versionSnapshot(engine: CityEngine) {
     throw Error('Stale version snapshot');
   return {
     version: bundle.version,
-    sources: Object.values(sourceCatalog).filter((s) => s.minVersion <= bundle.version).length,
+    sources:
+      Object.values(sourceCatalog).filter((s) => s.minVersion <= bundle.version).length +
+      Number(engine.getActivePacks().includes('er_capacity_api')),
     classes: Object.keys(bundle.classCatalog).length,
     tools: engine.listTools().length,
     depth: flood.evidence.find((e) => e.branchId === 'depth' && e.valueDisplay !== '—')?.origin,

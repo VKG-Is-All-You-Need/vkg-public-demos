@@ -226,7 +226,7 @@ export function renderWikiDossierHtml(
   const backlinksHtml = renderLinkPills(manyVisits ? wiki.backlinks.slice(0, 15) : wiki.backlinks, tr('无反向引用', 'No backlinks'));
 
   const privatePerson = !wiki.detail && wiki.selection.type === 'person';
-  const factsHtml = wiki.facts.map((f, i) => {
+  const factsHtml = wiki.facts.filter(f=>!f.capacity).map((f, i) => {
     const links = f.connected ? f.links ?? [] : [];
     const label = tr(f.labelZh, f.labelEn);
     const value = f.connected ? tr(f.valueZh, f.valueEn) : tr('数据源未接入', 'Source disconnected');

@@ -260,7 +260,7 @@ function presetLabel(lang: Locale, phase: number, pass?: boolean) {
 function sandbox(lang: Locale, state: Sandbox, model?: ConceptModel) {
   const t = translate(lang);
   const { book, role, green } = state;
-  const plain = plainSpec(lang, book);
+  const plain = plainSpec(lang, book, model?.minimum);
   const technical = state.spec === 'technical';
   const rows = [
     [t('作用对象', 'Target'), plain.target],
@@ -423,11 +423,24 @@ export function mountConcept(
   app: HTMLElement,
   signal: AbortSignal,
   boot: () => Promise<CityEngine | null>,
-  navigate: (view: 'city' | 'builder' | 'layers' | 'agent') => void,
+  navigate: (view: 'city' | 'builder' | 'layers' | 'agent' | 'evolution') => void,
   notify: () => void,
 ) {
   const root = app.querySelector<HTMLElement>('#concept-design')!;
   const get = (q: string) => root.querySelector<HTMLElement>(q)!;
+  function addEvolutionLink() {
+    const link = document.createElement('a');
+    link.className = 'ev-entry';
+    link.dataset.jump = 'evolution';
+    const url = new URL(location.href);
+    url.searchParams.set('view', 'builder');
+    url.searchParams.set('mode', 'evolution');
+    url.hash = '';
+    link.href = url.href;
+    link.textContent = translate(getLocale())('看看本体如何动态演进 ↗', 'See how the ontology evolves ↗');
+    get('.concept-lead > div').append(link);
+  }
+  addEvolutionLink();
   const state = { ...start };
   const runtime = app.querySelector<HTMLElement>('#live-runtime')!;
   const version = app.querySelector<HTMLElement>('[data-topbar-version]')!;
@@ -480,7 +493,7 @@ export function mountConcept(
         const academicOpen = get('.academic').hasAttribute('open');
         get('#concept-three-graphs').innerHTML = graphs(getLocale(), model);
         get('.academic').toggleAttribute('open', academicOpen);
-        if (state.spec === 'technical') redraw();
+        redraw();
       }
       const result = await engine.previewAction(candidate(state));
       if (id !== seq || signal.aborted) return;
@@ -581,6 +594,7 @@ export function mountConcept(
     const top = section?.getBoundingClientRect().top;
     const expanded = !!root.querySelector('.academic[open]');
     root.innerHTML = renderConcept(lang, state, model);
+    addEvolutionLink();
     compare();
     get('.academic').toggleAttribute('open', expanded);
     if (section && top !== undefined)
@@ -598,11 +612,12 @@ export function mountConcept(
   );
   return {
     state,
-    async present(action: 'viewer' | 'short' | 'safe') {
+    refresh: () => preview(true),
+    async present(action: 'viewer' | 'short' | 'safe' | 'boundary') {
       window.clearTimeout(timer);
       state.book = 'hospital_signal_opt';
       state.role = action === 'viewer' ? 'Viewer' : 'Ops';
-      state.green = action === 'short' ? 5 : 37;
+      state.green = action === 'short' ? 5 : action === 'boundary' ? 18 : 37;
       state.preview = undefined;
       redraw();
       await preview();

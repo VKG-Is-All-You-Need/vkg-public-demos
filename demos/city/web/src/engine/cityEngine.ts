@@ -1,3 +1,4 @@
+import { decodePacks, HYDRO, ER, TIDAL, effectiveBundle, type PackId } from './cityEvolutionPacks';
 /**
  * Main browser-native PGlite + Dynamic Ontology + LLM Wiki engine facade for `demos/city`.
  *
@@ -37,7 +38,6 @@ import { validateCityTxShacl } from './cityShacl';
 import { generateEntityWiki, searchWikiEntities, type EntityWikiDossier, type WikiSearchItem } from './cityWiki';
 import { runBuiltInPlaybook, type PlaybookId, type PlaybookRunResult } from './playbooks';
 import {
-  CITY_SEMANTIC_BUNDLES,
   type CityQueryId,
   type CitySemanticBundle,
   type SemanticVersionId,
@@ -64,6 +64,8 @@ export interface CityEngine {
   close(): Promise<void>;
   isReady(): boolean;
   getPgRuntime(): PgRuntime;
+  getActivePacks(): PackId[];
+  applyPacks(ids:readonly PackId[], time:number, opts?:import('./cityEvolution').ApplyOptions):Promise<CityEvolutionResult>;
   getActiveVersion(): SemanticVersionId;
   getStateRevision(): number;
   getActiveBundle(): CitySemanticBundle;
@@ -80,7 +82,7 @@ export interface CityEngine {
     simTime: number,
     preferredMetric?: string,
   ): Promise<EntityTimeSeriesResult>;
-  getOperationalOverlay(guardrailFlashRoadId?: number | null): Promise<OperationalSnapshotOverlay>;
+  getOperationalOverlay(guardrailFlashRoadId?: number | null, simTime?:number): Promise<OperationalSnapshotOverlay>;
   listTools(): ToolDescriptor[];
   invokeTool(
     toolId: string,
@@ -131,6 +133,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     onProgress: options.onProgress,
   });
 
+  let activePacks: PackId[] = [];
   let activeVersion: SemanticVersionId = 'v1.0';
   let stateRevision = 1;
   let initialShaclReport: ShaclReport | null = null;
@@ -165,16 +168,18 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     return result;
   }
   const actionEngine = createCityActionEngine(pg);
-  const evolutionEngine = createCityEvolutionEngine(pg, (nextVer) => {
-    activeVersion = nextVer;
+  const evolutionEngine = createCityEvolutionEngine(pg, (ids) => {
+    activePacks = [...ids];
+    activeVersion = ids.includes(HYDRO) ? 'v1.1' : 'v1.0';
   });
 
   async function syncMetaCache(): Promise<void> {
     const res = await pg.query<{ key: string; value: string }>(
-      "SELECT key, value FROM audit.runtime_meta WHERE key IN ('active_version', 'state_revision')",
+      "SELECT key, value FROM audit.runtime_meta WHERE key IN ('active_version', 'state_revision','active_packs')",
     );
     const map = new Map(res.rows.map((r) => [r.key, r.value]));
     activeVersion = map.get('active_version') === 'v1.1' ? 'v1.1' : 'v1.0';
+    activePacks = decodePacks(map.get('active_packs'), activeVersion);
     stateRevision = Number(map.get('state_revision') ?? 1);
   }
 
@@ -224,11 +229,13 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     close: () => pg.close(),
     isReady: () => pg.isReady() && initialShaclReport !== null,
     getPgRuntime: () => pg,
+    getActivePacks:()=>[...activePacks],
+    applyPacks:async(ids,time,opts)=>afterMutation(await evolutionEngine.applyPacks(ids,time,opts)),
     getActiveVersion: () => activeVersion,
     getStateRevision: () => stateRevision,
-    getActiveBundle: () => CITY_SEMANTIC_BUNDLES[activeVersion],
+    getActiveBundle: () => effectiveBundle(activePacks),
     getInitialShaclReport: () => initialShaclReport,
-    listQueries: () => listPgQueries(activeVersion),
+    listQueries: () => listPgQueries(activeVersion,activePacks),
     runQuery: (queryId, ctx) => runPgCityQuery(pg, queryId, ctx, activeVersion),
     getEntityWiki: (entityKey, opts) =>
       generateEntityWiki(pg, entityKey, {
@@ -241,8 +248,8 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     searchEntities: (query, detail) => searchWikiEntities(pg, query, activeVersion, detail),
     getTimeSeries: (entityKey, simTime, preferredMetric) =>
       queryEntityTimeSeries(pg, entityKey, simTime, activeVersion, preferredMetric),
-    getOperationalOverlay: (guardrailFlashRoadId = null) =>
-      queryOperationalOverlay(pg, activeVersion, guardrailFlashRoadId),
+    getOperationalOverlay: (guardrailFlashRoadId = null, simTime) =>
+      queryOperationalOverlay(pg, activeVersion, guardrailFlashRoadId, simTime),
     listTools: () => listToolsForVersion(activeVersion),
     invokeTool: (toolId, args, opts) =>
       invokeCityTool(toolId, args, createToolContext(opts)),
@@ -266,6 +273,7 @@ export function createCityEngine(options: CityEngineOptions = {}): CityEngine {
     listAudit: (limit = 50) => listProvRecords(pg, limit),
     async introspectAllSchemas() {
       const schemas: string[] = [...CITY_DOMAIN_SCHEMAS, 'ops', 'audit','semantic'];
+      if (activePacks.includes(ER) || activePacks.includes(TIDAL)) schemas.push('evolution');
       if (activeVersion === 'v1.1') schemas.push('hydro_ext');
       return Promise.all(schemas.map((s) => pg.introspectSchema(s)));
     },

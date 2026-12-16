@@ -1,0 +1,384 @@
+import type { EntityWikiDossier } from '../engine/cityWiki';
+import { formatTime } from '../lib/city/time';
+import { element as el } from './chatMarkdown';
+import { renderDiagram } from './builderGraph';
+import { diffNames, evolutionGraph } from './evolutionGraph';
+import { candidate } from './conceptModel';
+import { currentLang, tr } from '../i18n/runtime';
+import type { CityEngine } from '../engine/cityEngine';
+import type { CityEvolutionResult } from '../engine/cityEvolution';
+import {
+  packs,
+  packIds,
+  HYDRO,
+  ER,
+  TIDAL,
+  RED,
+  baselinePolicy,
+  type PackId,
+} from '../engine/cityEvolutionPacks';
+import type { CityQueryId } from '../engine/semanticBundles';
+
+type Commands = {
+  engine: () => CityEngine | null | undefined;
+  change: (ids: PackId[]) => Promise<CityEvolutionResult | undefined>;
+  navigate: (mode: boolean) => void;
+  inspect: (query: CityQueryId, key?: string) => void;
+  sandbox: () => void;
+};
+function button(text: string, action: () => void, cls = '') {
+  const b = el('button', text, cls);
+  b.type = 'button';
+  b.onclick = action;
+  return b;
+}
+const category = (source: boolean) =>
+  source ? tr('接入新数据源', 'New data sources') : tr('响应新业务需求', 'New business needs');
+export function mountEvolution(root: HTMLElement, commands: Commands) {
+  const modes = el('div', undefined, 'evolution-modes');
+  const view = el('section', undefined, 'evolution-view');
+  const tools = el('div', undefined, 'evolution-tools');
+  const onboard = root.querySelector<HTMLButtonElement>('[data-evolve-v11]')!;
+  const offboard = root.querySelector<HTMLButtonElement>('[data-switch-v10]')!;
+  root.prepend(modes);
+  root.append(view);
+  root.querySelector('.evo-actions')!.after(tools);
+  root.querySelector('.evo-desc')!.remove();
+  let selected: PackId = HYDRO,
+    unload = false,
+    busy = false,
+    error = false;
+  let proof: boolean[] | undefined;
+  let receipt: CityEvolutionResult | undefined;
+  const ids = () => commands.engine()?.getActivePacks() ?? [];
+  function selectPack(id: PackId) {
+    selected = id;
+    unload = false;
+    error = false;
+    render();
+  }
+  async function toggleApplyPack(id?: PackId) {
+    if (busy || !commands.engine()) return;
+    busy = true;
+    error = false;
+    unload = false;
+    proof = undefined;
+    if (id) selected = id;
+    const active = ids();
+    const next = !id ? [] : active.includes(id) ? active.filter((x) => x !== id) : [...active, id];
+    render();
+    try {
+      const result = await commands.change(next);
+      error = !result || result.rolledBack;
+      if (result) receipt = result;
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  async function verifyLiveEffect() {
+    const db = commands.engine();
+    if (!db || busy) return;
+    if (selected !== RED) {
+      if (ids().includes(selected))
+        commands.inspect(
+          packs[selected].addedQueries[0],
+          selected === HYDRO ? 'flood_sensor:FS-01' : selected === ER ? 'building:10' : undefined,
+        );
+      return;
+    }
+    busy = true;
+    error = false;
+    render();
+    try {
+      const input = candidate({ book: 'hospital_signal_opt', role: 'Ops', green: 18, spec: 'plain' });
+      // Both previews run real mutations inside rollback-only transactions.
+      // The current side always reads the committed policy.
+      const enabled = ids().includes(RED);
+      const a = await db.previewAction(input, enabled ? baselinePolicy.greenMin : undefined);
+      const b = await db.previewAction(input, enabled ? undefined : packs[RED].policy!.greenMin);
+      proof = [a.conforms, b.conforms];
+    } catch {
+      error = true;
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  function menu(compact: boolean) {
+    const list = el('div', undefined, 'evolution-list');
+    const active = ids();
+    for (const group of ['source', 'requirement']) {
+      const part = el('div');
+      part.append(el('h3', category(group === 'source')));
+      for (const id of packIds) {
+        const p = packs[id],
+          copy = p[currentLang()];
+        if (p.category !== group) continue;
+        const on = active.includes(id);
+        const item = button(
+          '',
+          () => {
+            selectPack(id);
+            if (compact) commands.navigate(true);
+          },
+          'pack-item',
+        );
+        item.dataset.pack = p.code;
+        item.setAttribute('aria-pressed', String(selected === id));
+        const text = el('span');
+        text.append(
+          el('strong', copy.title),
+          el(
+            'small',
+            compact
+              ? id === RED
+                ? tr('修订 2 条规则', '2 rule updates')
+                : tr(
+                    `+${p.addedClasses.length} 类 · +${p.addedEdges.length} 关系`,
+                    `+${p.addedClasses.length} ${p.addedClasses.length === 1 ? 'class' : 'classes'} · +${p.addedEdges.length} links`,
+                  )
+              : copy.subtitle,
+          ),
+        );
+        item.append(el('b', p.code), text);
+        const row = el('div', undefined, 'pack-row');
+        row.append(item);
+        if (compact) {
+          const buttons = id === HYDRO ? [onboard, offboard] : [button('', () => void toggleApplyPack(id))];
+          for (const b of buttons) {
+            b.removeAttribute('data-i18n');
+            b.className = 'pack-toggle';
+            b.textContent = '';
+            b.setAttribute('role', 'switch');
+            b.setAttribute('aria-checked', String(on));
+            b.setAttribute('aria-label', copy.title);
+            b.title = on ? tr('卸载', 'Unload') : tr('应用', 'Apply');
+            b.dataset.togglePack = p.code;
+            b.disabled = busy || !commands.engine();
+            row.append(b);
+          }
+        } else if (on) item.append(el('i', tr('已启用', 'Live')));
+        part.append(row);
+      }
+      list.append(part);
+    }
+    return list;
+  }
+  function render(result?: CityEvolutionResult) {
+    if (result) {
+      receipt = result;
+      proof = undefined;
+      unload = false;
+    }
+    const db = commands.engine();
+    const active = ids();
+    const live = active.includes(selected);
+    if (!live) unload = false;
+    const lang = currentLang();
+    const p = packs[selected],
+      copy = p[lang];
+    const build = button(tr('五步搭建', '5-Step Build'), () => commands.navigate(false));
+    const evolve = button(tr('动态演进', 'Live Evolution'), () => commands.navigate(true));
+    build.dataset.mode = 'build';
+    evolve.dataset.mode = 'evolution';
+    const enabled = root.dataset.mode === 'evolution';
+    build.setAttribute('aria-pressed', String(!enabled));
+    evolve.setAttribute('aria-pressed', String(enabled));
+    modes.replaceChildren(build, evolve);
+    tools.replaceChildren(
+      menu(true),
+      button(tr('看 2D 本体 Diff 图 ↗', 'View ontology diff ↗'), () => commands.navigate(true), 'ev-link'),
+    );
+    if (receipt?.auditId)
+      tools.append(
+        el(
+          'small',
+          `PROV-O · ${tr('修订', 'Revision')} ${receipt.revision} · ${receipt.auditRecord?.entryHash.slice(0, 10)}`,
+        ),
+      );
+    if (!enabled) {
+      view.replaceChildren();
+      return;
+    }
+    const sidebar = el('aside');
+    const heading = el('header');
+    heading.append(
+      el('h2', tr('动态演进', 'Live evolution')),
+      el('small', tr(`已启用 ${active.length} / 4`, `${active.length} of 4 live`)),
+    );
+    sidebar.append(heading, menu(false));
+    if (active.length) {
+      const reset = button(
+        tr('重置回基线 v1.0', 'Reset to baseline v1.0'),
+        () => void toggleApplyPack(),
+        'ev-reset',
+      );
+      reset.disabled = busy;
+      sidebar.append(reset);
+    }
+    const body = el('div', undefined, 'ev-body');
+    const intro = el('article');
+    const actions = el('div', undefined, 'ev-actions');
+    const apply = button(
+      busy ? tr('处理中…', 'Working…') : live ? tr('卸载此项', 'Unload') : tr('应用演进', 'Apply change'),
+      () => void toggleApplyPack(selected),
+      live ? 'ev-unload' : 'ev-primary',
+    );
+    apply.dataset.applyPack = p.code;
+    apply.disabled = busy || !db;
+    const verify = button(
+      tr('立刻验证效果', 'Verify live effect'),
+      () => void verifyLiveEffect(),
+      live ? 'ev-primary' : '',
+    );
+    verify.dataset.verifyPack = p.code;
+    verify.disabled = busy || !db || (!live && selected !== RED);
+    const title = el('header');
+    const names = el('div');
+    names.append(el('small', p.code + '  /  ' + copy.triggerSummary), el('h1', copy.title));
+    actions.append(apply, verify);
+    title.append(names, actions);
+    intro.append(title, el('p', copy.businessBackground + (lang === 'en' ? ' ' : '') + copy.whatChanged));
+    if (error)
+      intro.append(
+        el(
+          'p',
+          tr(
+            '更新未完成，请检查当前操作或安全规则。',
+            'Check the current operation and safety limits before retrying.',
+          ),
+          'ev-error',
+        ),
+      );
+    const strip = el('div', undefined, 'ev-strip');
+    const metrics: [string, number][] = [
+      [tr('旧库改表', 'Existing tables changed'), 0],
+      [tr('数据源', 'Sources'), p.addedSources.length],
+      [tr('本体类', 'Classes'), p.addedClasses.length],
+      [tr('跨源边', 'Cross-source links'), p.addedEdges.length],
+      [tr('规则修订', 'Rule updates'), p.modifiedRules.length],
+      [tr('洞察与能力', 'Insights & tools'), p.addedQueries.length + p.addedCapabilities.length],
+    ];
+    metrics.forEach(([label, n], i) => {
+      const item = el('div');
+      const sign = !n || i === 4 ? '' : unload ? '−' : '+';
+      item.append(el('b', sign + n + (i === 0 ? tr(' 张', '') : '')), el('span', label));
+      if (n) item.className = i === 4 ? 'diff-modified' : unload ? 'diff-removed' : 'diff-added';
+      strip.append(item);
+    });
+    const diagram = el('section', undefined, 'ev-diagram');
+    const bar = el('header');
+    bar.append(
+      el(
+        'strong',
+        unload
+          ? tr('卸载预览', 'Unload preview')
+          : live
+            ? tr('已应用的变化', 'Applied changes')
+            : tr('演进预览', 'Preview changes'),
+      ),
+    );
+    const legend = el('div', undefined, 'ev-legend');
+    for (const [tone, name] of Object.entries(diffNames()))
+      if (
+        tone === 'baseline' ||
+        (unload ? tone === 'removed' : tone === (selected === RED ? 'modified' : 'added'))
+      )
+        legend.append(el('span', name, 'diff-' + tone));
+    bar.append(legend);
+    if (live)
+      bar.append(
+        button(
+          unload ? tr('看应用变化', 'Applied changes') : tr('预览卸载', 'Preview unload'),
+          () => {
+            unload = !unload;
+            render();
+          },
+          'ev-link',
+        ),
+      );
+    const graph = evolutionGraph(selected, active, unload);
+    const svg = renderDiagram(graph, -1, '', undefined, 'diff');
+    const compact = el('div', undefined, 'ev-compact');
+    for (const link of graph.links) {
+      const row = el('div');
+      const card = (key: string) => {
+        const n = graph.nodes.find((n) => n.key === key)!;
+        const box = el('span', n.label, 'diff-' + n.tone);
+        box.append(el('small', n.subtitle));
+        return box;
+      };
+      row.append(card(link.src), el('small', link.label + ' →'), card(link.dst));
+      compact.append(row);
+    }
+    diagram.append(bar, svg, compact);
+    const bottom = el('footer');
+    const revision = db?.getStateRevision();
+    bottom.append(
+      el('strong', copy.impactMetrics),
+      el(
+        'small',
+        revision
+          ? `${tr('修订', 'Revision')} ${revision} · ${active.length ? active.map((x) => packs[x].code).join(' + ') : 'v1.0'}`
+          : tr('城市数据载入中…', 'Loading city data…'),
+      ),
+    );
+    body.append(intro, strip, diagram);
+    if (selected === RED && proof) {
+      const test = el('div', undefined, 'ev-proof');
+      proof.forEach((ok, i) => {
+        const tile = el('div', undefined, ok ? 'diff-added' : 'diff-modified');
+        tile.append(
+          el(
+            'small',
+            i
+              ? tr('演进后 · 下限 20 秒', 'After · 20 s minimum')
+              : tr('演进前 · 下限 15 秒', 'Before · 15 s minimum'),
+          ),
+          el('strong', ok ? tr('18 秒通过', '18 s accepted') : tr('18 秒被红线拦截', '18 s blocked')),
+        );
+        test.append(tile);
+      });
+      test.append(button(tr('打开安全沙箱 ↗', 'Open sandbox ↗'), commands.sandbox, 'ev-link'));
+      body.append(test);
+    }
+    body.append(bottom);
+    view.replaceChildren(sidebar, body);
+  }
+  return { render, selectPack };
+}
+
+export function renderCapacity(card: HTMLElement, wiki: EntityWikiDossier) {
+  const prev = card.querySelector<HTMLElement>('.er-capacity');
+  const fact = wiki.facts.find((f) => f.capacity);
+  const snapshot = fact?.capacity;
+  if (!snapshot || !fact) {
+    prev?.remove();
+    return;
+  }
+  const stamp = [
+    snapshot.observed_at,
+    snapshot.available,
+    snapshot.beds,
+    snapshot.eta_minutes,
+    currentLang(),
+  ].join('|');
+  if (prev?.dataset.stamp === stamp) return;
+  prev?.remove();
+  const section = el('section', undefined, 'er-capacity');
+  section.dataset.stamp = stamp;
+  section.append(
+    el('strong', tr(fact.labelZh, fact.labelEn)),
+    el('small', tr('本地模拟 REST 接口', 'Simulated REST feed') + ' · ' + formatTime(snapshot.observed_at)),
+    el(
+      'b',
+      tr(
+        `余床 ${snapshot.available} / ${snapshot.beds} 张`,
+        `${snapshot.available} of ${snapshot.beds} beds free`,
+      ),
+    ),
+    el('b', tr(`到院 ${snapshot.eta_minutes} 分钟`, `ETA ${snapshot.eta_minutes} min`)),
+  );
+  card.querySelector('.wiki-body')?.prepend(section);
+}

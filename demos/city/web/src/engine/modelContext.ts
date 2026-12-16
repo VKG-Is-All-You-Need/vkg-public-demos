@@ -1,3 +1,4 @@
+import { resolvePacks, readPacks } from './cityEvolutionPacks';
 import type { Locale } from 'vkg-i18n';
 import { termIn } from '../lib/geo/names';
 import { dayOf, formatTime } from '../lib/city/time';
@@ -44,7 +45,7 @@ export function cityPrompt(_ctx?: ToolContext, _lang?: Locale) {
 
 export async function liveContext(ctx: ToolContext, lang: Locale) {
   const { drainagePumps, emergencyVehicles, openAmbulanceRoutes, floodSensors, stateRevision } =
-    await queryOperationalOverlay(ctx.pg, ctx.activeVersion);
+    await queryOperationalOverlay(ctx.pg, ctx.activeVersion, null, ctx.simTime);
   const weather = observationAt(ctx.simTime);
   const name = await cityNames(ctx, lang, [
     'building:10',
@@ -53,7 +54,14 @@ export async function liveContext(ctx: ToolContext, lang: Locale) {
     ...emergencyVehicles.map((v) => 'emergency:' + v.id),
     ...floodSensors.map((f) => 'flood_sensor:' + f.id),
   ]);
+  const { selected, policy } = resolvePacks(await readPacks(ctx.pg));
   const snapshot = {
+    policy,
+    extensions: selected.map((p) => ({
+      name: p[lang].title,
+      views: p.addedMappings,
+      queries: p.addedQueries,
+    })),
     version: ctx.activeVersion,
     detail: ctx.detail,
     sources: [...ctx.sources].sort(),

@@ -1,3 +1,5 @@
+import {alertSql,type PackId} from './cityEvolutionPacks'
+import {runExtraQuery,extraQueries} from './evolutionData'
 /**
  * Real parameterized PGlite SQL query engine for `demos/city`.
  *
@@ -226,7 +228,7 @@ interface QuerySqlProbe {
   noteEn: string;
 }
 
-const QUERY_PROBES: Record<Exclude<CityQueryId, 'floodRiskCorridors'>, QuerySqlProbe> = {
+const QUERY_PROBES: Record<Exclude<CityQueryId, 'floodRiskCorridors'|'erCapacity'|'tidalHotspot'>, QuerySqlProbe> = {
   queues: {
     schemas: ['traffic', 'gis'],
     sql: `SELECT i.id, i.name_zh, i.name_en, i.green_ns_sec, i.green_ew_sec, i.signal_mode,
@@ -394,7 +396,10 @@ export interface PgQueryCatalogEntry {
   federatedSql: string;
 }
 
-export function listPgQueries(activeVersion: SemanticVersionId): PgQueryCatalogEntry[] {
+export function listPgQueries(
+  activeVersion: SemanticVersionId,
+  ids: readonly PackId[] = [],
+): PgQueryCatalogEntry[] {
   const baseList: PgQueryCatalogEntry[] = cityQueries().map((q) => ({
     id: q.id,
     group: q.group,
@@ -442,7 +447,7 @@ ORDER BY depth_cm DESC`,
     });
   }
 
-  return baseList;
+  return [...baseList, ...extraQueries(ids)];
 }
 
 export async function runPgCityQuery(
@@ -454,6 +459,8 @@ export async function runPgCityQuery(
   const dayIdx = dayOf(ctx.t);
   await ensureDayHydrated(pg, dayIdx);
 
+  if (queryId === 'erCapacity' || queryId === 'tidalHotspot')
+    return runExtraQuery(pg, queryId, ctx, activeVersion);
   if (queryId === 'floodRiskCorridors') {
     if (activeVersion !== 'v1.1') {
       return {
@@ -828,7 +835,7 @@ ORDER BY fr.sim_time`;
       value: Number(r.value),
       threshold: Number(r.threshold),
     }));
-    const nearest = pickNearestPoint(points, simTime);
+    const nearest = pickNearestPoint(points, Math.floor(simTime / 1800) * 1800);
     return {
       entityId: entityKey,
       metric: 'water_depth_cm',
@@ -886,7 +893,7 @@ ORDER BY sim_time`;
               : null);
 
   if (metricPriority) {
-    const sql = `SELECT sim_time, metric, unit, value, threshold
+    const sql = `SELECT sim_time, metric, unit, value, CASE WHEN entity_id='edge:14' AND metric='flood_depth_cm' THEN ${alertSql} ELSE threshold END threshold
 FROM ops.entity_observations_ts
 WHERE entity_id = $1 AND metric = $2 AND sim_time >= $3 AND sim_time <= $4
 ORDER BY sim_time`;
@@ -970,6 +977,7 @@ export async function queryOperationalOverlay(
   pg: PgRuntime,
   activeVersion: SemanticVersionId,
   guardrailFlashRoadId: number | null = null,
+  simTime?: number,
 ): Promise<OperationalSnapshotOverlay> {
   const [metaRes, evRes, pumpRes, sigRes, roadRes] = await Promise.all([
     pg.query<{ key: string; value: string }>(
@@ -1037,7 +1045,12 @@ export async function queryOperationalOverlay(
         alert_threshold_cm: number;
         latest_depth_cm: number;
         status: string;
-      }>('SELECT * FROM hydro_ext.flood_sensors ORDER BY id');
+        depth_cm: number | null;
+      }>(
+        `SELECT fs.*, fr.depth_cm FROM hydro_ext.flood_sensors fs
+          LEFT JOIN hydro_ext.flood_readings fr ON fr.sensor_id=fs.id AND fr.sim_time=$1 ORDER BY fs.id`,
+        [simTime === undefined ? null : Math.floor(simTime / 1800) * 1800],
+      );
       floodSensors = fsRes.rows.map((r) => ({
         id: r.id,
         nameZh: r.name_zh,
@@ -1048,8 +1061,13 @@ export async function queryOperationalOverlay(
         x: Number(r.x),
         y: Number(r.y),
         alertThresholdCm: Number(r.alert_threshold_cm),
-        latestDepthCm: Number(r.latest_depth_cm),
-        status: r.status,
+        latestDepthCm: Number(r.depth_cm ?? r.latest_depth_cm),
+        status:
+          r.depth_cm === null || r.status === 'maintenance'
+            ? r.status
+            : r.depth_cm >= r.alert_threshold_cm
+              ? 'alert'
+              : 'online',
       }));
     }
   }

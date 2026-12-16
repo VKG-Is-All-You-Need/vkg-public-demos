@@ -7,6 +7,7 @@ import './styles/explorer.css';
 import './styles/city.css';
 import './styles/copilot.css';
 import './styles/builder.css';
+import './styles/evolution.css';
 import './styles/soloLayer.css';
 import './styles/concept.css';
 import './styles/guide.css';

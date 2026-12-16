@@ -1,3 +1,4 @@
+import { alertSql } from './cityEvolutionPacks';
 /**
  * Two-phase guardrailed Kinetic Action engine for `demos/city`.
  *
@@ -148,7 +149,7 @@ async function applyActionMutationInTx(
   // Read the same half-hour sample the mutation touches, including on repeat runs.
   const observation = async (key: string, metric: string) => {
     const result = await tx.query<{ value: number; threshold: number | null }>(
-      'SELECT value, threshold FROM ops.entity_observations_ts WHERE entity_id = $1 AND metric = $2 AND sim_time = $3',
+      `SELECT value, CASE WHEN entity_id='edge:14' AND metric='flood_depth_cm' THEN ${alertSql} ELSE threshold END threshold FROM ops.entity_observations_ts WHERE entity_id = $1 AND metric = $2 AND sim_time = $3`,
       [key, metric, dayStartSlot],
     );
     return result.rows[0];
@@ -473,7 +474,7 @@ export function createCityActionEngine(pg: PgRuntime) {
     auditId: string; simTime: number; mutation: MutationPlanOutput } | null = null;
 
   // Caller owns the exclusive lock through dry run and (only for real proposals) persistence.
-  async function dryRun(input: CandidateInput, role: 'Ops' | 'Viewer'): Promise<ActionPreview> {
+  async function dryRun(input: CandidateInput, role: 'Ops' | 'Viewer',previewMinimum?:number): Promise<ActionPreview> {
     const { activeVersion: semanticVersion, stateRevision } = await readActiveMeta(pg);
     const meta = { semanticVersion, stateRevision };
     if (role !== 'Ops') {
@@ -487,20 +488,25 @@ export function createCityActionEngine(pg: PgRuntime) {
     return pg.runTransaction<ActionPreview>(async (tx) => {
       const { candidateCorridorIds, ...mutation } =
         await applyActionMutationInTx(tx, toolId, args, simTime, semanticVersion);
-      const { report, dataTurtle } = await validateCityTxShacl(tx, semanticVersion, candidateCorridorIds);
+      const { report, dataTurtle, shapesTurtle } = await validateCityTxShacl(
+        tx,
+        semanticVersion,
+        candidateCorridorIds,
+        previewMinimum,
+      );
       await tx.rollback();
       return {
         ...meta, ...mutation, authorized: true, toolId, args, simTime,
         canonicalArgsJson: canonicalizeJson(args),
         conforms: report.conforms && !report.blocked,
         shaclReport: report,
-        checks: describeShapeChecks(semanticVersion, dataTurtle, report),
+        checks: describeShapeChecks(semanticVersion, dataTurtle, report,shapesTurtle),
       };
     }, { useLock: false });
   }
 
-  function previewAction(input: CandidateInput & { role: 'Ops' | 'Viewer' }) {
-    return pg.runExclusive(() => dryRun(input, input.role));
+  function previewAction(input: CandidateInput & { role: 'Ops' | 'Viewer' }, previewMinimum?: number) {
+    return pg.runExclusive(() => dryRun(input, input.role, previewMinimum));
   }
 
   async function proposeAction(input: CandidateInput): Promise<ActionProposal> {
