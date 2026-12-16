@@ -1,138 +1,38 @@
-import { DAY, DAY_START, DAY_END, dayOf, formatTime, timeOfDay } from '../lib/city/time';
+import { dayOf, formatTime } from '../lib/city/time';
 import { queuesAt, statesAt } from '../lib/city/traffic';
 import { itinerary, personAt } from '../lib/city/mobility';
 import { CITY_DOMAIN_SCHEMAS } from './citySchema';
-import { CITY_SEMANTIC_BUNDLES, type CityQueryId, type ExplorationTool } from './semanticBundles';
+import { CITY_SEMANTIC_BUNDLES, type CityQueryId } from './semanticBundles';
 import { ensureDayHydrated, listPgQueries, queryEntityTimeSeries, runPgCityQuery } from './cityQueriesPg';
-import { generateEntityWiki, searchWikiEntities, type WikiSearchItem } from './cityWiki';
+import { generateEntityWiki, searchWikiEntities } from './cityWiki';
 import { queryCitySql } from './reader';
-import type { RegisteredTool, ToolContext, ToolInvocationResult } from './toolRegistry';
+import type { RegisteredTool, ToolContext } from './toolRegistry';
 
-export type Chip = { key: string; zh: string; en: string };
-export type Insight = { zh: string; en: string; key?: string; value?: string; time?: number };
-export type MapFocus = {
-  items: Chip[];
-  tone: 'traffic' | 'route' | 'water' | 'green';
-  person?: string;
-  time: number;
-  label?: string;
-};
-export type SceneCommand =
-  | { type: 'rca'; result: import('./cityRca').RcaResult }
-  | { type: 'focus'; key: string; wiki: boolean }
-  | { type: 'map'; focus: MapFocus }
-  | { type: 'time'; time: number; playing: boolean }
-  | { type: 'view'; view?: 'city' | 'layers'; theme?: 'light' | 'dark' }
-  | { type: 'query'; id: CityQueryId };
-
-type Args = Record<string, unknown>;
-const str = { type: 'string' },
-  bool = { type: 'boolean' };
-const day = { type: 'integer', minimum: 0, maximum: 6, description: 'Monday = 0, Sunday = 6' };
-const when = {
-  day_index: day,
-  sim_time: { description: 'HH:mm or simulation seconds', anyOf: [str, { type: 'number' }] },
-};
-
-function tool(
-  id: ExplorationTool,
-  zh: string,
-  en: string,
-  properties: Args,
-  required: string[],
-  execute: (args: Args, ctx: ToolContext) => Promise<ToolInvocationResult>,
-): RegisteredTool {
-  return {
-    toolId: id,
-    labelZh: zh,
-    labelEn: en,
-    descriptionZh: zh,
-    descriptionEn: en,
-    applicableClasses: [],
-    kind: 'read',
-    minVersion: 'v1.0',
-    parametersSchema: { type: 'object', properties, required, additionalProperties: false },
-    validateArgs(raw) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Expected object');
-      const args = raw as Args;
-      if (required.some((k) => !Object.hasOwn(args, k))) throw Error('Missing tool argument');
-      for (const [key, value] of Object.entries(args)) {
-        const schema = properties[key] as { type: string; enum?: string[] };
-        if (
-          !Object.hasOwn(properties, key) ||
-          (schema.type === 'string' &&
-            (typeof value !== 'string' || !value.trim() || value.length > (key === 'sql' ? 4000 : 128))) ||
-          (schema.type === 'boolean' && typeof value !== 'boolean') ||
-          (key === 'day_index' && (!Number.isInteger(value) || Number(value) < 0 || Number(value) > 6)) ||
-          (schema.enum && !schema.enum.includes(String(value)))
-        )
-          throw Error('Invalid tool argument: ' + key);
-      }
-      return args;
-    },
-    execute,
-  };
-}
-
-function result(
-  ctx: ToolContext,
-  toolId: ExplorationTool,
-  summaryZh: string,
-  summaryEn: string,
-  data: Args,
-  chips: Chip[] = [],
-  rows: Insight[] = [],
-  sql?: string,
-): ToolInvocationResult {
-  return {
-    toolId,
-    kind: 'read',
-    semanticVersion: ctx.activeVersion,
-    summaryZh,
-    summaryEn,
-    data,
-    impactedEntities: chips.map((c) => c.key),
-    chips,
-    rows,
-    sql,
-  };
-}
-
-export function resolveTime(args: Args, current: number) {
-  const raw = args.time_str ?? args.sim_time ?? current;
-  const base = typeof raw === 'number' ? dayOf(raw) : dayOf(current);
-  const d = Number(args.day_index ?? base);
-  const parts =
-    typeof raw === 'string' && /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(raw) ? raw.split(':').map(Number) : null;
-  const local = parts
-    ? parts[0] * 3600 + parts[1] * 60
-    : typeof raw === 'number' && raw >= 0 && raw < 7 * DAY
-      ? timeOfDay(raw)
-      : NaN;
-  if (!Number.isFinite(local) || local < DAY_START || local >= DAY_END) throw Error('Use 06:00–23:59');
-  return d * DAY + local;
-}
-
-function jump(ctx: ToolContext, time: number, playing = false) {
-  ctx.simTime = time;
-  ctx.scene?.({ type: 'time', time, playing });
-}
-
-const chip = (v: WikiSearchItem): Chip => ({ key: v.entityKey, zh: v.titleZh, en: v.titleEn });
-export async function findEntity(ctx: ToolContext, q: string, kinds: string[] = []) {
-  const matches = await searchWikiEntities(ctx.pg, q, ctx.activeVersion, ctx.detail);
-  const item = matches.find((v) =>
-    q.includes(':')
-      ? v.entityKey.toLowerCase() === q.toLowerCase()
-      : !kinds.length || kinds.includes(v.entityKey.split(':')[0]),
-  );
-  if (!item || (kinds.length && !kinds.includes(item.entityKey.split(':')[0]))) throw Error('Unknown entity');
-  return chip(item);
-}
-
-function map(ctx: ToolContext, items: Chip[], tone: MapFocus['tone'], person?: string, label?: string) {
-  ctx.scene?.({ type: 'map', focus: { items, tone, person, time: ctx.simTime, label } });
-}
+import {
+  str,
+  bool,
+  when,
+  day,
+  tool,
+  result,
+  jump,
+  chip,
+  map,
+  findEntity,
+  resolveTime,
+  type Insight,
+  type Args,
+  type MapFocus,
+} from './explorationSupport';
+import { presenceTools } from './presence';
+export {
+  findEntity,
+  resolveTime,
+  type Chip,
+  type Insight,
+  type MapFocus,
+  type SceneCommand,
+} from './explorationSupport';
 
 const trafficSql = `WITH live AS (
   SELECT * FROM json_to_recordset($1::json) AS q(node int, edge int, waiting int)
@@ -201,10 +101,12 @@ async function trace(args: Args, ctx: ToolContext) {
   await ensureDayHydrated(ctx.pg, d);
   const {
     rows: [profile],
-  } = await ctx.pg.query<{ slug: string; employer_zh: string; employer_en: string; home_building_id: number }>(
-    identitySql,
-    [id],
-  );
+  } = await ctx.pg.query<{
+    slug: string;
+    employer_zh: string;
+    employer_en: string;
+    home_building_id: number;
+  }>(identitySql, [id]);
   const { rows: visits } = await ctx.pg.query<{
     venue_key: string;
     sim_time: number;
@@ -243,7 +145,12 @@ async function trace(args: Args, ctx: ToolContext) {
   const here = places.find(
     (p) => p.key === (now?.building ? 'building:' + now.building : 'vehicle:' + now?.vehicle),
   );
-  map(ctx, places, 'route', id);
+  map(
+    ctx,
+    places.filter((p) => /^(building|station|park):/.test(p.key)),
+    'route',
+    id,
+  );
   return result(
     ctx,
     'trace_person_day',
@@ -376,6 +283,7 @@ async function environment(args: Args, ctx: ToolContext) {
 }
 
 export const explorationTools: RegisteredTool[] = [
+  ...presenceTools,
   tool(
     'describe_city_ontology_and_schema',
     '查看城市数据目录',
@@ -418,8 +326,13 @@ export const explorationTools: RegisteredTool[] = [
     { sql: str },
     ['sql'],
     async (a, ctx) => {
-      await ensureDayHydrated(ctx.pg, dayOf(ctx.simTime));
-      const data = await queryCitySql(ctx.pg, String(a.sql), ctx.activeVersion, ctx.detail);
+      const data = await queryCitySql(
+        ctx.pg,
+        String(a.sql),
+        ctx.activeVersion,
+        ctx.detail,
+        dayOf(ctx.simTime),
+      );
       return result(
         ctx,
         'query_city_sql',
@@ -474,7 +387,9 @@ export const explorationTools: RegisteredTool[] = [
       const kind = String(a.kind ?? '')
         .replace(/^:/, '')
         .toLowerCase();
-      const matches = (await searchWikiEntities(ctx.pg, String(a.query), ctx.activeVersion, ctx.detail)).filter(
+      const matches = (
+        await searchWikiEntities(ctx.pg, String(a.query), ctx.activeVersion, ctx.detail)
+      ).filter(
         (v) => !kind || v.entityKey.startsWith(kind + ':') || v.className.toLowerCase() === ':' + kind,
       );
       return result(

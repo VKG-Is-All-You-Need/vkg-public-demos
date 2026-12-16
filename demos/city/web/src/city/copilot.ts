@@ -7,7 +7,7 @@ import { formatByokError } from '../i18n/domain';
 import { formatTime } from '../lib/city/time';
 import { prompts } from '../engine/builtinAssistant';
 import { testByokConnection } from '../engine/byokClient';
-import { CopilotSession, type Turn } from './copilotSession';
+import { answerData, CopilotSession, type Turn } from './copilotSession';
 import { getToolDescriptor, type ToolContext, type ToolInvocationResult } from '../engine/toolRegistry';
 import type { ActionProposal } from '../engine/cityActions';
 import type { PlaybookStepLog } from '../engine/playbooks';
@@ -75,6 +75,11 @@ function resultList(result: ToolInvocationResult) {
   list.dataset.chatList = '';
   rows.forEach((r, i) => {
     const li = element('li');
+    if (r.color) {
+      const swatch = element('i', undefined, 'cp-swatch');
+      swatch.style.backgroundColor = r.color;
+      li.append(swatch);
+    }
     if (r.time !== undefined) {
       const jump = element('button', formatTime(r.time));
       jump.type = 'button';
@@ -88,6 +93,10 @@ function resultList(result: ToolInvocationResult) {
       button.dataset.chatEntity = r.key;
       li.append(button);
     } else li.append(element('span', label));
+    if (r.group) {
+      li.className = 'cp-group';
+      li.append(entityButton(r.group, currentLang()));
+    }
     if (traffic) {
       const bar = element('i');
       bar.style.setProperty(
@@ -122,8 +131,10 @@ function evidence(turn: Turn) {
   const proof = element('details', undefined, 'cp-proof');
   proof.dataset.chatEvidence = '';
   proof.append(element('summary', tr('工具与 SQL', 'Tools and SQL') + ' · ' + turn.steps.length));
+  const results = [...turn.results];
   turn.steps.forEach((s, i) => {
-    const r = turn.results.find((r) => r.toolId === s.toolId && r.summaryEn === s.summaryEn);
+    const r = results.find((r) => r.toolId === s.toolId && r.summaryEn === s.summaryEn);
+    if (r) results.splice(results.indexOf(r), 1);
     const section = element('section');
     section.append(
       element('b', i + 1 + ' · ' + s.toolId),
@@ -153,7 +164,7 @@ function report(turn: Turn) {
   if (turn.error)
     article.append(element('p', formatByokError(turn.error, currentLang()), 'cp-copy is-error'));
   else if (turn.reply) article.append(renderChatMarkdown(turn.reply, turn.citations, currentLang()));
-  else if (result?.rca)
+  else if (result && (result.rca || turn.citations.size))
     article.append(renderChatMarkdown(tr(result.summaryZh, result.summaryEn), turn.citations, currentLang()));
   else if (result)
     article.append(
@@ -169,12 +180,13 @@ function report(turn: Turn) {
       ),
     );
 
-  const visible = [...turn.results].reverse().find((r) => r.rows?.length);
-  const used = new Set(visible?.rows?.map((r) => r.key));
+  const { visible, rows } = answerData(turn);
+  const used = new Set(visible?.rows?.flatMap((r) => [r.key, r.group?.key]));
   const cited = new Set([...turn.citations.values()].map((c) => c.key));
   const chips = new Map(turn.results.flatMap((r) => r.chips ?? []).map((c) => [c.key, c]));
   const buttons = element('div', undefined, 'cp-chips');
   for (const c of chips.values()) {
+    if (turn.error || buttons.childElementCount >= 8) continue;
     if (
       !cited.has(c.key) &&
       (!used.has(c.key) || (visible?.toolId === 'trace_person_day' && /^(person|company):/.test(c.key)))
@@ -184,8 +196,6 @@ function report(turn: Turn) {
   }
   if (buttons.childElementCount) article.append(buttons);
   if (visible) article.append(resultList(visible));
-  const sql = turn.results.find((r) => r.toolId === 'query_city_sql');
-  const rows = (sql?.data.rows as Record<string, unknown>[] | undefined)?.slice(0, 6);
   if (rows?.length) article.append(dataTable(rows));
   if (turn.steps.length) article.append(evidence(turn));
   const diagnosis = [...turn.results].reverse().find((r) => r.rca)?.rca;
@@ -247,7 +257,11 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
     const lang = currentLang();
     const name = session.config.model;
     modelStatus.textContent = external
-      ? (connection === 'connected' ? tr('已连接 · ', 'Connected · ') : '') + name
+      ? (failure
+          ? tr('请求异常 · ', 'Request failed · ')
+          : connection === 'connected'
+            ? tr('已连接 · ', 'Connected · ')
+            : '') + name
       : session.configured
         ? tCity(lang, 'chat.saved', { model: name })
         : tCity(lang, 'chat.builtin');
@@ -425,11 +439,11 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
               ctx.activeVersion,
               ctx.detail,
               citationReferences(res.replyText),
+              res.replyText,
             );
             turn.reply = res.replyText;
           }
           if (!res.ok) turn.error = res.errorMessage;
-          else if (turn.endpoint === base.value && turn.model === model.value) connection = 'connected';
         } else {
           if ('rca' in res && res.rca)
             turn.citations = await resolveWikiCitations(
@@ -438,6 +452,15 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
               ctx.detail,
               res.impactedEntities,
             );
+          if (
+            'chips' in res &&
+            ['get_building_occupancy', 'locate_person', 'trace_company_people_days'].includes(res.toolId)
+          ) {
+            for (const chip of res.chips ?? []) {
+              if (res.summaryZh.includes(chip.zh) || res.summaryEn.includes(chip.en))
+                turn.citations.set(chip.key.toLowerCase(), chip);
+            }
+          }
           proposal = res.proposal ?? undefined;
         }
         if (control.signal.aborted) throw Error('Cancelled');
@@ -450,6 +473,8 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
         busy();
       }
       if (generation !== token || signal.aborted) return;
+      const outcome = session.statusFor(turn);
+      if (outcome && !dirty) ({ failure, connection } = outcome);
       refresh();
       thread.scrollTop = thread.scrollHeight;
       if (proposal)
@@ -464,17 +489,6 @@ export function setupCopilot(root: HTMLElement, host: ConsoleHost, signal: Abort
       if (latest && !panel.hidden) {
         const inset = parseFloat(getComputedStyle(thread).paddingTop);
         thread.scrollTop += latest.getBoundingClientRect().top - thread.getBoundingClientRect().top - inset;
-      }
-      if (
-        turn.error &&
-        turn.endpoint &&
-        turn.error !== 'Cancelled' &&
-        turn.endpoint === session.config.baseUrl &&
-        turn.model === session.config.model
-      ) {
-        failure = turn.error;
-        connection = null;
-        badge();
       }
     });
   };

@@ -313,6 +313,15 @@ export function formatProvRecordSummary(
 
 export function formatByokError(message: string, locale: Locale): string {
   const tr = (zh: string, en: string) => locale === 'zh' ? zh : en;
+  const http = /^HTTP (\d{3})(?: (.*))?$/.exec(message);
+  if (http) {
+    const [, status, reason] = http;
+    const guidance = status === '401' || status === '403'
+      ? tr('请核对密钥和模型访问权限。', 'Check the API key and model permissions.')
+      : status === '404' ? tr('请核对 /v1 地址和模型名。', 'Check the /v1 URL and model ID.')
+      : tr('请检查模型是否支持工具调用，或尝试内置助手。', 'Check tool-calling support or try the built-in assistant.');
+    return 'HTTP ' + status + (reason ? tr('（' + reason + '）', ' (' + reason + ')') : '') + tr('。', '. ') + guidance;
+  }
   if (/required|Missing credentials/.test(message)) return tr('请填写地址、模型名和密钥。', 'Enter the base URL, model and key.');
   if (/mixed content/.test(message)) return tr('HTTPS 页面不能连接 HTTP 服务。请为网关开启 HTTPS，或在 HTTP 局域网页面中使用本地服务。', 'An HTTPS page cannot call HTTP. Use an HTTPS gateway or open the local preview over HTTP.');
   if (/Only HTTPS/.test(message)) return tr('HTTP 仅支持本机或局域网 IPv4 地址，公网服务请用 HTTPS。','Use HTTPS for public hosts. HTTP is limited to loopback and private IPv4 gateways.');
@@ -327,6 +336,5 @@ export function formatByokError(message: string, locale: Locale): string {
   if (/06:00/.test(message)) return tr('模拟时间范围为 06:00–23:59。','Use a time between 06:00 and 23:59.');
   if (/disconnected/.test(message)) return tr('请先在数据源面板接入所需数据。','Enable the required data sources first.');
   if (/Unknown entity/.test(message)) return tr('未找到对象，请试试完整名称或编号。','No match. Try a full name or ID.');
-  const status = message.match(/^HTTP [0-9]{3}/)?.[0] ?? '';
-  return (status + ' ' + tr('请求未完成。请检查模型是否支持工具调用，或尝试内置助手。','Request failed. Check tool-calling support or try the built-in assistant.')).trim();
+  return tr('请求未完成。请检查模型是否支持工具调用，或尝试内置助手。','Request failed. Check tool-calling support or try the built-in assistant.');
 }

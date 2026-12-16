@@ -8,7 +8,7 @@
  * 2. Only `{ baseUrl, model }` may be persisted in `localStorage`.
  * 3. HTTP pages can use loopback and private IPv4 gateways. HTTPS pages require HTTPS.
  * 4. Passes `redirect: 'error'` on `fetch` to block open/credentialed redirects.
- * 5. Enforces max rounds (<= 6), request timeout, and strict validation of every tool name
+ * 5. Enforces max tool rounds (<= 8), request timeout, and strict validation of every tool name
  *    and argument through the unified Ontology Tool Registry (`invokeCityTool`).
  * 6. Action tools ONLY create pending proposals + SHACL dry-runs; commit remains strictly
  *    behind the human Approve button in the UI.
@@ -34,7 +34,7 @@ export interface ByokTurnResult {
 }
 
 export const BYOK_CONFIG_STORAGE_KEY = 'vkg-city-byok-config';
-export const MAX_BYOK_ROUNDS = 6;
+export const MAX_BYOK_ROUNDS = 8;
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4o-mini';
 
@@ -140,6 +140,7 @@ export function validateByokBaseUrl(
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null;
+  reasoning_content?: string;
   tool_call_id?: string;
   tool_calls?: Array<{
     id: string;
@@ -152,6 +153,7 @@ interface OpenAiChatResponse {
   choices?: Array<{
     message?: {
       role?: string;
+      reasoning_content?: string;
       content?: string | null;
       tool_calls?: Array<{
         id: string;
@@ -160,6 +162,50 @@ interface OpenAiChatResponse {
       }>;
     };
   }>;
+}
+
+function boundedOutput(output: string, budget: number) {
+  if (!output.trim()) return '{"ok":false}';
+  if (output.length <= budget) return output;
+  let length = budget - 48;
+  // Count JSON escaping in the limit, including a split Unicode pair.
+  for (;;) {
+    const preview = JSON.stringify({ truncated: true, preview: output.slice(0, length) });
+    if (preview.length <= budget) return preview;
+    length = Math.floor((length * (budget - 48)) / preview.length);
+  }
+}
+
+function providerReason(message: unknown, apiKey: string) {
+  if (typeof message !== 'string') return '';
+  return message
+    .replaceAll(apiKey, '[redacted]')
+    .replace(/\b(?:bearer|basic)\s+\S+|\b(?:sk|rk|pk)-[\w.*-]+/gi, '[redacted]')
+    .replace(
+      /(?:api[ _-]?key|authorization|password|secret|token|key)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
+      '[redacted]',
+    )
+    .replace(/[\w+/=-]{32,}/g, '[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+// Only complete text exchanges may survive the turn. Never replay tool state or reasoning.
+function textHistory(history: ChatMessage[]) {
+  const pairs: ChatMessage[] = [];
+  let question = '';
+  for (const m of history) {
+    if (m.role === 'user') question = m.content?.trim() ?? '';
+    if (question && m.role === 'assistant' && !m.tool_calls?.length && m.content?.trim()) {
+      pairs.push(
+        { role: 'user', content: question.slice(0, 2000) },
+        { role: 'assistant', content: m.content.slice(0, 2000) },
+      );
+      question = '';
+    }
+  }
+  return pairs.slice(-12);
 }
 
 async function fetchChatCompletion(
@@ -185,7 +231,11 @@ async function fetchChatCompletion(
       },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw Error('HTTP ' + res.status);
+    if (!res.ok) {
+      const payload = await res.json().catch(() => null);
+      const reason = providerReason(payload?.error?.message ?? payload?.message, apiKey);
+      throw Error('HTTP ' + res.status + (reason ? ' ' + reason : ''));
+    }
     const json = await res.json() as OpenAiChatResponse;
     if (!json?.choices?.[0]?.message) throw Error('Model returned an empty response payload.');
     return json;
@@ -246,7 +296,7 @@ export async function runByokAgentTurn(input: {
   ctx: ToolContext;
   allowLocalhostHttp?: boolean;
   maxRounds?: number;
-  history?: {role:'user'|'assistant'; content:string}[];
+  history?: ChatMessage[];
   lang?: 'zh' | 'en';
 }): Promise<ByokTurnResult> {
   const steps: PlaybookStepLog[] = [];
@@ -264,7 +314,7 @@ export async function runByokAgentTurn(input: {
     const lang = input.lang ?? currentLang();
     const messages: ChatMessage[] = [
       { role: 'system', content: await cityPrompt(input.ctx, lang) },
-      ...(input.history ?? []).slice(-12).map(m => ({role:m.role,content:m.content.slice(0,2000)})),
+      ...textHistory(input.history ?? []),
       { role: 'user', content: input.prompt.trim().slice(0, 1000) },
     ];
 
@@ -284,28 +334,30 @@ export async function runByokAgentTurn(input: {
       }
 
       const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-      if (toolCalls.length > 8) throw Error('Too many calls');
       if (toolCalls.length === 0) {
         finalReply = String(msg.content ?? '').trim();
         break;
       }
 
+      const calls = toolCalls.map((tc, index) => ({
+        id: String(tc.id || `call_${rounds}_${index}`),
+        type: 'function' as const,
+        function: {
+          name: String(tc.function?.name ?? ''),
+          arguments: String(tc.function?.arguments ?? '{}'),
+        },
+      }));
       messages.push({
         role: 'assistant',
-        content: msg.content ?? null,
-        tool_calls: toolCalls.map((tc) => ({
-          id: String(tc.id || `call_${rounds}`),
-          type: 'function',
-          function: {
-            name: String(tc.function?.name ?? ''),
-            arguments: String(tc.function?.arguments ?? '{}'),
-          },
-        })),
+        content: typeof msg.content === 'string' ? msg.content : '',
+        ...(typeof msg.reasoning_content === 'string' ? { reasoning_content: msg.reasoning_content } : {}),
+        tool_calls: calls,
       });
 
-      for (const tc of toolCalls) {
-        const callId = String(tc.id || `call_${rounds}`);
-        const toolName = String(tc.function?.name ?? '');
+      // Keep every response, including validation failures, within a shared context budget.
+      const budget = Math.max(256, Math.min(12000, Math.floor(24000 / calls.length)));
+      for (const tc of calls) {
+        const toolName = tc.function.name;
         let toolOutput: string;
         try {
           const parsedArgs = tc.function?.arguments
@@ -342,16 +394,38 @@ export async function runByokAgentTurn(input: {
 
         messages.push({
           role: 'tool',
-          tool_call_id: callId,
-          content: toolOutput,
+          tool_call_id: tc.id,
+          content: boundedOutput(toolOutput, budget),
         });
       }
     }
 
     if (!finalReply) {
-      finalReply = lang === 'zh'
-        ? latestProposal ? '推演完成' : '查询完成'
-        : latestProposal ? 'Simulation complete' : 'Query complete';
+      // Keep the final tool responses directly adjacent to their assistant.
+      // Append the synthesis directive to the system message, preserving one user turn.
+      messages[0].content +=
+        '\n' +
+        (lang === 'zh'
+          ? '根据已有结果直接用简短中文回答原问题，缺少证据请说明。用 [[entity_id]] 引用每个对象，时间写成 HH:MM。不要列出数据目录、SQL 或原始表格。'
+          : 'Answer the original question in concise English from the available evidence. Explain any gaps. Cite every entity with [[entity_id]] and use HH:MM. Omit schema, SQL and raw tables.');
+      const response = await fetchChatCompletion(
+        endpoint,
+        input.apiKey.trim(),
+        { model, messages },
+        25_000,
+        input.ctx.signal,
+      );
+      input.ctx.signal?.throwIfAborted();
+      finalReply = response.choices?.[0]?.message?.content?.trim() ?? '';
+      if (!finalReply) {
+        const last = [...steps]
+          .reverse()
+          .find((s) => !['describe_city_ontology_and_schema', 'query_city_sql'].includes(s.toolId));
+        finalReply =
+          lang === 'zh'
+            ? (last?.summaryZh ?? '模型没有给出结论，请展开工具与 SQL 查看证据。')
+            : (last?.summaryEn ?? 'The model gave no conclusion. Open Tools and SQL to review the evidence.');
+      }
     }
 
     return {

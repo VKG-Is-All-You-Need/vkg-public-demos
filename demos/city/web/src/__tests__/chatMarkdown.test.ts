@@ -102,6 +102,38 @@ describe('Copilot Markdown DOM', () => {
     }
   });
 
+  it('removes adjacent bilingual aliases across emphasis, code, plates and parentheses', () => {
+    const refs = new Map([
+      ['building:1', { key: 'building:1', zh: '枫林居1号楼', en: 'Maple Grove No. 1' }],
+      ['building:4', { key: 'building:4', zh: '中央大厦', en: 'Central Tower' }],
+      ['vehicle:v0008', { key: 'vehicle:V0008', zh: '沪A·75720', en: 'SH-A 75720' }],
+    ]);
+    for (const [key, c] of refs)
+      for (const lang of ['zh', 'en'] as const) {
+        const ref = '[[' + key + ']]';
+        for (const name of [c.zh, c.en]) {
+          for (const input of [
+            ref + ' ' + name,
+            ref + '（' + name + '）',
+            ref + ' (' + name + ')',
+            name + ' ' + ref,
+            name + '（' + ref + '）',
+            '**' + name + '** (' + ref + ')',
+            '**' + ref + '** ' + name,
+            ref + ' **' + name + '**',
+            '`' + name + '` ' + ref,
+            ref + ' `' + name + '`',
+          ]) {
+            const root = render(input, refs, lang);
+            expect(root.textContent, input).toBe(c[lang] + ' ↗');
+            expect(root.all('button')).toHaveLength(1);
+          }
+        }
+      }
+    expect(render('[[vehicle:V0008]] V0008', refs).textContent).toBe('沪A·75720 ↗');
+    expect(render('[[building:4]] Central Towers', refs, 'en').textContent).toContain('Central Towers');
+  });
+
   it('treats HTML, event attributes, hostile labels and script URLs as inert text', () => {
     const payload = '<img src=x onerror=alert(1)> [click](javascript:alert(1)) <script>alert(1)</script>';
     const root = render(

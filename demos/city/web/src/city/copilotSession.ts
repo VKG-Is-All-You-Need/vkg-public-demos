@@ -27,6 +27,24 @@ export interface Turn {
   steps: PlaybookStepLog[];
 }
 
+// Intermediate SQL and inventory results belong to the evidence drawer.
+// A direct SELECT or a linked semantic list may also appear in the answer.
+export function answerData(turn: Turn) {
+  if (turn.error) return {};
+  const visible = [...turn.results]
+    .reverse()
+    .find(
+      (r) =>
+        r.rows?.length &&
+        (!turn.endpoint ||
+          (r.toolId !== 'describe_city_ontology_and_schema' && r.rows.every((row) => row.key))),
+    );
+  const sql = /^(select|with)\b/i.test(turn.question)
+    ? turn.results.find((r) => r.toolId === 'query_city_sql')
+    : undefined;
+  return { visible, rows: (sql?.data.rows as Record<string, unknown>[] | undefined)?.slice(0, 6) };
+}
+
 export type CopilotMode = 'builtin' | 'external';
 
 // The header and Agent shortcut share one session for the lifetime of the page.
@@ -37,6 +55,17 @@ export class CopilotSession {
   mode: CopilotMode = 'builtin';
   config = loadByokConfig();
   private historyStart = 0;
+
+  statusFor(turn: Turn) {
+    if (
+      turn.endpoint !== this.config.baseUrl ||
+      turn.model !== this.config.model ||
+      turn.error === 'Cancelled' ||
+      this.turns.indexOf(turn) < this.historyStart
+    )
+      return;
+    return { failure: turn.error ?? '', connection: turn.error ? null : ('connected' as const) };
+  }
 
   get configured() {
     return !!getByokApiKey();
@@ -96,11 +125,16 @@ export class CopilotSession {
       steps: [],
       ...(external ? { model: config.model, endpoint: config.baseUrl } : {}),
     };
-    const previous = this.turns.at(-1)?.results.at(-1)?.chips?.[0]?.key;
+    const successful = this.turns.filter((t) => !t.error);
+    const previous = successful.at(-1)?.results.at(-1)?.chips?.[0]?.key;
+    const company = [...successful]
+      .reverse()
+      .flatMap((t) => [...t.results].reverse().flatMap((r) => r.chips ?? []))
+      .find((c) => c.key.startsWith('company:'))?.key;
     const history = external
       ? this.turns
           .slice(this.historyStart)
-          .filter((t) => t.reply && t.endpoint === config.baseUrl && t.model === config.model)
+          .filter((t) => !t.error && t.reply && t.endpoint === config.baseUrl && t.model === config.model)
           .flatMap((t) => [
             { role: 'user' as const, content: t.question },
             { role: 'assistant' as const, content: t.reply! },
@@ -113,7 +147,7 @@ export class CopilotSession {
       run: (ctx: ToolContext) =>
         external
           ? runByokAgentTurn({ prompt: question, config, apiKey, history, ctx, lang })
-          : runBuiltin(question, ctx, previous),
+          : runBuiltin(question, ctx, previous, company),
     };
   }
 }

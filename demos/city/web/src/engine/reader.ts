@@ -1,4 +1,5 @@
 import type { PgRuntime } from 'vkg-browser-runtime/pgRuntime';
+import { ensureDayHydrated } from './cityQueriesPg';
 import type { SemanticVersionId } from './semanticBundles';
 
 const functions = new Set(
@@ -35,8 +36,16 @@ export function readQuery(sql: string, version: SemanticVersionId) {
   return `SELECT * FROM (\n${body}\n) AS city_result LIMIT 50`;
 }
 
-export async function queryCitySql(pg: PgRuntime, sql: string, version: SemanticVersionId, detail: boolean) {
+export async function queryCitySql(pg: PgRuntime, sql: string, version: SemanticVersionId, detail: boolean, day: number) {
   const statement = readQuery(sql, version);
+  // A simple day filter is common. For expressions, IN lists, ranges and joins
+  // load the entire week so a partial cache cannot change SQL semantics.
+  const references = sql.match(/\bday_idx\b/gi) ?? [];
+  const filter = /\bday_idx"?\s*=\s*'?([0-6])'?(?=\s*(?:$|;|\)|and\b|order\b|group\b|limit\b))/i.exec(sql);
+  const days = new Set([day]);
+  if (references.length === 1 && filter) days.add(Number(filter[1]));
+  else if (references.length) for (let i = 0; i < 7; i++) days.add(i);
+  for (const d of days) await ensureDayHydrated(pg, d);
   return pg.runTransaction(async (tx) => {
     await tx.exec('SET TRANSACTION READ ONLY');
     await tx.exec("SET LOCAL statement_timeout = '2500ms'; SET LOCAL search_path = pg_catalog");

@@ -197,7 +197,7 @@ export async function appendWikiRecords(
       WHERE home_building_id = $1 ORDER BY p.id`, [sel.id]);
     if (rows.length) roster('community', '登记住户', 'Residents', rows);
   }
-  if (['vehicle','station','stop','park'].includes(sel.type) || (sel.type === 'building' && !shop && !employer)) {
+  if (['vehicle','station','stop','park'].includes(sel.type) || sel.type === 'building') {
     const vehicle = sel.type === 'vehicle';
     const passages = sel.type === 'station' || sel.type === 'stop' || sel.type === 'park';
     const { rows } = await pg.query<Visit>(`

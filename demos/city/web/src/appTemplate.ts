@@ -17,6 +17,11 @@ import { DAY_WEATHER, observationAt } from './lib/city/weather';
 import { termIn } from './lib/geo/names';
 import { highlight } from './lib/highlight';
 
+const cityToggle = (lang: Locale) => {
+  const meta = getLocaleToggleMeta(lang);
+  return lang === 'en' ? { ...meta, label: 'EN · ZH' } : meta;
+};
+
 const percent = (seconds: number) => ((seconds - DAY_START) / (DAY_END - DAY_START)) * 100;
 
 const PRESET_KEY_MAP: Record<string, CityMessageKey> = {
@@ -145,7 +150,7 @@ export function renderCityPage(lang: Locale): string {
     typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://localhost/';
   const heroArtUrl = new URL(`${import.meta.env.BASE_URL}art/hero-city.webp`, baseHref).href;
   const v10Bundle = CITY_SEMANTIC_BUNDLES['v1.0'];
-  const toggleMeta = getLocaleToggleMeta(lang);
+  const toggleMeta = cityToggle(lang);
   const portalHref = buildPortalHref(lang);
   const isDark =
     typeof document === 'undefined' || document.documentElement?.dataset?.theme !== 'light';
@@ -685,7 +690,7 @@ export function applyPageChromeLocale(app: HTMLElement, locale: Locale): void {
     portalBack.title = tCity(locale, 'common.portalBackTitle');
   }
 
-  const toggleMeta = getLocaleToggleMeta(locale);
+  const toggleMeta = cityToggle(locale);
   for (const btn of app.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]')) {
     btn.textContent = toggleMeta.label;
     btn.dataset.langToggle = toggleMeta.nextLocale;

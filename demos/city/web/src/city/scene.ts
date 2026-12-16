@@ -30,6 +30,7 @@ import { CITY, GRID, city, type Building } from '../lib/geo/city';
 import { pointInPolygon, rectCenter, seededRandom, type Point } from '../lib/geo/spatial';
 import { shopById, shops, type Shop } from '../lib/city/commerce';
 import { hasItinerary, itinerary, isRide, pedestriansAt, personAt, type Pedestrian } from '../lib/city/mobility';
+import { dayRoutes, entrance, lane } from '../lib/city/itineraryRoute';
 import { urbanPositions, lampSpots, brightnessAt, type UrbanSelection } from '../lib/city/urban';
 import { platformOf } from '../lib/city/plans';
 import { companies, companyById, events, personById, personas } from '../lib/city/people';
@@ -2084,10 +2085,10 @@ export async function createCityScene(
   const copilotGroup = new THREE.Group();
   opsGroup.add(copilotGroup);
   let copilotFocus: MapFocus | null = null;
-  let routeLine: Line2 | undefined;
+  const routeLines: Line2[] = [];
   const showCopilot = (focus: MapFocus | null, fly = true) => {
     copilotFocus = focus;
-    routeLine = undefined;
+    routeLines.length = 0;
     stage.removePins('pin-copilot');
     stage.disposeGroup(copilotGroup);
     delete container.dataset.highlight;
@@ -2100,26 +2101,52 @@ export async function createCityScene(
     const line = (path: Point[], width: number, tint: number, dashed = false) => {
       const l = stage.makeLine(path.map(p => toWorld(p, 4)), tint, width, 0.96, dashed);
       l.material.depthTest = false;
+      l.material.fog = false;
+      l.material.toneMapped = false;
       l.renderOrder = 20 + (dashed ? 2 : width < 10 ? 1 : 0);
       copilotGroup.add(l);
       return l;
     };
+    const day = dayOf(focus.time);
     if (focus.person) {
-      const path = itinerary(focus.person, dayOf(focus.time)).flatMap(leg => leg.path);
-      const route = path.filter((p, i) => !i || p.x !== path[i - 1].x || p.y !== path[i - 1].y);
-      if (route.length > 1) {
+      for (const path of dayRoutes(focus.person, day)) {
+        const route = lane(path, 4);
         points.push(...route);
-        line(route, 12, 0x003f62);
-        line(route, 7, color);
-        routeLine = line(route, 3, 0xffffff, true);
+        line(route, 8, 0x003f62).renderOrder = 20;
+        line(route, 5, color);
+        routeLines.push(line(route, 1.6, 0xffffff, true));
       }
     }
+    const people = focus.people ?? [];
+    const starts: (Point & { color: number; name: string; key: string })[] = [];
+    people.forEach((who, index) => {
+      const id = who.key.split(':')[1];
+      const tint = new THREE.Color(who.color).getHex();
+      const offset = (((index * 7) % people.length) / people.length) * 18 - 9;
+      const routes = dayRoutes(id, day);
+      for (const path of routes) {
+        const route = lane(path, offset);
+        points.push(...route);
+        line(route, 4.4, 0x07334a).renderOrder = 20;
+        line(route, 2.6, tint);
+      }
+      const start = routes[0]?.[0] ?? personAt(id, focus.time);
+      if (start) {
+        const dot = flatRing(0, 7, tint, 1);
+        dot.position.copy(toWorld(start, 5));
+        dot.material.depthTest = false;
+        dot.renderOrder = 24;
+        copilotGroup.add(dot);
+        points.push(start);
+        starts.push({ ...start, color: tint, name: tr(who.zh, who.en), key: who.key });
+      }
+    });
     let labels = 0;
     const pinned: Point[] = [];
     for (const item of focus.items) {
       const target = parseEntityKey(item.key);
       let p: Point | undefined = urbanAt(target)?.p;
-      if (target.type === 'building') p = centerOf(target.id);
+      if (target.type === 'building') p = focus.tone === 'route' ? entrance(target.id) : centerOf(target.id);
       if (target.type === 'node') p = nodeById.get(target.id);
       if (target.type === 'edge') {
         const road = edgeById.get(target.id);
@@ -2154,12 +2181,20 @@ export async function createCityScene(
       const pin = stage.addPin(`<b>${++labels}</b>${escapeHtml(name)}`, toWorld(p, 30), 'pin-copilot', 'city');
       pin.element.dataset.entity = item.key;
     }
+    for (const start of starts) {
+      if (pinned.length >= 6 || pinned.some(q => Math.hypot(q.x-start.x,q.y-start.y) < 175)) continue;
+      pinned.push(start);
+      const pin = stage.addPin(escapeHtml(start.name), toWorld(start, 16), 'pin-copilot', 'city');
+      pin.element.dataset.entity = start.key;
+      pin.element.style.borderColor = '#' + start.color.toString(16).padStart(6,'0');
+      pin.element.style.borderWidth = '2px';
+    }
     if (!fly || !points.length) return;
     follow = null;
     const box = new THREE.Box2().setFromPoints(points.map(p => new THREE.Vector2(p.x,p.y)));
     const middle = box.getCenter(new THREE.Vector2());
     const span = box.getSize(new THREE.Vector2());
-    const distance = Math.max(330, Math.max(span.x,span.y) * 2.18 + 150) * frame(1,1.6);
+    const distance = Math.max(455, Math.max(span.x,span.y) * (people.length ? 2.35 : 2.18) + 150) * frame(1,1.6);
     const center = toWorld(middle,4);
     stage.flyToPose(center.clone().add(new THREE.Vector3(0.16,0.94,0.52).normalize().multiplyScalar(distance)),center,850);
   };
@@ -3244,7 +3279,7 @@ export async function createCityScene(
   stage.onFrame((now, dt) => {
     // Match the space reserved by the docked dossier. The projection is
     // shared by WebGL, screen picking and the DOM labels.
-    if (routeLine && !reduced) routeLine.material.dashOffset = -now / 52;
+    if (!reduced) for (const route of routeLines) route.material.dashOffset = -now / 52;
     const consoleOpen = container.parentElement!.classList.contains('copilot-on') && window.innerWidth > 1080;
     const docked = !consoleOpen && view === 'city' && wideScreen.matches &&
       wikiCard.matches('.is-linked-wiki:not([hidden], .is-dragged, .is-collapsed)');

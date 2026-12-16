@@ -705,7 +705,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
 
   const renderDirectTools = () => {
     if (!engine) return;
-    const tools = engine.listTools().filter((tool) => tool.kind !== 'read');
+    const registered = engine.listTools();
+    const tools = registered.filter((tool) => tool.kind !== 'read');
     const defaultsByTool: Record<string, Record<string, unknown>> = {
       computeCongestionCascade: { intersectionId: 7 },
       predictBypassETA: { roadIds: [14, 2] },
@@ -718,8 +719,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal): void {
       close_road_corridor: { roadId: 14, reason: 'Guardrail test: block hospital access' },
     };
 
-    root.querySelector<HTMLElement>('[data-tool-count]')!.textContent = tr(`（${tools.length}）`, ` (${tools.length})`);
+    root.querySelector<HTMLElement>('[data-tool-count]')!.textContent = tr(`（${registered.length}）`, ` (${registered.length})`);
+    const reads = registered.length - tools.length;
     directToolsEl.innerHTML = `
+      <p>${tr(`城市助手可调用 ${reads} 个只读工具，以下 ${tools.length} 个函数与动作可直接运行。`,
+        `${reads} read tools are available in Copilot. Run these ${tools.length} functions and actions directly.`)}</p>
       <div class="direct-tools-grid">
         ${tools
           .map(

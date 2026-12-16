@@ -951,6 +951,7 @@ const wikiInventory = `
         UNION ALL SELECT 'emergency:' || id, id || ' · ' || plate_zh, id || ' · ' || plate_en, ':EmergencyVehicle' FROM ops.emergency_vehicles`;
 
 export interface WikiCitation {
+  aliases?: string[];
   key: string;
   zh: string;
   en: string;
@@ -958,11 +959,11 @@ export interface WikiCitation {
 
 /** Resolve one batch of model references. Never turn fuzzy matches into navigation targets. */
 export async function resolveWikiCitations(
-  pg: PgRuntime, version: SemanticVersionId, detail: boolean, references: Iterable<string>,
+  pg: PgRuntime, version: SemanticVersionId, detail: boolean, references: Iterable<string>, prose = '',
 ): Promise<Map<string, WikiCitation>> {
   const wanted = new Set(Array.from(references, ref => ref.trim().toLowerCase()).filter(Boolean));
   const result = new Map<string, WikiCitation>();
-  if (!wanted.size) return result;
+  if (!wanted.size && !prose) return result;
   const shortcuts = HERO_WIKI_SHORTCUTS.filter(h => version === 'v1.1' || h.minVersion === 'v1.0');
   for (const h of shortcuts) {
     if (wanted.has(h.labelZh.toLowerCase()) || wanted.has(h.labelEn.toLowerCase())) wanted.add(h.entityKey.toLowerCase());
@@ -977,10 +978,11 @@ export async function resolveWikiCitations(
     )
     SELECT key, zh, en FROM inventory
     WHERE lower(key) = ANY($1::text[]) OR lower(zh) = ANY($1::text[]) OR lower(en) = ANY($1::text[])
-    ORDER BY key`, [[...wanted], detail]);
+       OR ($3 <> '' AND (strpos($3, lower(zh)) > 0 OR strpos($3, lower(en)) > 0))
+    ORDER BY key`, [[...wanted], detail, prose.toLowerCase()]);
   for (const row of rows) {
     const shortcut = shortcuts.find(h => h.entityKey === row.key);
-    const chip = { ...row };
+    const chip = { ...row, aliases: [row.zh, row.en, ...[row.zh, row.en].flatMap(s => s.split(' · '))] };
     if (shortcut) {
       chip.zh = shortcut.labelZh;
       chip.en = shortcut.labelEn;
@@ -990,7 +992,10 @@ export async function resolveWikiCitations(
       chip.en = 'Ambulance ' + id;
     }
     // The building is the default for shared building/merchant or hospital/company names.
+    const explicit = [row.key,row.zh,row.en,chip.zh,chip.en].some(s=>wanted.has(s.toLowerCase()));
     for (const label of [row.key, row.zh, row.en, chip.zh, chip.en]) {
+      if (!explicit && (label === row.key || !prose.toLowerCase().includes(label.toLowerCase()) ||
+          rows.some(other=>other.key !== row.key && (other.zh===label || other.en===label)))) continue;
       const name = label.toLowerCase();
       if (!result.has(name)) result.set(name, chip);
     }

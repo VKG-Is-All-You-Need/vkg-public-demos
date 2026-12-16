@@ -318,7 +318,7 @@ const TOOLS: RegisteredTool[] = [
     parametersSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Search keyword (e.g. hospital, 医院, PUMP, FS-01)' },
+        query: { type: 'string', description: 'Search keyword (e.g. hospital, PUMP, FS-01)' },
       },
       required: ['query'],
       additionalProperties: false,
@@ -871,7 +871,10 @@ export function toOpenAiTools(activeVersion: SemanticVersionId) {
     function: {
       name: modelNames.get(t.toolId) ?? t.toolId,
       description: `${t.descriptionEn} [${t.kind}; minVersion=${t.minVersion}]`,
-      parameters: t.parametersSchema,
+      parameters: t.toolId === 'run_vkg_query' ? {
+        ...t.parametersSchema,
+        properties: { query_id: { type: 'string', enum: CITY_SEMANTIC_BUNDLES[activeVersion].allowedQueryIds } },
+      } : t.parametersSchema,
     },
   }));
 }

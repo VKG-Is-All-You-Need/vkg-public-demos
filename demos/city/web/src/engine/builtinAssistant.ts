@@ -22,7 +22,7 @@ export const prompts = [
 ] as const;
 
 // Deterministic routing only. Every answer is produced by a registry call.
-export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?: string) {
+export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?: string, previousCompany?: string) {
   const q = prompt.trim();
   const call = (id: string, args: Record<string, unknown> = {}) => invokeCityTool(id, args, ctx);
   if (/^(?:select|with)\b/i.test(q)) return call('query_city_sql', { sql: q });
@@ -40,6 +40,40 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
     q.match(/\b\d{1,2}[:：]\d{2}\b/)?.[0].replace('：', ':') ??
     (/晚高峰|evening/i.test(q) ? '18:15' : /早高峰|morning/i.test(q) ? '08:30' : undefined);
   const when = { ...(day >= 0 ? { day_index: day } : {}), ...(time ? { sim_time: time } : {}) };
+  const now = day >= 0 || time ? { simTime: resolveTime(when, ctx.simTime) } : {};
+  const company = companies.find(
+    (c) =>
+      q.includes(c.name) ||
+      q.toLowerCase().includes(termIn(c.name, 'en').toLowerCase()) ||
+      q.toLowerCase().includes('company:' + c.slug),
+  );
+  if (
+    /行程|轨迹|plot|trace|itinerar|routes?/i.test(q) &&
+    (company || /公司|所有人|员工|everyone|staff|employees|company/i.test(q))
+  ) {
+    const target = company ? 'company:' + company.slug : (previousCompany ?? previousKey);
+    if (!target?.startsWith('company:')) throw Error('Unknown entity');
+    return call('trace_company_people_days', { company: target, ...when });
+  }
+  if (
+    /谁.*(?:公司|在岗|上班)|(?:在公司|在岗|上班|在办公室).*?(?:谁|[哪那]些人)|who(?:'s| is| are).*?(?:at work|in the office|on duty)/i.test(
+      q,
+    )
+  )
+    return call('get_building_occupancy', { scope: 'workplaces', ...now });
+  if (
+    /(?:建筑|楼).*?(?:人.*最多|人数|排行)|(?:最多人|人最多).*?(?:楼|建筑)|(?:building.*(?:most people|busiest|occupancy)|busiest building)/i.test(
+      q,
+    )
+  )
+    return call('get_building_occupancy', now);
+  if (/在哪|在哪里|where is|^locate\b/i.test(q)) {
+    const person = q
+      .replace(/^(?:请|帮我|查一下|where is|locate)\s*/gi, '')
+      .replace(/现在|此刻|在哪[里儿]?|right now|currently|now|[?？。]/gi, '')
+      .trim();
+    return call('locate_person', { person, ...now });
+  }
   const cafe = /客流|拾光咖啡|S01|为什么人这么多|footfall|caf[ée]|surge/i.test(q);
   const spike = cafe && /突增|激增|误报|人这么多|busy|surge|异常|^(?:客流|拾光咖啡|S01|footfall)$/i.test(q);
   if (spike || /为什么|根因|原因|排查|\b(?:rca|why|root cause|diagnos\w*)\b/i.test(q)) {
@@ -96,7 +130,7 @@ export async function runBuiltin(prompt: string, ctx: ToolContext, previousKey?:
     const who = withoutDay
       .replace(/都?去了哪里|where did | go on /gi, '')
       .replace(
-        /追踪|请|今日|今天|一整天|全天|行程|轨迹|的一天|的一日|^查一下|的|trace|today|a day in|[’']s life|[’']s day|schedule|itinerary|[?？。]/gi,
+        /标出|追踪|请|今日|今天|一整天|全天|行程|轨迹|的一天|的一日|^查一下|的|trace|today|a day in|[’']s life|[’']s day|schedule|itinerary|[?？。]/gi,
         '',
       )
       .trim();

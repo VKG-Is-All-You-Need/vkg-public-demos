@@ -253,12 +253,11 @@ describe('demos/city dictionary parity, SHACL localization & anti-CJK leak check
     expect(htmlEn).toContain('href="../?lang=en"');
     expect(htmlEn).toContain('← All Demos');
     expect(htmlEn).toContain('VKG × Urban data fusion');
-    expect(htmlEn).toContain('EN · 中文');
+    expect(htmlEn).toContain('EN · ZH');
     expect(htmlEn).toContain('aria-pressed="true"');
 
-    // Strip the intentional bilingual toggle label ("EN · 中文") and the verbatim @zh rdfs:label inside ontology.ttl
+    // The ontology source includes a verbatim @zh rdfs:label.
     const stripped = htmlEn
-      .replaceAll('EN · 中文', 'EN · ZH')
       .replaceAll('VKG 智慧城市动态本体 v1.0', 'VKG Smart City Dynamic Ontology v1.0')
       .replaceAll('VKG 智慧城市动态本体 v1.1（内涝积水监测扩展）', 'VKG Smart City Dynamic Ontology v1.1');
     expect(stripped).not.toMatch(CJK_RE);

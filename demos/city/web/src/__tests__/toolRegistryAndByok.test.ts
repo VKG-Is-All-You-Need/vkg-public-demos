@@ -18,7 +18,7 @@ import { resolveWikiCitations } from '../engine/cityWiki';
 import { cityPrompt, toolMessage } from '../engine/modelContext';
 import { createCityEngine, type CityEngine } from '../engine/cityEngine';
 import { renderWikiDossierHtml } from '../city/wikiView';
-import { CopilotSession } from '../city/copilotSession';
+import { answerData, CopilotSession } from '../city/copilotSession';
 import { renderCityPage } from '../appTemplate';
 import { runBuiltin, prompts } from '../engine/builtinAssistant';
 import { formatByokError } from '../i18n/domain';
@@ -26,6 +26,8 @@ import type { SceneCommand } from '../engine/exploration';
 import { invokeCityTool, type ToolInvocationResult, toOpenAiTools } from '../engine/toolRegistry';
 import { setLang } from '../i18n/runtime';
 import { ALL_SOURCES, type SourceId } from '../lib/city/sources';
+import { peopleInside, personAt, itinerary } from '../lib/city/mobility';
+import { CITY_SEMANTIC_BUNDLES } from '../engine/semanticBundles';
 import { at } from '../lib/city/time';
 
 function installMemoryStorage(): { local: Map<string, string>; session: Map<string, string> } {
@@ -70,6 +72,288 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
     clearByokApiKey();
     vi.restoreAllMocks();
   });
+
+  it('exports flat, closed schemas with typed arrays and versioned tools', () => {
+    for (const v of ['v1.0', 'v1.1'] as const) {
+      const wire = toOpenAiTools(v);
+      expect(wire).toHaveLength(CITY_SEMANTIC_BUNDLES[v].allowedToolIds.length);
+      expect(wire.map((t) => t.function.name)).toEqual(
+        expect.arrayContaining(['get_building_occupancy', 'locate_person', 'trace_company_people_days']),
+      );
+      for (const { function: fn } of wire) {
+        expect(fn.name).toMatch(/^[\w-]{1,64}$/);
+        const schema = fn.parameters;
+        expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
+        for (const k of schema.required) expect(Object.hasOwn(schema.properties, k)).toBe(true);
+        for (const field of Object.values(schema.properties) as {
+          type: string;
+          items?: { type: string };
+          enum?: string[];
+        }[]) {
+          expect(['string', 'number', 'integer', 'array', 'boolean']).toContain(field.type);
+          if (field.type === 'array') expect(['string', 'integer']).toContain(field.items?.type);
+          if (field.enum) {
+            expect(new Set(field.enum).size).toBe(field.enum.length);
+            expect(field.enum.every((v) => typeof v === 'string' && !!v.trim())).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('hydrates the current and explicitly requested days and agrees with Friday visits, Wiki and simulation', async () => {
+    const opts = { simTime: at(4, 14, 56), sources: fullSources, detail: true };
+    const ctx = engine.createToolContext(opts);
+    const sql = await invokeCityTool(
+      'query_city_sql',
+      { sql: 'SELECT count(*) AS n FROM mobility.visits WHERE day_idx=3' },
+      ctx,
+    );
+    expect(Number((sql.data.rows as { n: number }[])[0].n)).toBeGreaterThan(0);
+    expect((await ctx.pg.query('SELECT 1 FROM mobility.visits WHERE day_idx=4 LIMIT 1')).rows).toHaveLength(
+      1,
+    );
+    const commands: SceneCommand[] = [];
+    ctx.scene = (c) => commands.push(c);
+    for (const q of [
+      '哪个建筑现在人最多',
+      '现在哪栋楼人最多',
+      'Which building has the most people right now?',
+    ]) {
+      const ranking = (await runBuiltin(q, ctx)) as ToolInvocationResult;
+      expect(ranking.toolId).toBe('get_building_occupancy');
+      const top = (
+        ranking.data.ranking as { building_id: number; occupancy: number; entity_id: string }[]
+      )[0];
+      expect(top.occupancy).toBeGreaterThan(0);
+      expect(peopleInside(top.building_id, opts.simTime)).toHaveLength(top.occupancy);
+      expect(commands.at(-1)).toMatchObject({
+        type: 'map',
+        focus: { items: expect.arrayContaining([expect.objectContaining({ key: top.entity_id })]) },
+      });
+      const wiki = await engine.getEntityWiki(top.entity_id, opts);
+      expect(wiki.facts.find((f) => f.labelEn === 'Inside now')?.valueEn).toBe(String(top.occupancy));
+    }
+    for (const q of ['现在在公司的有那些人', '现在在公司的有哪些人', 'Who is at work right now?']) {
+      const roster = (await runBuiltin(q, ctx)) as ToolInvocationResult;
+      expect(roster.toolId).toBe('get_building_occupancy');
+      expect(roster.rows?.find((r) => r.key === 'person:R004')?.value).toMatch(/^\d\d:\d\d$/);
+      expect(roster.rows?.find((r) => r.key === 'company:starlight')?.group?.key).toBe('building:16');
+      expect(roster.rows?.every((r) => !!r.key && !/[一-鿿]/.test(r.en))).toBe(true);
+    }
+    for (const [q, id] of [
+      ['林晓现在在哪', 'P01'],
+      ['吴航现在在哪里', 'R004'],
+      ['Where is Lin Xiao right now?', 'P01'],
+    ]) {
+      const where = (await runBuiltin(q, ctx)) as ToolInvocationResult;
+      expect(where.data).toMatchObject({ person: 'person:' + id, building: 'building:16', mode: 'work' });
+      const trace = await invokeCityTool('trace_person_day', { person_query: id }, ctx);
+      expect(where.data.position).toMatchObject({
+        x: (trace.data.position as { x: number }).x,
+        y: (trace.data.position as { y: number }).y,
+      });
+      expect(where.summaryEn).not.toMatch(/[一-鿿]/);
+      const leg = itinerary(id, 4).find((l) => l.mode === (id === 'P01' ? 'walk' : 'drive'))!;
+      const simTime = (leg.start + leg.end) / 2;
+      const moving = await invokeCityTool('locate_person', { person: id, simTime }, ctx);
+      const state = personAt(id, simTime)!;
+      expect(moving.data).toMatchObject({
+        mode: leg.mode,
+        position: { x: state.x, y: state.y },
+        destination: 'building:16',
+      });
+      if (leg.vehicle) expect(moving.data.vehicle).toBe('vehicle:' + leg.vehicle);
+      ctx.simTime = opts.simTime;
+    }
+    ctx.detail = false;
+    await expect(invokeCityTool('locate_person', { person: 'P01' }, ctx)).rejects.toThrow(/Privacy/);
+    for (const scope of ['all', 'workplaces'])
+      expect(JSON.stringify(await invokeCityTool('get_building_occupancy', { scope }, ctx))).not.toContain(
+        'person:',
+      );
+  }, 30000);
+
+  it('plots all 39 Starlight employees together in one invocation, including a follow-up', async () => {
+    const ctx = engine.createToolContext({ simTime: at(0, 8, 30), sources: fullSources, detail: true });
+    const commands: SceneCommand[] = [];
+    ctx.scene = (c) => commands.push(c);
+    const calls = vi.fn();
+    ctx.onResult = calls;
+    for (const q of [
+      '标出星河科技所有人的行程',
+      'plot everyone in Starlight Tech',
+      '能不能标出这个公司所有人的行程',
+    ]) {
+      calls.mockClear();
+      const all = (await runBuiltin(q, ctx, 'company:starlight')) as ToolInvocationResult;
+      expect(calls).toHaveBeenCalledTimes(1);
+      expect(all.toolId).toBe('trace_company_people_days');
+      expect(all.rows).toHaveLength(39);
+      expect(new Set(all.rows?.map((r) => r.color)).size).toBe(39);
+      expect(all.summaryEn).not.toMatch(/[一-鿿]/);
+      expect(commands.at(-1)).toMatchObject({
+        type: 'map',
+        focus: { people: expect.arrayContaining([expect.objectContaining({ key: 'person:R004' })]) },
+      });
+    }
+    ctx.detail = false;
+    await expect(runBuiltin('plot everyone in Starlight Tech', ctx)).rejects.toThrow(/Privacy/);
+  });
+
+  it('keeps ten parallel replies and reasoning paired, then recovers from a sanitized 400 with clean history', async () => {
+    installMemoryStorage();
+    const ctx = engine.createToolContext({ simTime: at(0, 8, 30), sources: fullSources, detail: true });
+    const session = new CopilotSession();
+    const config = { baseUrl: 'https://example.org/v1', model: 'mock' };
+    session.configure(config, 'exact-credential');
+    for (let i = 0; i < 10; i++) session.start('q' + i, undefined, 'en').turn.reply = 'a' + i;
+    const calls = Array.from({ length: 10 }, (_, i) => ({
+      id: 'id-' + i,
+      type: 'function',
+      function: {
+        name: i === 9 ? 'unknown' : 'query_city_sql',
+        arguments: '{"sql":"SELECT id FROM gis.buildings"}',
+      },
+    }));
+    const requests: { messages: { role: string; content: string; tool_call_id?: string }[] }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) => {
+        requests.push(JSON.parse(init.body));
+        if (requests.length === 1)
+          return Response.json({
+            choices: [{ message: { content: null, reasoning_content: 'think', tool_calls: calls } }],
+          });
+        if (requests.length === 2)
+          return Response.json(
+            {
+              error: {
+                message:
+                  'reasoning_content required. exact-credential sk-secret-987 token=secret-value Bearer private ' +
+                  'x '.repeat(100),
+              },
+            },
+            { status: 400 },
+          );
+        return Response.json({ choices: [{ message: { content: 'OK', tool_calls: [] } }] });
+      }),
+    );
+    const first = session.start('failed', undefined, 'en');
+    const error = await first.run(ctx);
+    if (!('ok' in error)) throw Error();
+    const messages = requests[1].messages;
+    expect(messages.at(-11)).toMatchObject({
+      role: 'assistant',
+      reasoning_content: 'think',
+      tool_calls: calls,
+    });
+    expect(messages.slice(-10).map((m) => m.tool_call_id)).toEqual(calls.map((c) => c.id));
+    expect(
+      messages.slice(-10).every((m) => m.role === 'tool' && m.content.length > 0 && m.content.length <= 2400),
+    ).toBe(true);
+    first.turn.error = error.errorMessage;
+    expect(error.errorMessage).not.toMatch(/credential|secret|private/);
+    expect(error.errorMessage!.length).toBeLessThanOrEqual(169);
+    expect(formatByokError(error.errorMessage!, 'zh')).toContain('HTTP 400（reasoning_content required');
+    expect(session.statusFor(first.turn)).toMatchObject({ connection: null, failure: error.errorMessage });
+    const next = session.start('retry', undefined, 'en');
+    expect(await next.run(ctx)).toMatchObject({ ok: true, replyText: 'OK' });
+    expect(session.statusFor(next.turn)).toEqual({ connection: 'connected', failure: '' });
+    expect(requests[2].messages.slice(1).map((m) => m.content)).toEqual([
+      ...Array.from({ length: 6 }, (_, i) => ['q' + (i + 4), 'a' + (i + 4)]).flat(),
+      'retry',
+    ]);
+    expect(JSON.stringify(requests[2].messages.slice(1))).not.toMatch(/tool|think|failed/);
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps exploratory schema and SQL in evidence while exposing a linked workplace list', async () => {
+    const session = new CopilotSession();
+    const ctx = engine.createToolContext({ simTime: at(4, 14, 56), sources: fullSources, detail: true });
+    session.configure({ baseUrl: 'https://example.org/v1', model: 'mock' }, 'fake');
+    const { turn, run } = session.start('Who is at work right now?', undefined, 'en');
+    ctx.onResult = (r) => turn.results.push(r);
+    const calls = ['describe_city_ontology_and_schema', 'query_city_sql', 'get_building_occupancy'].map(
+      (name, i) => ({
+        id: String(i),
+        function: {
+          name,
+          arguments: JSON.stringify(
+            [{}, { sql: 'SELECT id FROM gis.buildings' }, { scope: 'workplaces' }][i],
+          ),
+        },
+      }),
+    );
+    const reply = '[[person:P01]] is at [[company:starlight]] in Central Tower.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) =>
+        Response.json({
+          choices: [
+            {
+              message:
+                JSON.parse(init.body).messages.at(-1).role === 'user'
+                  ? { tool_calls: calls }
+                  : { content: reply },
+            },
+          ],
+        }),
+      ),
+    );
+    expect(await run(ctx)).toMatchObject({ ok: true, replyText: reply });
+    expect(turn.results).toHaveLength(3);
+    const { visible, rows } = answerData(turn);
+    expect(rows).toBeUndefined();
+    expect(visible?.toolId).toBe('get_building_occupancy');
+    expect(visible?.rows?.every((r) => !!r.key)).toBe(true);
+    expect(answerData({ ...turn, results: turn.results.slice(0, 2) }).visible).toBeUndefined();
+    expect(answerData({ ...turn, question: 'SELECT id FROM gis.buildings' }).rows).toHaveLength(6);
+    const refs = await resolveWikiCitations(
+      ctx.pg,
+      ctx.activeVersion,
+      true,
+      ['person:P01', 'company:starlight'],
+      reply,
+    );
+    expect(refs.get('central tower')?.key).toBe('building:16');
+    vi.unstubAllGlobals();
+  });
+
+  it.each([1, 2])(
+    'uses a final tools-disabled synthesis for a cap or empty reply (%i rounds)',
+    async (maxRounds) => {
+      const ctx = engine.createToolContext({ simTime: at(4, 14, 56), sources: fullSources, detail: true });
+      const fetch = vi.fn(async (_url, init) => {
+        const body = JSON.parse(init.body);
+        const message = !body.tools
+          ? { content: 'See [[building:15]].' }
+          : body.messages.at(-1).role === 'tool'
+            ? { content: '' }
+            : {
+                tool_calls: [
+                  { id: 'schema', function: { name: 'describe_city_ontology_and_schema', arguments: '{}' } },
+                ],
+              };
+        return Response.json({ choices: [{ message }] });
+      });
+      vi.stubGlobal('fetch', fetch);
+      const res = await runByokAgentTurn({
+        prompt: 'Which building?',
+        config: { baseUrl: 'https://example.org/v1', model: 'mock' },
+        apiKey: 'fake',
+        ctx,
+        maxRounds,
+      });
+      expect(res.replyText).toBe('See [[building:15]].');
+      expect(fetch).toHaveBeenCalledTimes(maxRounds + 1);
+      const last = JSON.parse(fetch.mock.calls.at(-1)![1].body);
+      expect(last.tools).toBeUndefined();
+      expect(last.messages[0].content).toContain('Answer the original question');
+      expect(last.messages.at(-1).role).toBe('tool');
+      vi.unstubAllGlobals();
+    },
+  );
 
   it('rejects unknown tools, unknown/invalid arguments, and version-gated v1.1 tools while on v1.0', async () => {
     const rush = at(0, 18, 15);
@@ -330,7 +614,9 @@ describe('Unified Ontology Tool Registry & BYOK security gates', () => {
       expect(prompt).toContain(lang==='zh'?'市立医院':'City Hospital');
       expect(prompt).toContain(lang==='zh'?'梧桐路急救通道':'Hospital Lifeline Rd');
       expect(prompt).toContain('[[entity_id]]');
-      expect(prompt).not.toMatch(/152100|simTime|stateRevision|PII|state_rev/i);
+      expect(prompt).not.toMatch(/stateRevision|PII|state_rev/i);
+      expect(prompt).toContain('"dayIdx":1,"simTime":152100');
+      expect(prompt).toContain('get_building_occupancy');
       const tool = await invokeCityTool('estimateFloodImpact',{pumpId:'PUMP-01'},ctx);
       const msg = JSON.parse(await toolMessage(ctx,tool,lang));
       expect(msg.data.targetRoadId).toEqual({entity_id:'edge:14',name:lang==='zh'?'梧桐路急救通道':'Hospital Lifeline Rd'});
