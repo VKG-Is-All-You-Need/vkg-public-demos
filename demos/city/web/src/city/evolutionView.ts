@@ -37,20 +37,6 @@ function button(text: string, action: () => void, cls = '') {
   b.onclick = action;
   return b;
 }
-// A factual delta for the rail: how far outside the city's systems each step reaches.
-export function chip(id: PackId) {
-  const p = packs[id],
-    sources = p.addedSources.length,
-    classes = p.addedClasses.length,
-    rules = p.modifiedRules.length;
-  const zh = (sources ? `+${sources} 源` : '0 新源') + ' · ' + (rules ? `${rules} 项规则` : `+${classes} 类`);
-  const en =
-    (sources ? `+${sources} source` : 'No new source') +
-    ' · ' +
-    (rules ? `${rules} rules` : `+${classes} ${classes === 1 ? 'class' : 'classes'}`);
-  return tr(zh, en);
-}
-
 // Lines the pack adds to the composed ontology, mapping and shapes, plus the
 // SQL it runs. Generated from the same strings the engine executes.
 export function bundleDelta(id: PackId, active: readonly PackId[]) {
@@ -61,7 +47,8 @@ export function bundleDelta(id: PackId, active: readonly PackId[]) {
   const statements = (text: string) => {
     const out: string[] = [];
     for (const line of text.split('\n')) {
-      if (!line.trim() || line.startsWith('@prefix') || line.trim().startsWith('#') || line.includes('"@zh')) continue;
+      if (!line.trim() || line.startsWith('@prefix') || line.trim().startsWith('#') || line.includes('"@zh'))
+        continue;
       if (/^\s/.test(line) && out.length) out[out.length - 1] += '\n' + line;
       else out.push(line);
     }
@@ -69,14 +56,23 @@ export function bundleDelta(id: PackId, active: readonly PackId[]) {
   };
   // The v1.1 files restate the whole model; keep only the flood terms the gauge adds.
   const relevant = (text: string) =>
-    id !== HYDRO || /Flood|WaterDepth|monitorsRoad|linkedPump|sensorStatus|madeBySensor/.test(text.split('\n')[0]);
+    id !== HYDRO ||
+    /Flood|WaterDepth|monitorsRoad|linkedPump|sensorStatus|madeBySensor/.test(text.split('\n')[0]);
   const added = (a: string, b: string) => {
     const seen = new Set(statements(a).map((x) => x.replace(/\s+/g, ' ')));
     return statements(b)
-      .filter((x) => !seen.has(x.replace(/\s+/g, ' ')) && relevant(x) && !x.startsWith('<https://vkg.city/ontology/'))
+      .filter(
+        (x) =>
+          !seen.has(x.replace(/\s+/g, ' ')) && relevant(x) && !x.startsWith('<https://vkg.city/ontology/'),
+      )
       .join('\n');
   };
-  const sql = { [TIDAL]: hotspotSql, [ER]: capacityViewSql, [HYDRO]: CITY_V11_HYDRO_EXT_DDL_SQL, [RED]: alertSql }[id];
+  const sql = {
+    [TIDAL]: hotspotSql,
+    [ER]: capacityViewSql,
+    [HYDRO]: CITY_V11_HYDRO_EXT_DDL_SQL,
+    [RED]: alertSql,
+  }[id];
   return [
     ['OWL', added(before.ontologyTurtle, after.ontologyTurtle)],
     ['R2RML', added(before.mappingTurtle, after.mappingTurtle)],
@@ -89,9 +85,9 @@ function mappingTable(id: PackId, lang: 'zh' | 'en', active: readonly PackId[]) 
   const section = el('section', undefined, 'ev-map');
   const head = el('div', undefined, 'ev-map-row ev-map-head');
   head.append(
-    el('span', tr('原始字段', 'Source field')),
-    el('span', tr('映射', 'Mapping')),
-    el('span', tr('本体', 'Ontology')),
+    el('span', tr('底层源表 / 接口字段', 'Source Table / Feed Field')),
+    el('span', tr('R2RML 虚拟映射与对齐逻辑', 'R2RML Virtual Mapping & Alignment')),
+    el('span', tr('目标本体定义', 'Target Ontology Term')),
   );
   section.append(head);
   for (const row of packs[id].mapping) {
@@ -102,16 +98,21 @@ function mappingTable(id: PackId, lang: 'zh' | 'en', active: readonly PackId[]) 
     section.append(line);
   }
   const details = el('details', undefined, 'ev-source');
-  details.append(el('summary', tr('R2RML、SQL 与 SHACL', 'R2RML, SQL and SHACL')));
-  details.addEventListener(
-    'toggle',
-    () => {
-      if (!details.open || details.querySelector('pre')) return;
-      for (const [label, text] of bundleDelta(id, active)) {
-        details.append(el('small', label), el('pre', text));
-      }
-    },
+  details.append(
+    el(
+      'summary',
+      tr(
+        '查看增量 OWL / R2RML / SQL / SHACL 规范定义',
+        'View incremental OWL, R2RML, SQL & SHACL definitions',
+      ),
+    ),
   );
+  details.addEventListener('toggle', () => {
+    if (!details.open || details.querySelector('pre')) return;
+    for (const [label, text] of bundleDelta(id, active)) {
+      details.append(el('small', label), el('pre', text));
+    }
+  });
   section.append(details);
   return section;
 }
@@ -204,7 +205,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       item.dataset.pack = p.code;
       item.setAttribute('aria-pressed', String(selected === id));
       const text = el('span');
-      text.append(el('strong', copy.title), el('small', chip(id)));
+      text.append(el('strong', copy.title), el('small', copy.subtitle));
       item.append(el('b', String(stepOf(id))), text);
       const row = el('div', undefined, 'pack-row');
       row.append(item);
@@ -266,13 +267,13 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     const sidebar = el('aside');
     const heading = el('header');
     heading.append(
-      el('h2', tr('动态演进', 'Live evolution')),
-      el('small', tr(`已启用 ${active.length} / 4`, `${active.length} of 4 enabled`)),
+      el('h2', tr('运行期本体演进', 'Runtime Ontology Evolution')),
+      el('small', tr(`已启用 ${active.length} / 4`, `${active.length} of 4 active`)),
     );
     sidebar.append(heading, menu(false));
     if (active.length) {
       const reset = button(
-        tr('恢复到 v1.0', 'Reset to v1.0'),
+        tr('重置为基线版本 (v1.0)', 'Reset to v1.0 baseline'),
         () => void toggleApplyPack(),
         'ev-reset',
       );
@@ -283,14 +284,20 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     const intro = el('article');
     const actions = el('div', undefined, 'ev-actions');
     const apply = button(
-      busy ? tr('处理中…', 'Working…') : live ? tr('停用', 'Disable') : tr('启用这项', 'Enable'),
+      busy
+        ? tr('处理中…', 'Working…')
+        : live
+          ? tr('停用并回退', 'Unload & revert')
+          : tr('加载演进模块', 'Load module'),
       () => void toggleApplyPack(selected),
       live ? 'ev-unload' : 'ev-primary',
     );
     apply.dataset.applyPack = p.code;
     apply.disabled = busy || !db;
     const verify = button(
-      tr('查看现场效果', 'See it live'),
+      selected === RED
+        ? tr('验证 18 秒配时', 'Validate 18 s green')
+        : tr('在三维运行态中查看', 'Inspect in 3D runtime'),
       () => void verifyLiveEffect(),
       live ? 'ev-primary' : '',
     );
@@ -298,17 +305,31 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     verify.disabled = busy || !db || (!live && selected !== RED);
     const title = el('header');
     const names = el('div');
-    names.append(el('small', stepOf(selected) + '  /  ' + copy.title), el('h1', copy.question));
-    apply.title = copy.triggerSummary;
+    names.append(el('small', copy.eyebrow), el('h1', copy.headline));
     actions.append(apply, verify);
     title.append(names, actions);
-    const objection = el('p', undefined, 'ev-objection');
-    objection.append(el('strong', copy.objection), ' ' + copy.answer);
-    intro.append(
-      title,
-      el('p', copy.businessBackground + (lang === 'en' ? ' ' : '') + copy.whatChanged),
-      objection,
-    );
+    const spec = el('div', undefined, 'ev-spec');
+    const governance = selected === RED;
+    const sections = [
+      [
+        governance
+          ? tr('业务场景与规则演进诉求', 'Operational Context & Policy Requirements')
+          : tr('业务场景与既有模型局限', 'Operational Context & Baseline Limitation'),
+        copy.businessBackground,
+      ],
+      [
+        governance
+          ? tr('本体建模与统一治理设计', 'Ontology Modeling & Policy Governance')
+          : tr('本体建模与虚拟映射设计', 'Ontology Modeling & Virtual Mapping Design'),
+        copy.whatChanged,
+      ],
+    ];
+    for (const [caption, content] of sections) {
+      const column = el('section');
+      column.append(el('h3', caption), el('p', content));
+      spec.append(column);
+    }
+    intro.append(title, spec);
     if (error)
       intro.append(
         el(
@@ -322,7 +343,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       );
     const strip = el('div', undefined, 'ev-strip');
     const metrics: [string, number][] = [
-      [tr('旧库改表', 'Existing tables changed'), 0],
+      [tr('既有表结构变更', 'Existing tables changed'), 0],
       [tr('数据源', 'Sources'), p.addedSources.length],
       [tr('本体类', 'Classes'), p.addedClasses.length],
       [tr('跨源关系', 'Cross-source links'), p.addedEdges.length],
@@ -342,10 +363,10 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       el(
         'strong',
         unload
-          ? tr('停用预览', 'Disable preview')
+          ? tr('回退差异', 'Unload delta')
           : live
-            ? tr('当前变更', 'Active changes')
-            : tr('变更预览', 'Preview changes'),
+            ? tr('当前结构增量', 'Applied schema delta')
+            : tr('结构增量预览', 'Preview schema delta'),
       ),
     );
     const legend = el('div', undefined, 'ev-legend');
@@ -359,7 +380,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     if (live)
       bar.append(
         button(
-          unload ? tr('查看当前变更', 'Active changes') : tr('预览停用', 'Preview disable'),
+          unload ? tr('当前结构增量', 'Applied schema delta') : tr('预览回退差异', 'Preview unload delta'),
           () => {
             unload = !unload;
             render();
@@ -391,7 +412,11 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
         revision
           ? `${tr('修订', 'Revision')} ${revision} · ${
               active.length
-                ? tr('已启用 ', 'Enabled ') + storyOrder.filter((x) => active.includes(x)).map(stepOf).join(' + ')
+                ? tr('已启用 ', 'Enabled ') +
+                  storyOrder
+                    .filter((x) => active.includes(x))
+                    .map(stepOf)
+                    .join(' + ')
                 : 'v1.0'
             }`
           : tr('城市数据载入中…', 'Loading city data…'),
@@ -413,8 +438,8 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
         );
         test.append(tile);
       });
-      test.append(button(tr('打开动作试算 ↗', 'Try a change ↗'), commands.sandbox, 'ev-link'));
-      body.append(test);
+      test.append(button(tr('打开事务沙箱 ↗', 'Open sandbox ↗'), commands.sandbox, 'ev-link'));
+      strip.before(test);
     }
     body.append(bottom);
     view.replaceChildren(sidebar, body);

@@ -659,7 +659,7 @@ async function congestion(s: Snapshot): Promise<Status> {
     mitigated && bypass ? text('急救绿色通道已启用。', 'Ambulance priority is active.') : undefined,
     confirmed && flow && phase
       ? text(
-          `星河科技在 ${window} 集中离场 ${flow.exits} 次。医院路口南北绿灯仅 ${phase.green} 秒，车流排队堵住了医院西路段这条唯一急救通道。`,
+          `星河科技在 ${window} 记录到 ${flow.exits} 次离场。医院路口南北向每周期放行 ${phase.green} 秒，未能消散的排队车辆阻碍了医院西侧唯一急救通道的通行。`,
           `Starlight logged ${flow.exits} exits during ${window}. The ${phase.green}-second green could not clear the queue at West Access, the only ER route.`,
         )
       : combine([phase && signal.explanation, q && wait.explanation]),
@@ -819,14 +819,14 @@ async function flooding(s: Snapshot): Promise<Status> {
     depth && water.explanation,
     !direct &&
       text(
-        'v1.0 没有水位计，只能间接推演。演进至 v1.1 可接入 FS-01 直测。',
+        '当前诊断依据道路模型估算水深。接入 v1.1 水位计后，可与 FS-01 的同期实测值比对。',
         'v1.0 relies on a road model. v1.1 adds direct readings from FS-01.',
       ),
     direct &&
       depth &&
       !s.disconnected.size &&
       (confirmed || drained) &&
-      text('v1.1 传感器直读使置信度升至高。', 'Direct sensing in v1.1 raises confidence to high.'),
+      text('结合 FS-01 的实测水深，本次诊断的置信度为高。', 'The FS-01 reading supports a high-confidence diagnosis.'),
     !confirmed &&
       !drained &&
       !s.disconnected.size &&
@@ -964,7 +964,7 @@ async function sensor(s: Snapshot): Promise<Status> {
     trees && text(`附近有 ${trees.n} 棵行道树遮荫。`, `${trees.n} nearby street trees provide shade.`),
     drift
       ? text(
-          '邻站未同步变化，判断为 E05 单点硬件漂移，建议检修。',
+          '邻近测点未出现同幅度升温，证据指向 E05 单点硬件漂移，建议现场复核。',
           'The spike is isolated to E05, suggesting hardware drift. Inspect the sensor.',
         )
       : regional
@@ -1089,7 +1089,7 @@ async function footfall(s: Snapshot): Promise<Status> {
     arrivals && text(`入园 ${arrivals.n} 次`, `${arrivals.n} check-in${arrivals.n === 1 ? '' : 's'}`),
     arrivals &&
       text(
-        `${half} 有 ${arrivals.n} 次入园打卡${nearby ? '，距门店约 ' + distance.meters + ' 米' : ''}，${commuters ? '上班途中可能有人顺路买咖啡' : '尚不能归因于早高峰通勤'}。`,
+        `${half} 有 ${arrivals.n} 次入园打卡${nearby ? '，距门店约 ' + distance.meters + ' 米' : ''}，${commuters ? '通勤客流可能带动门店客流增长' : '尚不能归因于早高峰通勤'}。`,
         `Starlight recorded ${arrivals.n} check-in${arrivals.n === 1 ? '' : 's'} during ${half}${nearby ? ', just ' + distance.meters + ' m from the café' : ''}.`,
       ),
   );
@@ -1170,7 +1170,7 @@ async function footfall(s: Snapshot): Promise<Status> {
       ),
     confirmed
       ? text(
-          `天气${weather.condition_zh}，气温 ${weather.temperature} °C，附近星河科技有 ${arrivals.n} 次入园打卡。收银记录印证了真实早高峰，通勤可能带动了咖啡需求。`,
+          `天气${weather.condition_zh}，气温 ${weather.temperature} °C，附近星河科技有 ${arrivals.n} 次入园打卡。收银与客流记录相互印证，支持真实早高峰的判断，企业入园记录提示客流增长可能与通勤有关。`,
           `Receipts support a genuine morning rush. It was ${weather.condition_en.toLowerCase()} at ${weather.temperature} °C, and ${arrivals.n} nearby office check-in${arrivals.n === 1 ? ' suggests' : 's suggest'} a possible commuter link.`,
         )
       : supported

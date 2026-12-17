@@ -144,7 +144,7 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
       jump.textContent = diagnosis
         ? back
           ? tr('查看根因对比 ↑', 'See comparison ↑')
-          : tr('找到门禁开关 ↓', 'Find access switch ↓')
+          : tr('查看门禁数据源 ↓', 'View access source ↓')
         : back
           ? tr('查看城市 ↑', 'See city ↑')
           : tr('查看查询 ↓', 'See queries ↓');

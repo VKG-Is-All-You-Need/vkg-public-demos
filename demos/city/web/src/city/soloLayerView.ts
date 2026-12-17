@@ -139,7 +139,7 @@ export async function renderSources(ctx: InspectorContext) {
   const active = sources.filter((s) => ctx.sources.has(s.toggle)).length;
   const involved = ctx.participating.map((id) => sourceCatalog[id].name).join(tr('、', ', '));
   return `<div class="sl-title"><h2>${active}/${sources.length} ${tr('异构数据源已接入', 'sources connected')}</h2>
-    <span>${tr('浏览器本地 PGlite · 可离线运行', 'Local PGlite · Works offline')}</span></div>
+    <span>${tr('浏览器本地 PGlite · 按业务域划分数据库模式', 'Local PGlite · Separate schemas by domain')}</span></div>
     <p class="sl-scope">${esc(ctx.caseName ?? tr('当前查询涉及', 'Active query'))} · ${esc(involved)}</p>
     <div class="sl-sources">${sources
       .map((s) => {
@@ -232,7 +232,7 @@ export function renderMappings(ctx: InspectorContext, data: BuilderData) {
     <span>${esc(p.queriedSchemas.join(' · '))} · ${p.semanticVersion} · ${p.sqlDurationMs} ms</span></header>
     <pre>${sql}</pre><footer><span>${p.params.map((value, i) => '$' + (i + 1) + ' = ' + esc(String(value))).join(' · ')}</span> ${tr('读取', 'Read')} ${p.rowCount} ${tr('行', 'rows')}</footer></div>
     <p class="sl-note">${esc(tr(p.computationNoteZh, p.computationNoteEn))}</p>
-    <div class="sl-rows"><header><b>${tr('物理源表或流', 'Physical source')}</b><b>${tr('映射规则', 'Mapping rule')}</b><b>${tr('目标本体类', 'Target class')}</b></header>
+    <div class="sl-rows"><header><b>${tr('底层源表或数据流', 'Physical source')}</b><b>${tr('虚拟映射规则', 'Mapping rule')}</b><b>${tr('目标本体类', 'Target class')}</b></header>
     ${mappingRows(ctx, data)
       .map(
         (r) => `<div class="${r.active ? 'sl-used' : ''}"><code>${r.table}</code><span>${r.map}</span>
@@ -250,7 +250,7 @@ export async function renderActions(ctx: InspectorContext) {
       .filter((r) => r.status === 'rolled_back')
       .map((r) => (r.requestPayload as { auditId: string }).auditId),
   );
-  return `<div class="sl-title"><h2>${tr('动作能力与约束', 'Actions and constraints')}</h2><span>SHACL · ${version}</span></div>
+  return `<div class="sl-title"><h2>${tr('动作类型与前置约束', 'Action types and preconditions')}</h2><span>SHACL · ${version}</span></div>
    <div class="sl-actions">${CITY_PLAYBOOKS.map((book) => {
      const [zh, en, baseTarget, shape, tool] = actions[book.id];
      const target = book.id === 'stormwater_pump' && version === 'v1.1' ? 'flood_sensor:FS-01' : baseTarget;
@@ -264,12 +264,12 @@ export async function renderActions(ctx: InspectorContext) {
      );
      return `<article class="${book.isNegativeGuardrailDemo ? 'sl-stop' : ''}"><header><strong>${tr(zh, en)}</strong><i>${book.isNegativeGuardrailDemo ? tr('拦截校验', 'Guardrail') : applied ? tr('已应用', 'Applied') : tr('待命', 'Ready')}</i></header>
        <p>${tr(...constraints[book.id])}</p><code>${shape}</code><footer><button data-entity-wiki="${target}">${target} ↗</button>
-       <button data-rehearse="${book.id}">${tr('前往演练', 'Open in Agent')} →</button></footer></article>`;
+       <button data-rehearse="${book.id}">${tr('查看预案', 'Open in Agent')} →</button></footer></article>`;
    }).join('')}</div>
    <div class="sl-tools"><span><strong>${esc(ctx.model)}</strong> · ${toOpenAiTools(version).length} ${tr('个模型工具', 'model tools')} · ${engine.listTools().length} ${tr('个本体工具', 'ontology tools')}</span>
     <button data-assist>${tr('打开城市助手', 'Open Copilot')} ↗</button></div>
    <div class="sl-title"><h2>PROV-O · ${tr('操作审计', 'Audit trail')} (${verification.length})</h2>
-    <span class="${verification.valid ? 'sl-valid' : 'sl-stop'}">SHA-256 · ${verification.valid ? tr('防篡改链通过', 'Chain verified') : tr('校验失败', 'Check failed')}</span></div>
+    <span class="${verification.valid ? 'sl-valid' : 'sl-stop'}">SHA-256 · ${verification.valid ? tr('审计链完整性校验通过', 'Chain verified') : tr('校验失败', 'Check failed')}</span></div>
     ${
       records.length
         ? records
@@ -280,7 +280,7 @@ export async function renderActions(ctx: InspectorContext) {
       <b>${esc(formatProvActionLabel(r.actionType, currentLang()))}</b><i data-status="${r.status}">${esc(formatProvStatusBadge(r.status, currentLang()))}</i><code>action:${esc(r.id)} ↗</code></button>`,
             )
             .join('')
-        : `<button class="sl-empty" data-rehearse="hospital_signal_opt">${tr('暂无操作记录，前往演练', 'No operations yet. Open an exercise')} →</button>`
+        : `<button class="sl-empty" data-rehearse="hospital_signal_opt">${tr('暂无审计记录，查看调度预案', 'No operations yet. Open a playbook to review its actions.')} →</button>`
     }`;
 }
 
@@ -373,7 +373,7 @@ export function createInspector(el: HTMLElement, host: Host, signal: AbortSignal
       }
       if (layer === 3)
         html = `<div class="sl-title"><nav><button data-scope="query" aria-pressed="${!full}">${tr('当前查询子图', 'Active query')}</button>
-        <button data-scope="all" aria-pressed="${full}">${tr('全量动态本体', 'Full ontology')}</button></nav>
+        <button data-scope="all" aria-pressed="${full}">${tr('完整本体关系图', 'Full ontology')}</button></nav>
         <span>${engine.getActiveVersion()}${engine.getActiveVersion() === 'v1.1' ? ' · FS-01' : ''}</span></div>${content}`;
     }
     if (signal.aborted || seq !== ticket) return;

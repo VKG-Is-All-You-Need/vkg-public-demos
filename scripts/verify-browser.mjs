@@ -1801,7 +1801,7 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
   const checkCopy = async (lang) => {
     const text = await page.locator('#concept-design').innerText();
     check(
-      !/从传统\s*VKG|OBDA|语义投影|研究抽象|谓词|回滚事务内预检|ΔS|t=\d+|(?:node|edge|building):\d+|prov:Activity|audit\.prov_operations|ABox|TBox|ActionType|ObjectType|LinkType|\w+Shape|V⁺|𝒯/.test(
+      !/从传统\s*VKG|语义投影|研究抽象|谓词|回滚事务内预检|ΔS|t=\d+|(?:node|edge|building):\d+|prov:Activity|audit\.prov_operations|ABox|TBox|ActionType|ObjectType|LinkType|\w+Shape|V⁺|𝒯/.test(
         text,
       ),
       'technical copy leaked',
@@ -1936,7 +1936,7 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
       'lazy landing',
     );
     await fit();
-    check((await checkCopy('zh')).includes('基于 VKG 的动态本体'), 'Chinese headline');
+    check((await checkCopy('zh')).includes('基于虚拟知识图谱（VKG）的城市动态本体操作层'), 'Chinese headline');
     await shot('01-hero-vkg-dynamic-1440-zh');
     await page.setViewportSize({ width: 1280, height: 800 });
     await go('concept-semantics');

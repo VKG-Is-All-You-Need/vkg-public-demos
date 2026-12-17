@@ -15,7 +15,7 @@
 }
 .guide-layer .tour {
   pointer-events: auto;
-  width: min(460px, 100% - 24px);
+  width: min(470px, 100% - 24px);
   max-height: min(var(--guide-space, 620px), 100% - 24px);
   overflow: hidden;
   display: flex;
@@ -271,7 +271,8 @@
   min-width: 0;
 }
 .guide-layer .tour-title {
-  font-size: 20px;
+  font-size: 19px;
+  text-wrap: balance;
   line-height: 1.32;
   letter-spacing: -0.025em;
   margin: 0;
@@ -403,14 +404,14 @@
     right: max(30px, calc((100vw - 1560px) / 2 + 16px));
     translate: none;
     bottom: var(--guide-floor, 100px);
-    width: min(460px, 40vw);
+    width: min(470px, 40vw);
   }
   body:has(.guide-layer[data-stop='rca'] .tour:not(.is-dragged, .is-minimized))
     .city
     .city-stage
     .panel-sources:not(.is-minimized, .is-dragged) {
     height: 220px;
-    width: min(460px, 40vw);
+    width: min(470px, 40vw);
     bottom: auto;
     right: 16px;
   }

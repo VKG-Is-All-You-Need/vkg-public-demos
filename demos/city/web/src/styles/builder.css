@@ -223,6 +223,7 @@ body:has(.city[data-view='builder']) .city-topbar-inner {
 .ob-steps {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  overflow-wrap: anywhere;
   gap: 10px;
   margin: 10px 0 12px;
 }
@@ -374,9 +375,8 @@ body:has(.city[data-view='builder']) .city-topbar-inner {
   display: grid;
   grid-template-columns: clamp(188px, 15.6vw, 220px) 0.9fr 1.05fr 1.05fr;
   position: relative;
-  overflow: hidden;
   min-height: 88px;
-  align-items: center;
+  align-items: start;
   padding-block: 10px;
   margin-bottom: 10px;
   font-size: 13px;
@@ -390,6 +390,7 @@ body:has(.city[data-view='builder']) .city-topbar-inner {
 }
 .ob-guide-tools {
   display: grid;
+  align-self: center;
   align-content: center;
   justify-items: center;
   gap: 7px;

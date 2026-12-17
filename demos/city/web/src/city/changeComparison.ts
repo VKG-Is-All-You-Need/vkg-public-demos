@@ -74,8 +74,8 @@ function blocked(proposed: string, actual: string, logged: boolean) {
   const box = card('blocked', tr('方案已拦截', 'Change blocked'));
   const grid = el('div', undefined, 'change-contrast');
   for (const [label, detail] of [
-    [tr('申请改为', 'Proposed'), proposed],
-    [tr('现场不变', 'Unchanged'), actual],
+    [tr('拟议状态', 'Proposed'), proposed],
+    [tr('当前状态', 'Current'), actual],
   ]) {
     const side = el('div');
     side.append(el('b', label), el('span', detail));
@@ -83,7 +83,7 @@ function blocked(proposed: string, actual: string, logged: boolean) {
   }
   if (logged)
     grid.lastElementChild!.append(
-      el('small', tr('已记录拦截原因，业务数据未改动', 'Block logged. No records changed.')),
+      el('small', tr('已记录拦截原因，业务数据未改动', 'Block logged without changing operational data.')),
     );
   box.append(grid);
   return box;
@@ -141,7 +141,7 @@ export function actionComparison(p: Candidate, execution?: ActionExecutionResult
     ? tr('预计变化', 'Expected changes')
     : undo
       ? tr('已撤回，恢复原设置', 'Previous settings restored')
-      : tr('调整前后', 'Applied changes');
+      : tr('提交前后对比', 'Applied changes');
   const revision =
     execution && tr('修订 ', 'Rev ') + `v${execution.stateRevision - 1} → v${execution.stateRevision}`;
   const box = card(execution ? (undo ? 'restored' : 'applied') : 'preview', title, revision);
@@ -248,7 +248,7 @@ export function versionComparison({ before: a, after: b }: VersionChange) {
     el('small', sign + tr(' FS-01 水位读数（MQTT）', ' FS-01 MQTT stream')),
   );
   row(box, tr('动态本体类', 'Ontology classes'), String(a.classes), String(b.classes)).append(
-    el('small', sign + tr(' 水位计、水位读数', ' Gauge and water reading')),
+    el('small', sign + tr(' 水位计、水位读数', ' Gauge and depth observation')),
   );
   row(box, tr('可用工具', 'Available tools'), String(a.tools), String(b.tools)).append(
     el('b', signed(b.tools - a.tools), 'change-delta'),
@@ -292,7 +292,7 @@ export function sourceComparison(base: RcaResult, current: RcaResult) {
         e.branchId === 'exits' ? tr('星河科技离场记录', 'Starlight departures') : e.label[currentLang()],
       ),
   );
-  metric(box, tr('可靠度', 'Confidence'), base.confidence.score, current.confidence.score, '%', 'points');
+  metric(box, tr('置信度', 'Confidence'), base.confidence.score, current.confidence.score, '%', 'points');
   box.append(
     el(
       'div',

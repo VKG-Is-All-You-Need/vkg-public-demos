@@ -29,8 +29,8 @@ function describe(p: ActionProposal, lang: Locale) {
         simulate = tr(`绿灯 ${to} 秒 · 排队 ${a.queue} 辆`, `${to}s green · ${a.queue} cars`);
         metrics.push([tr('路口排队 · 辆', 'Queue · cars'), String(b.queue), String(a.queue), reduction(Number(b.queue), Number(a.queue))]);
       }
-      metrics.push([tr('南北绿灯', 'Green light'), from + 's', to + 's', change(to - from) + 's']);
-      safety = tr('过街时间与急救通道合规', 'Crossing and ER access pass');
+      metrics.push([tr('南北绿灯', 'N–S green'), from + 's', to + 's', change(to - from) + 's']);
+      safety = tr('过街时间与急救通道合规', 'Clearance and access verified');
       decision = tr(`南北绿灯 ${to} 秒`, `North–south green · ${to}s`);
       break;
     }
@@ -46,8 +46,8 @@ function describe(p: ActionProposal, lang: Locale) {
       simulate = tr(`备用走廊 · 到院 ${to} 分钟`, `Bypass · ETA ${to} min`);
       safety = tr('备用通道畅通', 'Detour clear for priority access');
       decision = tr('开启急救绿波', 'Enable ambulance priority');
-      metrics.push([tr('到院时间 · 分钟', 'Arrival · min'), String(from), String(to), reduction(from, to)],
-        [tr('绿波路口', 'Green lights'), String(count(b)), String(count(a)), tr('同步放行', 'In sync')]);
+      metrics.push([tr('到院时间 · 分钟', 'ETA · min'), String(from), String(to), reduction(from, to)],
+        [tr('绿波路口', 'Priority junctions'), String(count(b)), String(count(a)), tr('同步放行', 'In sync')]);
       break;
     }
     case 'pump_active': {
@@ -90,7 +90,7 @@ export function renderScenarioHeader(lang: Locale, book: PlaybookSpec, version: 
     guardrail_block_hospital: 'agent.blockContext',
   } satisfies Record<PlaybookId, CityMessageKey>;
   const copy = book.id === 'emergency_bypass' && simTime !== book.recommendedSimTime
-    ? (lang === 'zh' ? '按诊断时段核对 AMB-01 到院时间与备用绿波通道。' : 'Check AMB-01 arrival time and the bypass for the diagnosed window.')
+    ? (lang === 'zh' ? '按事件发生时点复核 AMB-01 的预计到院耗时及备用绿波走廊的通行条件。' : 'Check the AMB-01 ETA and alternate corridor conditions at the time of the incident.')
     : tCity(lang, context[book.id]);
   return `<h4 class="proposal-title">${escapeHtml(lang === 'en' ? book.titleEn : book.titleZh)}</h4>
     <p class="agent-context" data-scenario="${book.id}">${escapeHtml(copy)}</p>`;

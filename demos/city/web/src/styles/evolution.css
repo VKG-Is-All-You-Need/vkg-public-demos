@@ -98,8 +98,9 @@
   font-weight: 660;
 }
 .evolution-view h1 {
-  font-size: clamp(21px, 1.75vw, 27px);
+  font-size: clamp(20px, 1.52vw, 25px);
   font-weight: 680;
+  text-wrap: balance;
   line-height: 1.22;
   margin-top: 4px;
 }
@@ -209,12 +210,12 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 10px;
 }
 .ev-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  padding: 9px 0;
+  padding: 6px 0;
   text-align: center;
 }
 .ev-strip div + div {
@@ -240,7 +241,7 @@
 .ev-diagram header {
   justify-content: start;
   border-bottom: 1px solid var(--line);
-  padding: 9px 18px;
+  padding: 6px 18px;
   gap: 18px;
 }
 .ev-diagram header > button {
@@ -361,17 +362,40 @@
   margin: 4px 0 8px;
   background: var(--accent-soft);
 }
-.evolution-view .ev-objection {
-  font-size: 14px;
-  margin-top: 8px;
+.ev-spec {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
 }
-.ev-objection strong {
-  color: var(--ink);
+.ev-spec h3 {
+  font-size: 14px;
   font-weight: 650;
-  margin-right: 4px;
+}
+.evolution-view .ev-spec p {
+  font-size: 14px;
+  line-height: 1.68;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.ev-body > :not(.ev-diagram) {
+  flex-shrink: 0;
+}
+.evolution-view aside header {
+  flex-wrap: wrap;
+}
+.ev-actions {
+  flex-shrink: 0;
 }
 .ev-diagram {
-  min-height: 200px;
+  min-height: 232px;
+}
+@media (max-width: 980px) {
+  .ev-spec {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ev-map {
   padding: 6px 16px 8px;
@@ -382,7 +406,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 0.9fr);
   gap: 14px;
-  padding: 3px 0;
+  padding: 2px 0;
   border-top: 1px solid var(--line);
   align-items: baseline;
   color: var(--ink-2);
@@ -395,9 +419,7 @@
 }
 .ev-map code {
   font: 12px var(--font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--ink);
 }
 .ev-map code:last-child {
@@ -426,7 +448,11 @@
   border-radius: 8px;
 }
 @media (min-width: 1000px) {
+  .evolution-view article {
+    padding: 14px 18px;
+  }
   .ev-body {
+    gap: 8px;
     overflow-y: auto;
   }
 }
@@ -434,9 +460,7 @@
   .evolution-view {
     margin: 3px 0;
   }
-  .ev-body {
-    gap: 9px;
-  }
+
   .evolution-view article {
     padding: 12px 18px;
   }
@@ -453,10 +477,11 @@
     padding: 6px 15px;
   }
   .ev-diagram {
-    min-height: 180px;
+    min-height: 220px;
   }
-  .evolution-view .ev-objection {
-    margin-top: 5px;
+  .ev-spec {
+    margin-top: 10px;
+    padding-top: 8px;
   }
   .ev-proof {
     padding: 6px;
@@ -501,7 +526,7 @@
     font-size: 13px;
   }
   .evolution-view .pack-item small {
-    display: none;
+    font-size: 11px;
   }
   .ev-diagram .diff-svg {
     flex: auto;

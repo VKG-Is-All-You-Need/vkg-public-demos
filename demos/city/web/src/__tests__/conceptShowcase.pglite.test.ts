@@ -79,7 +79,7 @@ const visibleText = (html: string) =>
     .replace(/<[^>]*>/g, '')
     .replace(/\s+/g, ' ');
 const banned =
-  /研究抽象|语义投影|谓词|载体|回滚事务内预检|显式闭世界|开放世界|本地演示角色策略|从传统\s*VKG|OBDA|ABox|TBox|\bM[012]\b|ΔS|V⁺|𝒯|G_[DAE]|ObjectType|LinkType|ActionType|t=\d+|(?:node|edge|building):\d+|action:OP-|prov:Activity|audit\.prov_operations|\w+Shape|\w+_\w+|Authorized\(u\)/;
+  /研究抽象|语义投影|谓词|载体|回滚事务内预检|显式闭世界|开放世界|本地演示角色策略|从传统\s*VKG|ABox|TBox|\bM[012]\b|ΔS|V⁺|𝒯|G_[DAE]|ObjectType|LinkType|ActionType|t=\d+|(?:node|edge|building):\d+|action:OP-|prov:Activity|audit\.prov_operations|\w+Shape|\w+_\w+|Authorized\(u\)/;
 
 it.each(['zh', 'en'] as const)(
   'keeps the %s walkthrough and all four plain action specs readable',
@@ -159,8 +159,8 @@ it('renders both locales and the active graph including real ActionType triples'
   const zh = renderConcept('zh', undefined, model);
   const en = renderConcept('en', undefined, model);
   expect(en + renderNavigation('en')).not.toMatch(/[\u4e00-\u9fff]/);
-  expect(zh).toContain('基于 VKG 的动态本体');
-  expect(en).toContain('VKG-Based Dynamic Ontology');
+  expect(zh).toContain('基于虚拟知识图谱（VKG）的城市动态本体操作层');
+  expect(en).toContain('Operational Dynamic Ontology over Virtual Knowledge Graphs');
   expect(en).toContain('𝒯<sub>valid</sub>');
   for (const { id } of CITY_PLAYBOOKS) {
     const spec = actionSpec('en', id, model);

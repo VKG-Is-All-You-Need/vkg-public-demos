@@ -142,8 +142,8 @@ export function actionSpec(lang: Locale, book: PlaybookId, model?: ConceptModel)
 export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
   const t = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const history = t(
-    '记录操作人、时间和改动内容。可撤回最近一次调整。',
-    'See who changed what and when. Undo the last change.',
+    '审计记录保留操作人、提交时间和变更前后的状态，可按逆序回退。',
+    'The audit trail records the operator, timestamp and state snapshots for rollback.',
   );
   const title = actions[book][lang === 'zh' ? 0 : 1];
   switch (book) {
@@ -156,12 +156,12 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
           'Green time in both directions and pedestrian crossing time.',
         ),
         safety: minimum===20?t('调度员可设南北绿灯 20–50 秒，东西绿灯 15–50 秒，行人过街至少 8 秒。','Dispatchers can set 20–50 seconds north to south and 15–50 east to west. Allow at least 8 seconds for pedestrians.'):t(
-          '调度员可设 15–50 秒绿灯，须给行人至少 8 秒过街。',
+          '调度员可将各方向绿灯设为 15–50 秒，行人清空时间不得少于 8 秒。',
           'A dispatcher must allow 15–50 seconds for green and at least 8 seconds for pedestrians to cross.',
         ),
         effect: t(
-          '按新配时估算排队车辆数和救护车到院时间。',
-          'Update the lights, recalculate the queue and estimate when the ambulance will arrive.',
+          '系统根据候选配时重算平均排队长度与救护车预计到院时间。',
+          'The proposed timing determines the updated queue and ambulance ETA estimates.',
         ),
         history,
       };
@@ -174,11 +174,11 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
           'Choose an ambulance and the roads where it needs priority.',
         ),
         safety: t(
-          '调度员才能开通。沿途道路须开放，积水低于 35 厘米，通行能力至少保留 40%。',
+          '调度员启用绿波前，沿线各路段须保持开放，积水低于 35 cm，有效通行能力不低于 40%。',
           'A dispatcher must choose open roads with less than 35 cm of water and at least 40% of normal capacity.',
         ),
         effect: t(
-          '让救护车优先通行，重新估算到达医院的时间。',
+          '系统为指定路段设置急救优先通行标志，并重算救护车到院耗时。',
           'Give the ambulance priority and update its expected arrival time.',
         ),
         history,
@@ -190,7 +190,7 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
         target: t('涵洞泵站 PUMP-01', 'Underpass pump PUMP-01'),
         inputs: t('选择泵站，设置目标功率。', 'Choose a pump and set its power level.'),
         safety: t(
-          '调度员才能启泵。功率须在 0–100% 之间，变电站还要有足够的供电余量。',
+          '调度员设定的目标功率须在 0–100% 范围内，新增负荷不得超过变电站供电余量。',
           'Only dispatchers can start the pump. Power must stay within 0–100%, and the grid must have spare capacity.',
         ),
         effect: t(
@@ -202,7 +202,7 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
       };
     case 'guardrail_block_hospital':
       return {
-        title: t('检查封路申请', 'Check a road closure'),
+        title: t('急救通道封路核验', 'Validate a road closure'),
         target: t('医院西路段（唯一急救通道）', 'West ER Access, the only ambulance route'),
         inputs: t('选择要封闭的路段，填写封路原因。', 'Choose a road and give a reason for closing it.'),
         safety: t(
@@ -210,14 +210,14 @@ export function plainSpec(lang: Locale, book: PlaybookId,minimum=15) {
           'Dispatchers must leave at least one ambulance route open to City Hospital.',
         ),
         effect: t(
-          '这条路一封，救护车就无法抵达医院。系统会拦截封路请求。',
-          'Closing this road would cut off ambulance access. The system blocks the closure.',
+          '封闭该路段将使医院可用急救通道数降至零，违反 SHACL 通达性约束。',
+          'The proposed closure would leave no open ambulance route and violate the SHACL access constraint.',
         ),
         history: t(
           '正式提交时，系统记录申请人、时间和拦截原因，路段保持开放。',
           'If submitted, the log records who tried to close the road, when, and why it was blocked. The road stays open.',
         ),
-        trial: t('尝试封闭医院唯一急救通道', 'Try closing the only ambulance route to City Hospital'),
+        trial: t('模拟封闭医院唯一急救通道', 'Try closing the only ambulance route to City Hospital'),
       };
   }
 }

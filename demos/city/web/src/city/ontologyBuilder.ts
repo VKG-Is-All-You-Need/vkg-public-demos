@@ -41,20 +41,19 @@ interface Host {
   locate: (key: string) => void;
   rca: (id: CaseId) => void;
 }
-// Each stage is named by the question it lets you answer. Formats stay on the source cards.
-const titles = () => [
-  tr('地点与通道', 'Places and routes'),
-  tr('人与车流', 'People and traffic'),
-  tr('现场读数', 'Field readings'),
-  tr('预案与动作', 'Playbooks and actions'),
-  tr('新需求来了', 'New needs arrive'),
+export const titles = () => [
+  tr('空间路网与基础设施', 'Spatial Network & Infrastructure'),
+  tr('组织出勤、商业与信控时序', 'Workforce, Commerce & Signal Series'),
+  tr('物联网感知与交通运行流', 'IoT Telemetry & Mobility Streams'),
+  tr('时空事件、预案文档与受控动作', 'Events, SOP Documents & Action Types'),
+  tr('运行期动态本体增量演进', 'Runtime Dynamic Ontology Evolution'),
 ];
-const subtitles = () => [
-  tr('医院、道路和急救通道在哪', 'Hospital, roads, ambulance route'),
-  tr('晚高峰谁在占用路口', 'Who fills the junction at rush hour'),
-  tr('读数变了，是现场还是设备', 'Field change or sensor fault?'),
-  tr('能调什么，什么时候必须拦住', 'What can change, when to stop'),
-  tr('新问题来了，模型跟着改', 'New questions, new concepts'),
+export const subtitles = () => [
+  tr('GeoJSON 空间要素与道路拓扑建模', 'GeoJSON spatial features & road topology'),
+  tr('关系库与时序库跨源实体关联', 'Cross-database entity & temporal linking'),
+  tr('W3C SOSA 传感观测与外部接口融合', 'W3C SOSA observations & REST feed integration'),
+  tr('OWL-Time 事件关联、SHACL 约束与 PROV-O 审计', 'OWL-Time causality, SHACL guardrails & PROV-O audit'),
+  tr('原位保留物理库表的概念与规则热扩展', 'Zero-migration schema, view & rule extension'),
 ];
 function metrics(step: number) {
   const { sources, classes, links } = stageDelta(step);
@@ -66,11 +65,11 @@ function story(step: number, active: boolean, loading: boolean, elapsed?: number
   const { why, how, unlocked, action } = stepGuide(step, active);
   const control = action.kind === 'rca' ? `data-case="${action.id}"` : `data-control="${action.kind}"`;
   const beats = [
-    [tr('为什么要加', 'Why now'), why],
-    [tr('怎么建', 'How it’s modeled'), how],
-    [tr('能回答什么', 'What it answers'), unlocked],
+    [tr('业务需求与建模目标', 'Operational Requirement'), why],
+    [tr('本体结构与 R2RML 映射设计', 'Ontology & R2RML Mapping Design'), how],
+    [tr('支撑的跨源查询与决策能力', 'Supported Cross-Source Queries & Actions'), unlocked],
   ];
-  const title = tr('本步讲解', 'Step guide');
+  const title = tr('建模说明', 'Step guide');
   return `<section class="ob-guide" aria-label="${title}">
     <div class="ob-guide-tools">
       <strong>${title}</strong>

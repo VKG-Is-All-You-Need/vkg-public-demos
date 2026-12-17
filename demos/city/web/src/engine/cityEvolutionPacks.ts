@@ -19,16 +19,10 @@ export const baselinePolicy = { greenMin: 15, floodAlert: 22 };
 type Copy = {
   title: string;
   subtitle: string;
-  triggerSummary: string;
-  /** The decision the pack serves, phrased as the presenter would ask it. */
-  question: string;
-  /** Why the existing model could not answer the question. */
+  eyebrow: string;
+  headline: string;
   businessBackground: string;
-  /** The modeling choice and the reason for it. */
   whatChanged: string;
-  /** The most obvious alternative, asked as a question, and why it falls short. */
-  objection: string;
-  answer: string;
   impactMetrics: string;
 };
 /** One row of the source field → mapping → ontology term table. */
@@ -65,48 +59,44 @@ export const packs: Record<PackId, EvolutionPack> = {
     dependencies: [],
     ingestion: 'hydro',
     zh: {
-      title: '涵洞水深：估算还是实测',
-      subtitle: 'MQTT 读数 · v1.1',
-      triggerSummary: '接入水位计 FS-01',
-      question: '暴雨里，医院西涵洞还能过车吗？',
+      title: '涵洞水位遥测接入',
+      subtitle: '+1 物联网流 · +2 SOSA 观测类',
+      eyebrow: '演进模块 03 · 物联网遥测流接入与 W3C SOSA 观测建模',
+      headline: '暴雨内涝防汛：下穿涵洞实测水位接入与传感器—观测分离建模',
       businessBackground:
-        '这段路是医院的急救通道，水深超过 35 cm 就要封路。原来的水深按雨量估算，算偏了要么封早，要么封晚。',
+        '市立医院西侧的下穿涵洞位于救护车进出医院的主要通道。按本场景的管制规则，路面积水达到 35 cm 时，调度系统将该路段判为不可通行。基线模型 v1.0 在道路分段（:RoadSegment）上保存依据降雨估算的水深 floodDepthCm。局地强降雨或雨水箅淤堵时，涵洞积水可能迅速上涨，单靠区域雨量很难及时判断是否需要提高 PUMP-01 的排涝功率。值班人员还需核对现场水位和设备状态。',
       whatChanged:
-        '新增「水位计」和「水位读数」两类，设备和每次读数分开记。道路上的估算值保留，两者放在一起，能看出是水真涨了还是设备出了问题。',
-      objection: '为什么不直接把道路水深换成实测值？',
-      answer: '只有四段低洼路装了水位计，其他路还靠估算；设备离线或维护时也得用估算。',
-      impactMetrics: '4 个水位计 · 道路估算保留 · 建议泵站功率 90% → 92%',
+        '全市仅有 4 处低洼路段布设水位计，未布点路段和设备检修期间仍需保留模型估算值。按照 W3C/OGC SOSA 的传感器与观测分离原则，:FloodSensor 记录设备状态 sensorStatus，并通过 monitorsRoad 和 linkedPump 分别关联路段与泵站。每条模拟 MQTT 报文对应一次 :FloodReading 观测。R2RML 以传感器编号和采样时刻构造复合 IRI，将实测水深映射为 waterDepthCm，便于按路段与估算值比对并排查异常。',
+      impactMetrics: '4 处监测点 · 保留道路估算值 · 泵站建议功率由 90% 调整为 92%',
     },
     en: {
-      title: 'Underpass depth: estimate or gauge',
-      subtitle: 'MQTT readings · v1.1',
-      triggerSummary: 'Connect gauge FS-01',
-      question: 'In heavy rain, can cars still get through the hospital’s west underpass?',
+      title: 'Underpass Flood Telemetry',
+      subtitle: '+1 IoT stream · +2 SOSA classes',
+      eyebrow: 'Module 03 · IoT Telemetry Onboarding & W3C SOSA Observation Modeling',
+      headline: 'Urban Flood Control: Underpass Gauge Telemetry & SOSA Sensor–Observation Split',
       businessBackground:
-        'This is the hospital’s ambulance route, closed above 35 cm. Its depth was estimated from rain, so errors close it too early or too late.',
+        'The underpass west of City Hospital is a primary ambulance route. In this scenario, a depth of 35 cm makes the route impassable. The v1.0 model stores a rainfall estimate (floodDepthCm) on :RoadSegment. A blocked drain can cause water to rise faster than the estimate suggests, so operators need a local reading to set the output of pump PUMP-01.',
       whatChanged:
-        'Two new classes separate the gauge from its readings. The road keeps its estimate, so rising water and a faulty gauge look different.',
-      objection: 'Why not replace the road’s depth with the gauge reading?',
-      answer: 'Only four low roads have gauges, and a gauge under maintenance leaves only the estimate.',
-      impactMetrics: 'Four gauges · road estimate kept · suggested pump power 90% → 92%',
+        'Only four sites have gauges. Keeping estimates alongside readings preserves coverage elsewhere and during maintenance. Under W3C/OGC SOSA, :FloodSensor is a sosa:Sensor with a status and links to a road and pump. Each :FloodReading is a sosa:Observation. An R2RML IRI template combines sensor_id with sim_time to identify each simulated MQTT sample. Operators can compare waterDepthCm with the road estimate at the same time.',
+      impactMetrics: 'Four gauges · Road estimates retained · Recommended pump output rises from 90% to 92%',
     },
     mapping: [
       {
         source: 'flood_sensors.road_id · linked_pump_id',
-        zh: 'FS-01 连到医院西路段和 1 号泵',
-        en: 'FS-01 linked to the hospital’s west road and pump 1',
+        zh: '按外键关联医院西侧路段与泵站 PUMP-01',
+        en: 'Resolve road and pump keys for gauge FS-01',
         term: 'monitorsRoad · linkedPump',
       },
       {
         source: 'flood_readings.depth_cm',
-        zh: '每条读数按设备和时间生成一个实例',
-        en: 'One observation per gauge and time',
+        zh: '以 sensor_id 和 sim_time 生成观测 IRI',
+        en: 'Generate an IRI per sensor_id and sim_time',
         term: ':FloodReading waterDepthCm',
       },
       {
         source: 'gis.roads.flood_depth_cm',
-        zh: '原样保留，用来和实测对照',
-        en: 'Kept as is, compared with the gauge',
+        zh: '保留原估算水深，按路段与实测值比对',
+        en: 'Retain the estimate for comparison with gauge data',
         term: ':RoadSegment floodDepthCm',
       },
     ],
@@ -126,48 +116,44 @@ export const packs: Record<PackId, EvolutionPack> = {
     dependencies: [],
     ingestion: 'rest',
     zh: {
-      title: '急诊还能收吗',
-      subtitle: '医院接口 · 本地模拟',
-      triggerSummary: '接入市立医院余床',
-      question: '救护车出发前，市立医院急诊还剩几张床？',
+      title: '急诊床位状态接入',
+      subtitle: '+1 外部接口 · +1 时态记录类',
+      eyebrow: '演进模块 02 · 跨机构异构接口接入与时态状态建模',
+      headline: '院前急救协同：医院急诊余床接口接入与资产—状态分离建模',
       businessBackground:
-        '调度系统算得出救护车多久到院，却不知道急诊有没有空床。床位数只在医院自己的系统里。',
+        '院前急救调度员在救护车出发前，除了核算预计到院时间（ETA），还需向目标医院核实急诊抢救室的可用床位。若余床紧张，接诊科室可利用车辆在途时间提前调配资源。基线本体将市立医院建模为医院建筑（:Hospital ⊑ :Building），能够定位急救通道。床位占用由院内信息系统（HIS）分时上报，尚未与市政调度系统中的医院对象建立语义关联。本例通过本地模拟 REST 接口接收院方报告。',
       whatChanged:
-        '新增「急诊容量」，每次上报记一条：总床位、空床和上报时间。床位一天变好几次，建筑表一栋楼只有一行，所以不在建筑上加列。',
-      objection: '为什么不在医院建筑上加一列空床数？',
-      answer: '加一列只能存最新值，看不到 12 点和 18 点的差别，也没法按救护车出发的时刻去取。',
-      impactMetrics: '每天 3 次上报 · 空床 = 总床位 − 占用',
+        '医院建筑在空间库中只有一条记录，反复更新余床字段会覆盖历史状态，无法复核派单时的接诊条件。参照 Palantir Foundry 的对象类型与链接类型设计，模型为每次上报创建独立的 :ErCapacity 实例，通过 belongsTo 关联 :Hospital。R2RML 引用的 SQL 视图将机构编码 CH-ER 解析为 building:10，以总床位数减去占用数计算余床。查询按派单时刻执行时点对齐（As-of Join），分别读取截至该时刻最近的床位报告和 AMB-01 到院耗时样本。',
+      impactMetrics: '18:15 调度快照 · 18:00 上报余床 4 / 32 张 · AMB-01 预计 6.9 分钟到院',
     },
     en: {
-      title: 'Can the ER take one more',
-      subtitle: 'Hospital feed · local simulation',
-      triggerSummary: 'Connect City Hospital’s bed count',
-      question: 'Before the ambulance leaves, how many ER beds are free?',
+      title: 'Hospital ER Capacity Integration',
+      subtitle: '+1 external API · +1 temporal class',
+      eyebrow: 'Module 02 · Inter-Agency Feed Onboarding & Temporal State Modeling',
+      headline: 'Pre-Hospital Dispatch Coordination: ER Capacity Feed & Asset–State Separation',
       businessBackground:
-        'Dispatch knows the ambulance ETA but not whether the ER has a free bed. That count lives in the hospital’s own system.',
+        'Before dispatch, operators check both the ambulance ETA and the receiving hospital’s available emergency beds. If capacity is tight, staff can prepare a bed while the ambulance is en route. The baseline represents City Hospital as a building (:Hospital ⊑ :Building). A simulated REST feed supplies occupancy reports from the hospital information system.',
       whatChanged:
-        'A new ER capacity record keeps each report: total beds, free beds and time. Beds change several times a day, while Building has one row per building.',
-      objection: 'Why not add a free-beds column to the hospital?',
-      answer: 'A column holds only the latest value, so you can’t read the count as of the moment the ambulance leaves.',
-      impactMetrics: 'Three reports a day · free = total − occupied',
+        'Updating a single field on the building would erase the bed count available at dispatch. Each report instead becomes an :ErCapacity object linked to :Hospital by belongsTo. The SQL view used by R2RML resolves CH-ER to building:10 and subtracts occupied beds from total capacity. An as-of join retrieves the latest report and the latest AMB-01 travel time sample independently, using dispatch time as the cutoff for both.',
+      impactMetrics: 'At 18:15 the 18:00 report shows 4 of 32 beds available · AMB-01 ETA 6.9 min',
     },
     mapping: [
       {
         source: '{facility_code, total_beds, occupied_beds}',
-        zh: '医院编号 CH-ER 对到市立医院，空床 = 总床位 − 占用',
-        en: 'Code CH-ER resolves to City Hospital; free = total − occupied',
+        zh: 'CH-ER → building:10，余床 = total_beds − occupied_beds',
+        en: 'CH-ER → building:10, available = total_beds − occupied_beds',
         term: ':ErCapacity belongsTo :Hospital',
       },
       {
         source: 'observed_at (00:00 · 12:00 · 18:00)',
-        zh: '查询时取当时之前最近的一次上报',
-        en: 'At query time, take the latest report before now',
+        zh: '取上报时间不晚于查询时点的最新记录',
+        en: 'Select the latest report at or before the query time',
         term: 'observedAt',
       },
       {
-        source: 'ops.entity_observations_ts · dispatch_eta_min',
-        zh: '救护车到院时间与床位取同一时刻',
-        en: 'Ambulance ETA read at the same instant as the beds',
+        source: 'ops.entity_observations_ts',
+        zh: '按同一截止时点匹配 AMB-01 的 dispatch_eta_min',
+        en: 'Read dispatch_eta_min for AMB-01 at the same cutoff',
         term: ':EmergencyVehicle',
       },
     ],
@@ -186,47 +172,44 @@ export const packs: Record<PackId, EvolutionPack> = {
     category: 'requirement',
     dependencies: [],
     zh: {
-      title: '晚高峰车从哪来',
-      subtitle: '门禁 · 商户 · 交通',
-      triggerSummary: '找出排队的来源',
-      question: '18:15 梧桐路口排起长队，这些车是从哪来的？',
-      businessBackground: '人事、商户和交通各有一份记录，没有一份能说明某个路口某半小时的车从哪来。',
+      title: '潮汐车流多源溯源',
+      subtitle: '0 新增数据源 · +1 多元关系类',
+      eyebrow: '演进模块 01 · 跨部门既有数据虚拟融合',
+      headline: '晚高峰干道潮汐车流溯源与多元关系实体化建模',
+      businessBackground:
+        '晚高峰 18:15，市立医院西侧的梧桐路与人民路交叉口持续出现车辆排队。信控系统记录的排队长度和路段平均车速能反映拥堵程度，却难以区分园区职工集中离场与沿街商圈晚间客流的影响。交通部门要提前调整上游交叉口相位绿信比，需要把企业门禁、商户收银和道路监测记录归入同一条通行走廊。三套业务库分别按企业、门店和交通设施编号，基线本体中缺少能按路段和时段汇总这些记录的对象类型。',
       whatChanged:
-        '新增「潮汐热点」：一个路段、一个路口、一个半小时，连上同时段下班的企业和路口附近有消费的商户。它同时连着五样东西，画不成两类之间的一条线，所以单独建类。',
-      objection: '为什么不只看路口排队？',
-      answer: '排队只说明已经堵了。把离场和消费放进同一个半小时，才知道该给哪个方向多放绿灯。',
-      impactMetrics: '0 个新数据源 · 每路段每 30 分钟 1 条',
+        'OWL 对象属性只能连接两个个体。依照 W3C 多元关系实体化模式，新增 :TidalHotspot 类，用一个实例关联路段、交叉口、30 分钟统计时间窗、离场企业与周边商户。SQL 视图依据离场走廊标定表归集门禁记录，按建筑中心点为商户匹配 160 m 内最近的走廊路口。离场人次、消费笔数、车速和排队数分别预聚合后，按路段、路口和时窗起点连接，避免逐笔关联导致重复计数。R2RML 以该视图为逻辑表，按组合键生成热点 IRI。',
+      impactMetrics: '统计粒度为每个路段与路口组合每 30 分钟一条记录',
     },
     en: {
-      title: 'Where rush-hour traffic comes from',
-      subtitle: 'Access, sales and traffic',
-      triggerSummary: 'Trace the queue',
-      question: 'At 18:15 Parasol Junction backs up. Where are the cars coming from?',
+      title: 'Corridor Tidal Traffic Attribution',
+      subtitle: '0 new sources · +1 reified class',
+      eyebrow: 'Module 01 · Cross-Department Virtual Data Fusion',
+      headline: 'Rush-Hour Corridor Traffic Attribution via N-ary Relation Reification',
       businessBackground:
-        'HR, shops and traffic each keep records, but none says where a junction’s half-hour queue comes from.',
+        'At 18:15, queues build at Parasol Road and People’s Road west of City Hospital. Queue length and average speed show the extent of congestion. To adjust the upstream green split, engineers also need to distinguish office departures from evening retail traffic. The baseline model has no shared key for comparing badge logs, sales and road conditions along the same corridor.',
       whatChanged:
-        'A new tidal hotspot joins one road, junction and half-hour with the companies whose staff left and nearby shops with sales. Five things can’t be one link between two classes.',
-      objection: 'Why not just watch the queue?',
-      answer: 'A queue only shows the jam. Exits and sales in the same half-hour show which direction needs more green.',
-      impactMetrics: 'No new sources · one record per road every 30 minutes',
+        'An OWL object property links two individuals. Following the W3C n-ary relation pattern, each :TidalHotspot links a road, junction, 30-minute window, employers and shops. A SQL view assigns exits by departure corridor and shops to the nearest corridor junction within 160 m of the building centroid. Separate aggregates for exits, sales, speeds and queues prevent duplicate counts. R2RML uses the view as a logical table and builds an IRI from the road, junction and window start.',
+      impactMetrics: 'One record per road and junction per 30-minute window',
     },
     mapping: [
       {
         source: 'hr.access_events (kind = out)',
-        zh: '按交通部门的离场走廊表归到路段，每 30 分钟计数',
-        en: 'Mapped to a road by the traffic corridor table, per 30 min',
+        zh: '按企业匹配离场走廊，每 30 分钟汇总离场人次',
+        en: 'Count exits per employer corridor and 30-minute window',
         term: 'departures → :Company',
       },
       {
         source: 'commerce.member_purchases',
-        zh: '只计路口 160 m 内的商户，每 30 分钟计数',
-        en: 'Shops within 160 m of the junction, per 30 min',
+        zh: '按 160 m 半径匹配最近路口，分时窗统计消费笔数',
+        en: 'Count sales by window at the nearest junction within 160 m',
         term: 'shopVisits → :Shop',
       },
       {
-        source: 'ops.entity_observations_ts (queue, speed)',
-        zh: '已是每 30 分钟一条，按路口和路段取平均',
-        en: 'Already half-hourly; averaged per junction and road',
+        source: 'ops.entity_observations_ts',
+        zh: '按路口计算平均排队车辆数，按路段计算平均车速',
+        en: 'Average queue length per junction and speed per road',
         term: 'junctionQueue · roadLoad',
       },
     ],
@@ -246,42 +229,38 @@ export const packs: Record<PackId, EvolutionPack> = {
     dependencies: [],
     policy: { greenMin: 20, floodAlert: 15 },
     zh: {
-      title: '暴雨红色预警',
-      subtitle: '1 条规则 · 1 个阈值',
-      triggerSummary: '收紧信号与积水预警',
-      question: '红色预警发布后，哪些操作要马上收紧？',
+      title: '暴雨应急约束修订',
+      subtitle: '0 新增数据源 · 修订 2 项规则与阈值',
+      eyebrow: '演进模块 04 · 声明式动作安全约束与监测阈值在线演进',
+      headline: '暴雨红色预警：SHACL 信控前置约束与防汛预警阈值同步收紧',
       businessBackground:
-        '积水会拖慢救护车，南北向绿灯至少留 20 秒；雨大涨水快，积水预警从 22 cm 提前到 15 cm，封路仍按 35 cm。',
+        '暴雨红色预警期间，路面积水使车辆通过交叉口的时间延长。指挥中心将干道南北向最短绿灯时长由 15 秒提高至 20 秒，为救护车和社会车辆留出通行时间。为给低洼涵洞排涝预留处置时间，积水预警水深由 22 cm 下调至 15 cm，道路封闭管制线仍为 35 cm。人工调度、自动化应急预案和外部大模型助手提交的配时方案均须遵守同一规程。',
       whatChanged:
-        '城市里没多出新东西，变的是什么算安全。绿灯下限写进路口规则，人工、预案和助手提交的配时都过这道检查；积水预警只改一个阈值。',
-      objection: '为什么不在调度界面里加个判断？',
-      answer: '界面里的判断只拦得住界面。写进规则后，从哪里提交都要先过这一条；现有配时若已低于 20 秒，启用会回滚。',
-      impactMetrics: '南北绿灯下限 15 → 20 秒 · 积水预警 22 → 15 cm',
+        '仅在调度表单校验绿灯时长，无法约束预案和 BYOK 工具提交的动作。模块在 SHACL 前置约束形状 SignalTimingSafetyShape 中规定 greenNsSeconds ≥ 20，供人工试算、预案执行和 proposeAction 提案共用。加载时，系统在同一事务内核验全城现行配时，任一路口低于下限即回滚本次变更。积水预警参数 alertThresholdCm 独立调整为 15 cm，供遥测告警、查询和根因诊断使用。',
+      impactMetrics: '南北向绿灯下限 15 → 20 秒 · 积水预警 22 → 15 cm',
     },
     en: {
-      title: 'Red rain alert',
-      subtitle: 'One rule, one threshold',
-      triggerSummary: 'Tighten signals and flood alerts',
-      question: 'Once a red alert is issued, what has to tighten right away?',
+      title: 'Storm Safety Constraint Update',
+      subtitle: '0 new sources · 2 rule & threshold updates',
+      eyebrow: 'Module 04 · Live Evolution of Declarative Action Constraints & Alert Thresholds',
+      headline: 'Red Storm Alert: Tightening SHACL Signal Pre-conditions and Flood Alert Thresholds',
       businessBackground:
-        'Water slows ambulances, so north–south greens last at least 20 s. Heavy rain rises faster, so the flood alert moves from 22 to 15 cm. Roads still close at 35 cm.',
+        'Under a red storm alert, slower crossings require a longer north–south green phase. The minimum rises from 15 to 20 s. To allow more time for drainage crews to respond, the underpass warning threshold drops from 22 to 15 cm. The closure limit remains 35 cm. The same policy applies to dispatchers, automated playbooks and external AI assistants.',
       whatChanged:
-        'Nothing new exists in the city; what counts as safe changed. The green minimum joins the junction rule, so timing from people, playbooks and the assistant passes the same check. The flood alert is one threshold.',
-      objection: 'Why not add a check to the dispatch screen?',
-      answer: 'A screen check guards only that screen. As a rule, every change is checked, and if a junction already runs below 20 s, enabling rolls back.',
+        'A form check cannot cover calls from playbooks or BYOK clients. The NorthSouthMinimum property shape in SignalTimingSafetyShape enforces greenNsSeconds ≥ 20 for previews, playbook execution and proposeAction requests. Activation validates every junction in one transaction and rolls back if any existing green is too short. A separate alertThresholdCm parameter sets the 15 cm warning level for telemetry, queries and diagnosis.',
       impactMetrics: 'Minimum N–S green 15 → 20 s · Flood alert 22 → 15 cm',
     },
     mapping: [
       {
         source: 'gis.intersections.green_ns_sec',
-        zh: '已有字段，新映射成南北绿灯属性',
-        en: 'Existing column, now mapped to its own property',
+        zh: '映射南北向绿灯时长，按 SHACL 下限校验',
+        en: 'Validate the mapped green duration against the SHACL minimum',
         term: 'greenNsSeconds ≥ 20',
       },
       {
         source: 'hydro_ext.flood_readings · gis.roads.flood_depth_cm',
-        zh: '读数不变，换用新阈值判定',
-        en: 'Same readings, judged against the new threshold',
+        zh: '对原有水深数据应用新的预警阈值',
+        en: 'Reclassify existing depths using the updated threshold',
         term: 'alertThresholdCm = 15',
       },
     ],
