@@ -2,8 +2,8 @@ import type { EntityWikiDossier } from '../engine/cityWiki';
 import { formatTime } from '../lib/city/time';
 import { element as el } from './chatMarkdown';
 import { renderDiagram } from './builderGraph';
-import { diffNames, evolutionGraph } from './evolutionGraph';
-import { candidate } from './conceptModel';
+import { diffNames, evolutionGraph, type Preview } from './evolutionGraph';
+import { evolutionSnapshot } from './evolutionSnapshot';
 import { currentLang, tr } from '../i18n/runtime';
 import type { CityEngine } from '../engine/cityEngine';
 import type { CityEvolutionResult } from '../engine/cityEvolution';
@@ -83,6 +83,18 @@ export function bundleDelta(id: PackId, active: readonly PackId[]) {
 
 function mappingTable(id: PackId, lang: 'zh' | 'en', active: readonly PackId[]) {
   const section = el('section', undefined, 'ev-map');
+  const live = active.includes(id);
+  const title = el('header');
+  title.append(
+    el(
+      'strong',
+      live
+        ? tr('已生效的 R2RML 虚拟映射与对齐规则', 'Active R2RML mappings and alignment rules')
+        : tr('待挂载的 R2RML 虚拟映射方案', 'Proposed R2RML mappings'),
+    ),
+  );
+  if (live) title.append(el('span', tr('已生效', 'Active'), 'diff-added'));
+  section.append(title);
   const head = el('div', undefined, 'ev-map-row ev-map-head');
   head.append(
     el('span', tr('底层源表 / 接口字段', 'Source Table / Feed Field')),
@@ -126,16 +138,15 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
   root.append(view);
   root.querySelector('.evo-actions')!.after(tools);
   root.querySelector('.evo-desc')!.remove();
-  let selected: PackId = HYDRO,
-    unload = false,
+  let preview: Preview;
+  let selected: PackId = TIDAL,
     busy = false,
     error = false;
-  let proof: boolean[] | undefined;
   let receipt: CityEvolutionResult | undefined;
   const ids = () => commands.engine()?.getActivePacks() ?? [];
   function selectPack(id: PackId) {
     selected = id;
-    unload = false;
+    preview = undefined;
     error = false;
     render();
   }
@@ -143,8 +154,7 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     if (busy || !commands.engine()) return;
     busy = true;
     error = false;
-    unload = false;
-    proof = undefined;
+    preview = undefined;
     if (id) selected = id;
     const active = ids();
     const next = !id ? [] : active.includes(id) ? active.filter((x) => x !== id) : [...active, id];
@@ -153,38 +163,22 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
       const result = await commands.change(next);
       error = !result || result.rolledBack;
       if (result) receipt = result;
-    } finally {
-      busy = false;
-      render();
-    }
-  }
-  async function verifyLiveEffect() {
-    const db = commands.engine();
-    if (!db || busy) return;
-    if (selected !== RED) {
-      if (ids().includes(selected))
-        commands.inspect(
-          packs[selected].addedQueries[0],
-          selected === HYDRO ? 'flood_sensor:FS-01' : selected === ER ? 'building:10' : undefined,
-        );
-      return;
-    }
-    busy = true;
-    error = false;
-    render();
-    try {
-      const input = candidate({ book: 'hospital_signal_opt', role: 'Ops', green: 18, spec: 'plain' });
-      // Both previews run real mutations inside rollback-only transactions.
-      // The current side always reads the committed policy.
-      const enabled = ids().includes(RED);
-      const a = await db.previewAction(input, enabled ? baselinePolicy.greenMin : undefined);
-      const b = await db.previewAction(input, enabled ? undefined : packs[RED].policy!.greenMin);
-      proof = [a.conforms, b.conforms];
     } catch {
       error = true;
     } finally {
       busy = false;
       render();
+    }
+  }
+  function verifyLiveEffect() {
+    if (!ids().includes(selected)) return;
+    if (selected === RED) {
+      commands.inspect('queues', 'node:7');
+    } else {
+      commands.inspect(
+        packs[selected].addedQueries[0],
+        selected === HYDRO ? 'flood_sensor:FS-01' : selected === ER ? 'building:10' : undefined,
+      );
     }
   }
   function menu(compact: boolean) {
@@ -231,13 +225,13 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
   function render(result?: CityEvolutionResult) {
     if (result) {
       receipt = result;
-      proof = undefined;
-      unload = false;
+      preview = undefined;
     }
     const db = commands.engine();
     const active = ids();
     const live = active.includes(selected);
-    if (!live) unload = false;
+    if (live ? preview === 'draft' : preview === 'unload') preview = undefined;
+    const unload = preview === 'unload';
     const lang = currentLang();
     const p = packs[selected],
       copy = p[lang];
@@ -295,14 +289,12 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     apply.dataset.applyPack = p.code;
     apply.disabled = busy || !db;
     const verify = button(
-      selected === RED
-        ? tr('验证 18 秒配时', 'Validate 18 s green')
-        : tr('在三维运行态中查看', 'Inspect in 3D runtime'),
+      tr('在三维运行态中查看', 'Inspect in 3D runtime'),
       () => void verifyLiveEffect(),
       live ? 'ev-primary' : '',
     );
     verify.dataset.verifyPack = p.code;
-    verify.disabled = busy || !db || (!live && selected !== RED);
+    verify.disabled = busy || !db || !live;
     const title = el('header');
     const names = el('div');
     names.append(el('small', copy.eyebrow), el('h1', copy.headline));
@@ -342,6 +334,13 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
         ),
       );
     const strip = el('div', undefined, 'ev-strip');
+    strip.append(
+      el(
+        'strong',
+        live ? tr('已生效增量', 'Applied changes') : tr('待加载方案规格', 'Proposed changes'),
+        live ? (governance ? 'diff-modified' : 'diff-added') : 'diff-baseline',
+      ),
+    );
     const metrics: [string, number][] = [
       [tr('既有表结构变更', 'Existing tables changed'), 0],
       [tr('数据源', 'Sources'), p.addedSources.length],
@@ -352,57 +351,83 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
     ];
     metrics.forEach(([label, n], i) => {
       const item = el('div');
-      const sign = !n || i === 4 ? '' : unload ? '−' : '+';
+      const sign = !n || i === 4 ? '' : '+';
       item.append(el('b', sign + n + (i === 0 ? tr(' 张', '') : '')), el('span', label));
-      if (n) item.className = i === 4 ? 'diff-modified' : unload ? 'diff-removed' : 'diff-added';
+      if (n && live) item.className = i === 4 ? 'diff-modified' : 'diff-added';
       strip.append(item);
     });
     const diagram = el('section', undefined, 'ev-diagram');
+    const graph = evolutionGraph(selected, active, preview);
+    diagram.dataset.state = preview ?? (live ? 'active' : 'baseline');
     const bar = el('header');
-    bar.append(
-      el(
-        'strong',
-        unload
-          ? tr('回退差异', 'Unload delta')
-          : live
-            ? tr('当前结构增量', 'Applied schema delta')
-            : tr('结构增量预览', 'Preview schema delta'),
-      ),
-    );
+    const badge = unload
+      ? tr('回退差异', 'Unload delta')
+      : live
+        ? tr('当前生效本体', 'Active ontology')
+        : preview
+          ? tr('待加载草案（未生效）', 'Proposed changes (inactive)')
+          : tr('当前基线本体（未加载此模块）', 'Baseline ontology (module inactive)');
+    bar.append(el('strong', badge));
     const legend = el('div', undefined, 'ev-legend');
-    for (const [tone, name] of Object.entries(diffNames()))
-      if (
-        tone === 'baseline' ||
-        (unload ? tone === 'removed' : tone === (selected === RED ? 'modified' : 'added'))
-      )
-        legend.append(el('span', name, 'diff-' + tone));
-    bar.append(legend);
-    if (live)
-      bar.append(
-        button(
-          unload ? tr('当前结构增量', 'Applied schema delta') : tr('预览回退差异', 'Preview unload delta'),
-          () => {
-            unload = !unload;
-            render();
-          },
-          'ev-link',
+    for (const [tone, name] of Object.entries(diffNames(selected, preview))) {
+      if (graph.nodes.some((node) => node.tone === tone)) legend.append(el('span', name, 'diff-' + tone));
+    }
+    const toggle = button(
+      live
+        ? unload
+          ? tr('返回生效本体', 'Back to active ontology')
+          : tr('预览回退差异', 'Preview unload delta')
+        : preview
+          ? tr('返回现行基线', 'Back to baseline')
+          : tr('预览待加载草案', 'Preview proposed changes'),
+      () => {
+        preview = preview ? undefined : live ? 'unload' : 'draft';
+        render();
+      },
+      'ev-link',
+    );
+    toggle.disabled = busy;
+    bar.append(legend, toggle);
+    diagram.append(bar);
+    if (!live && !preview && selected !== RED) {
+      const caption = {
+        [TIDAL]: tr(
+          '各业务库对象相互独立，尚未建立按通行走廊与 30 分钟时窗聚合的多元关系类。',
+          'The source systems have no shared class for aggregating corridor activity in 30-minute windows.',
         ),
+        [ER]: tr(
+          '仅建模医院静态空间建筑与救护车驻点关联，尚未接入院内分时床位状态。',
+          'The model links ambulances to the hospital building. It has no time-stamped bed counts.',
+        ),
+        [HYDRO]: tr(
+          '道路仅维护气象降雨估算水深，尚未挂载物理水位计与逐次遥测观测类。',
+          'Road depths come from rainfall estimates. The model has no gauges or individual readings.',
+        ),
+      };
+      diagram.append(
+        el('small', tr('现行基线状态（未加载）：', 'Baseline · ') + caption[selected], 'ev-caption'),
       );
-    const graph = evolutionGraph(selected, active, unload);
+    }
+    if ((live || preview) && (selected === HYDRO || selected === TIDAL)) diagram.classList.add('ev-stacked');
     const svg = renderDiagram(graph, -1, '', undefined, 'diff');
+    svg.setAttribute('aria-label', badge);
     const compact = el('div', undefined, 'ev-compact');
+    const card = (key: string) => {
+      const n = graph.nodes.find((n) => n.key === key)!;
+      const box = el('span', n.label, 'diff-' + n.tone);
+      if (n.tag) box.prepend(el('small', n.tag));
+      box.append(el('small', n.subtitle));
+      return box;
+    };
+    for (const node of graph.nodes) {
+      if (!graph.links.some((l) => node.key === l.src || node.key === l.dst)) compact.append(card(node.key));
+    }
     for (const link of graph.links) {
       const row = el('div');
-      const card = (key: string) => {
-        const n = graph.nodes.find((n) => n.key === key)!;
-        const box = el('span', n.label, 'diff-' + n.tone);
-        box.append(el('small', n.subtitle));
-        return box;
-      };
-      row.append(card(link.src), el('small', link.label + ' →'), card(link.dst));
+      row.append(card(link.src), el('small', link.label + ' →', 'diff-' + link.diff), card(link.dst));
       compact.append(row);
     }
-    diagram.append(bar, svg, compact);
+    diagram.append(svg, compact);
     const bottom = el('footer');
     const revision = db?.getStateRevision();
     bottom.append(
@@ -422,25 +447,71 @@ export function mountEvolution(root: HTMLElement, commands: Commands) {
           : tr('城市数据载入中…', 'Loading city data…'),
       ),
     );
-    body.append(intro, strip, diagram, mappingTable(selected, lang, active));
-    if (selected === RED && proof) {
-      const test = el('div', undefined, 'ev-proof');
-      proof.forEach((ok, i) => {
-        const tile = el('div', undefined, ok ? 'diff-added' : 'diff-modified');
-        tile.append(
-          el(
-            'small',
-            i
-              ? tr('调整后 · 下限 20 秒', 'After · 20 s minimum')
-              : tr('调整前 · 下限 15 秒', 'Before · 15 s minimum'),
-          ),
-          el('strong', ok ? tr('18 秒通过', '18 s accepted') : tr('18 秒被拦截', '18 s blocked')),
-        );
-        test.append(tile);
-      });
-      test.append(button(tr('打开事务沙箱 ↗', 'Open sandbox ↗'), commands.sandbox, 'ev-link'));
-      strip.before(test);
+    body.append(intro, strip);
+    if (db?.isReady() && !busy && (live || governance)) {
+      const output = el('div', tr('正在读取运行态…', 'Reading runtime data…'), 'ev-output');
+      output.setAttribute('role', 'status');
+      body.append(output);
+      const id = selected;
+      // Each render owns its output node. A late read cannot replace a newer
+      // module, language, preview or revision.
+      void evolutionSnapshot(db, id)
+        .then((snapshot) => {
+          if (!output.isConnected) return;
+          if (!snapshot) throw new Error('No observation');
+          output.replaceChildren();
+          if (live) {
+            const version = id === HYDRO ? ' · ' + db.getActiveVersion() : '';
+            const banner = el('div', undefined, 'ev-snapshot');
+            banner.append(
+              el(
+                'strong',
+                tr(
+                  `模块已生效（PROV-O 修订 #${revision}${version}）`,
+                  `Module active (PROV-O revision #${revision}${version})`,
+                ),
+              ),
+              el('span', snapshot.text),
+            );
+            output.append(banner);
+          }
+          if (snapshot.proof) {
+            const { before, current, greenMin } = snapshot.proof;
+            const test = el('div', undefined, 'ev-proof');
+            const trial = (pass: boolean) =>
+              pass
+                ? tr('18 秒配时试算校验通过', '18 s trial passed')
+                : tr('18 秒被 SHACL 拦截', 'SHACL blocked the 18 s trial');
+            const prior = baselinePolicy.greenMin;
+            if (before !== undefined)
+              test.append(
+                el(
+                  'div',
+                  tr(`修订前（${prior} 秒下限）：`, `Before (${prior} s minimum) · `) + trial(before),
+                  'diff-baseline',
+                ),
+              );
+            test.append(
+              el(
+                'div',
+                (live
+                  ? tr(`当前已生效（${greenMin} 秒下限）：`, `Active (${greenMin} s minimum) · `)
+                  : tr(`现行基线（下限 ${greenMin} 秒）：`, `Baseline (${greenMin} s minimum) · `)) +
+                  trial(current),
+                live ? 'diff-modified' : 'diff-baseline',
+              ),
+            );
+            if (!live) test.append(el('small', tr('20 秒下限待加载', '20 s minimum pending')));
+            test.append(button(tr('验证 18 秒配时', 'Validate 18 s green'), () => render(), 'ev-link'));
+            test.append(button(tr('打开事务沙箱 ↗', 'Open sandbox ↗'), commands.sandbox, 'ev-link'));
+            output.append(test);
+          }
+        })
+        .catch(() => {
+          output.textContent = tr('运行态数据暂不可用。', 'Runtime data is unavailable.');
+        });
     }
+    body.append(diagram, mappingTable(selected, lang, active));
     body.append(bottom);
     view.replaceChildren(sidebar, body);
   }

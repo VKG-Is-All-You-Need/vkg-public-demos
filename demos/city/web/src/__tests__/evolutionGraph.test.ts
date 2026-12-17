@@ -1,19 +1,59 @@
-import { it, expect } from 'vitest';
+import { it, expect, afterEach } from 'vitest';
 import { Parser } from 'n3';
-import { packIds, effectiveBundle } from '../engine/cityEvolutionPacks';
+import { packIds, effectiveBundle, packs, RED, HYDRO, TIDAL, ER } from '../engine/cityEvolutionPacks';
 import { evolutionGraph } from '../city/evolutionGraph';
 import { setLang } from '../i18n/runtime';
+afterEach(() => setLang('zh'));
+const counts = { [TIDAL]: [4, 1], [ER]: [2, 1], [HYDRO]: [3, 0], [RED]: [6, 4] };
+it.each(packIds)('limits %s to effective terms until preview or commit', (id) => {
+  const base = evolutionGraph(
+    id,
+    packIds.filter((v) => v !== id),
+  );
+  const [nodes, links] = counts[id];
+  expect(base.nodes).toHaveLength(nodes);
+  expect(base.links).toHaveLength(links);
+  expect(base.nodes.every((n) => n.tone === 'baseline' && !n.tag)).toBe(true);
+  expect(base.links.every((l) => l.diff === 'baseline')).toBe(true);
+  const draft = evolutionGraph(id, [], 'draft');
+  const live = evolutionGraph(id, [id]);
+  const unload = evolutionGraph(id, [id], 'unload');
+  const changed = id === RED ? 2 : packs[id].addedClasses.length;
+  expect(live.nodes.filter((n) => n.tone === (id === RED ? 'modified' : 'added'))).toHaveLength(changed);
+  expect(draft.nodes.filter((n) => n.tag === '待加载草案')).toHaveLength(changed);
+  expect(unload.nodes.filter((n) => n.tone === 'removed')).toHaveLength(changed);
+  expect(draft.links).toEqual(live.links);
+  if (id === RED) {
+    expect(base.nodes.map((n) => n.subtitle)).toEqual(
+      expect.arrayContaining(['≥ 15 秒（现行基线）', '22 cm（现行基线）']),
+    );
+    expect(live.nodes.map((n) => n.subtitle)).toEqual(
+      expect.arrayContaining(['15 秒 → 20 秒', '22 cm → 15 cm']),
+    );
+    expect(unload.nodes.map((n) => n.subtitle)).toContain('20 秒 → 15 秒');
+  } else {
+    expect(
+      live.links
+        .filter((l) => l.diff === 'added')
+        .map((l) => l.label)
+        .sort(),
+    ).toEqual([...packs[id].addedEdges, ...(id === HYDRO ? ['rdfs:subClassOf'] : [])].sort());
+  }
+});
 it('keeps stable keys, separate ports and planar paths across languages and load directions', () => {
   for (const id of packIds) {
-    const graph = evolutionGraph(id, []);
     for (const locale of ['zh', 'en'] as const) {
       setLang(locale);
-      for (const unload of [false, true]) {
-        const g = evolutionGraph(id, packIds, unload);
+      for (const [active, preview] of [
+        [[], undefined],
+        [[], 'draft'],
+        [packIds, undefined],
+        [packIds, 'unload'],
+      ] as const) {
+        const g = evolutionGraph(id, active, preview);
         const ports = new Set<string>();
         const previous: number[][] = [];
-        expect(g.nodes.map((n) => n.key)).toEqual(graph.nodes.map((n) => n.key));
-        expect(g.nodes.some((n) => n.tone === 'removed')).toBe(unload);
+        expect(g.nodes.some((n) => n.tone === 'removed')).toBe(preview === 'unload');
         if (locale === 'en') expect(JSON.stringify(g)).not.toMatch(/[一-鿿]/);
         for (const l of g.links) {
           for (const point of [l.points[0], l.points.at(-1)!]) {
@@ -43,7 +83,6 @@ it('keeps stable keys, separate ports and planar paths across languages and load
       }
     }
   }
-  setLang('zh');
 });
 it('serializes parseable class, mapping and validation graphs for the composed ontology', () => {
   for (let mask = 0; mask < 16; mask++) {
@@ -55,10 +94,15 @@ it('serializes parseable class, mapping and validation graphs for the composed o
 
 it('draws only ontology terms with real class IRIs, never sources or dashboards', async () => {
   const { CITY_SEMANTIC_BUNDLES } = await import('../engine/semanticBundles');
-  const { packs } = await import('../engine/cityEvolutionPacks');
   const catalog = CITY_SEMANTIC_BUNDLES['v1.1'].classCatalog;
   for (const id of packIds) {
-    const graph = evolutionGraph(id, []);
+    const graph = evolutionGraph(id, [id]);
+    const base = evolutionGraph(id, []);
+    for (const node of base.nodes) {
+      if (node.key.startsWith(':'))
+        expect(CITY_SEMANTIC_BUNDLES['v1.0'].classCatalog[node.key]?.iri).toBeTruthy();
+      else if (id !== RED) expect(node.key).toBe('sosa:Sensor');
+    }
     for (const node of graph.nodes) {
       if (node.key.startsWith(':') && !packs[id].addedClasses.includes(node.key))
         expect(catalog[node.key], node.key).toBeDefined();

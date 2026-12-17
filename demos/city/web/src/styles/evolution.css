@@ -214,11 +214,17 @@
 }
 .ev-strip {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: 1.1fr repeat(6, minmax(0, 1fr));
+  align-items: center;
+  color: var(--slate);
   padding: 6px 0;
   text-align: center;
 }
-.ev-strip div + div {
+.ev-strip strong {
+  font-size: 13px;
+  padding: 0 8px;
+}
+.ev-strip div {
   border-left: 1px solid var(--line);
 }
 .ev-strip b {
@@ -228,7 +234,7 @@
   line-height: 1.2;
 }
 .ev-strip span {
-  color: var(--ink-2);
+  color: var(--slate);
   font-size: 13px;
 }
 .ev-diagram {
@@ -247,6 +253,10 @@
 .ev-diagram header > button {
   margin-left: auto;
 }
+.ev-map header {
+  padding: 3px 0 6px;
+}
+.ev-map header span,
 .ev-legend span {
   font-weight: 600;
   font-size: 12px;
@@ -277,6 +287,16 @@
 .diff-svg rect {
   fill: color-mix(in srgb, currentColor 8%, var(--surface));
 }
+.ev-caption {
+  padding: 9px 18px 0;
+}
+.ev-diagram[data-state='draft'] :is(.diff-added, .diff-modified) {
+  opacity: 0.8;
+}
+.ev-diagram[data-state='draft'] .diff-svg :is(.diff-added, .diff-modified) rect {
+  fill: color-mix(in srgb, currentColor 4%, var(--surface));
+}
+.ev-diagram[data-state='draft'] .diff-svg :is(.diff-added, .diff-modified) :is(rect, path),
 .diff-svg .diff-removed :is(rect, path) {
   stroke-dasharray: 6 4;
 }
@@ -288,11 +308,48 @@
   font-weight: 520;
   fill: var(--ink-2);
 }
-.diff-svg .diff-tag {
+.diff-svg rect.diff-tag {
   fill: currentColor;
 }
 .diff-svg .diff-tag-text {
   fill: var(--surface);
+}
+.ev-diagram[data-state='draft'] .diff-svg rect.diff-tag {
+  fill: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ev-diagram[data-state='active'] :is([data-diff-node], .ev-compact span):is(.diff-added, .diff-modified) {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ev-grow 360ms ease-out both;
+  }
+  .ev-diagram[data-state='active'] .diff-added path:first-child {
+    animation: ev-connect 560ms ease-out;
+  }
+  .ev-diagram[data-state='active'] .diff-added:not([data-diff-node]) > :is(path + path, text) {
+    animation: ev-reveal 260ms 240ms ease-out both;
+  }
+}
+@keyframes ev-grow {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+@keyframes ev-connect {
+  from {
+    stroke-dasharray: 650;
+    stroke-dashoffset: 650;
+  }
+  to {
+    stroke-dasharray: 650;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ev-reveal {
+  from {
+    opacity: 0;
+  }
 }
 .ev-compact {
   display: none;
@@ -300,6 +357,25 @@
 .ev-body footer {
   padding-inline: 7px;
   font-size: 13px;
+}
+.ev-output {
+  display: grid;
+  gap: 6px;
+  color: var(--slate);
+  font-size: 13px;
+}
+.ev-snapshot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--emerald);
+  background: color-mix(in srgb, currentColor 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 12px;
+  padding: 8px 14px;
+}
+.ev-snapshot strong {
+  flex-shrink: 0;
 }
 .ev-proof {
   display: flex;
@@ -312,9 +388,7 @@
   border-radius: 10px;
   background: color-mix(in srgb, currentColor 9%, transparent);
   padding: 8px 13px;
-}
-.ev-proof strong {
-  font-size: 17px;
+  font-weight: 620;
 }
 .ev-proof button {
   padding: 7px;
@@ -451,6 +525,9 @@
   .evolution-view article {
     padding: 14px 18px;
   }
+  .ev-diagram.ev-stacked {
+    min-height: clamp(250px, 21vw, 380px);
+  }
   .ev-body {
     gap: 8px;
     overflow-y: auto;
@@ -488,9 +565,6 @@
   }
   .ev-proof > div {
     padding: 5px 12px;
-  }
-  .ev-proof strong {
-    font-size: 15px;
   }
 }
 @media (max-width: 999px) {
@@ -569,6 +643,15 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 8px 0;
   }
+  .ev-strip strong {
+    grid-column: 1/-1;
+  }
+  .ev-snapshot,
+  .ev-proof {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
   .ev-strip b {
     font-size: 19px;
   }
@@ -610,6 +693,12 @@
     font-weight: 620;
     font-size: 13px;
   }
+  .ev-compact > span {
+    text-align: center;
+  }
+  .ev-diagram:is([data-state='draft'], [data-state='unload']) .ev-compact span:not(.diff-baseline) {
+    border: 1px dashed currentColor;
+  }
   .ev-compact small {
     font-size: 10px;
     overflow-wrap: anywhere;
@@ -617,9 +706,7 @@
   .ev-proof button {
     width: 100%;
   }
-  .ev-proof strong {
-    font-size: 14px;
-  }
+
   .ev-map {
     padding: 6px 12px 8px;
   }
@@ -631,7 +718,7 @@
     gap: 2px;
     padding: 7px 0;
   }
-  .ev-map-row:nth-child(2) {
+  .ev-map-row:nth-child(3) {
     border-top: 0;
   }
   .ev-map code {

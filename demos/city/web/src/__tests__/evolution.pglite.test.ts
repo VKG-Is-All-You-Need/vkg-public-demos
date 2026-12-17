@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, it, expect } from 'vitest';
+import { evolutionSnapshot } from '../city/evolutionSnapshot';
+import { evolutionGraph } from '../city/evolutionGraph';
 import { createCityEngine } from '../engine/cityEngine';
 import {
   HYDRO,
@@ -103,7 +105,12 @@ it('gates public views, preserves observations and joins pre-aggregates at half-
   expect(await wiki()).toContain('Emergency capacity');
   expect((await db.runQuery('erCapacity', { ...opts, t: time })).summary).toContain('4');
   // The hospital reports its own code and occupied beds; the view resolves and derives.
-  const capacity = await pg.query<{ observed_at: number; available: number; beds: number; facility_code: string }>(
+  const capacity = await pg.query<{
+    observed_at: number;
+    available: number;
+    beds: number;
+    facility_code: string;
+  }>(
     'SELECT observed_at,available,beds,facility_code FROM evolution.er_capacity WHERE observed_at < $1 ORDER BY observed_at',
     [at(1, 0)],
   );
@@ -123,7 +130,9 @@ it('gates public views, preserves observations and joins pre-aggregates at half-
   expect(await liveContext(db.createToolContext(opts), 'en')).toContain('evolution.er_capacity');
   const sql = (query: string) => queryCitySql(pg, query, db.getActiveVersion(), false);
   expect((await sql('select * from evolution.er_capacity')).rows).toHaveLength(21);
-  await expect(sql('SELECT * FROM evolution.ontology_links WHERE predicate=\'receivesFrom\'')).resolves.toMatchObject({
+  await expect(
+    sql("SELECT * FROM evolution.ontology_links WHERE predicate='receivesFrom'"),
+  ).resolves.toMatchObject({
     rows: [],
   });
   const start = at(0, 18);
@@ -138,7 +147,11 @@ it('gates public views, preserves observations and joins pre-aggregates at half-
  (SELECT count(*)::int FROM commerce.member_purchases WHERE purchase_time >= $1 AND purchase_time < $1+1800) citywide`,
     [start, SHOP_RADIUS],
   );
-  const { citywide, ...local } = counts.rows[0] as { citywide: number; purchases: number; departures: number };
+  const { citywide, ...local } = counts.rows[0] as {
+    citywide: number;
+    purchases: number;
+    departures: number;
+  };
   // Only shops near the junction load this corridor.
   expect(local.purchases).toBeLessThan(citywide);
   expect(data.rows[0]).toMatchObject({ ...local, road_key: 'edge:14', intersection_key: 'node:7' });
@@ -181,6 +194,36 @@ it('expires pending approvals and enforces the new rule again at commit', async 
   });
   await db.applyPacks([], time);
 }, 30000);
+
+it.each(packIds)(
+  'reads %s from the committed pack and restores its baseline on unload',
+  async (id) => {
+    const base = evolutionGraph(id, db.getActivePacks());
+    expect(base.nodes.every((node) => node.tone === 'baseline')).toBe(true);
+    const initial = await evolutionSnapshot(db, id);
+    if (id === RED) expect(initial?.proof).toMatchObject({ current: true, greenMin: 15 });
+    else expect(initial).toBeUndefined();
+    const result = await db.applyPacks([id], time);
+    expect(result.auditId).toBeTruthy();
+    expect(db.getStateRevision()).toBe(result.revision);
+    const live = evolutionGraph(id, db.getActivePacks());
+    expect(live.nodes.filter((n) => n.tone !== 'baseline')).toHaveLength(
+      id === RED ? 2 : packs[id].addedClasses.length,
+    );
+    const snapshot = await evolutionSnapshot(db, id);
+    if (id === RED) expect(snapshot?.proof).toEqual({ before: true, current: false, greenMin: 20 });
+    if (id === TIDAL) expect(snapshot?.text).toMatch(/7 人次.*1 笔.*5.4 辆/);
+    if (id === ER) expect(snapshot?.text).toMatch(/4 \/ 32 张.*18:00.*6.9/);
+    if (id === HYDRO) {
+      expect(snapshot?.text).toMatch(/FS-01.*18:15.*2[.]4 cm.*15:00.*39[.]9 cm.*22 cm.*PUMP-01.*90% → 92%/);
+      await db.applyPacks([HYDRO, RED], time);
+      expect((await evolutionSnapshot(db, id))?.text).toContain('预警线 15 cm');
+    }
+    expect((await db.applyPacks([], time)).rolledBack).toBe(false);
+    expect(evolutionGraph(id, db.getActivePacks())).toEqual(base);
+  },
+  30000,
+);
 
 it('applies both inclusive flood thresholds and removes each gated SQL surface independently', async () => {
   const schema = async () =>
