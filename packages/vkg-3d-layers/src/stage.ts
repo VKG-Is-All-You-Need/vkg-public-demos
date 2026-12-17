@@ -37,6 +37,7 @@ export function shouldRender(manualPaused: boolean, hidden: boolean, intersectin
 export interface Stage {
   setPaused(paused: boolean): void;
   resize(): void;
+  renderOnce(): void;
   container: HTMLElement;
   pinLayer: HTMLElement;
   renderer: THREE.WebGLRenderer;
@@ -333,6 +334,10 @@ export function createStage(
     reduced,
     mix: 0,
     resize,
+    renderOnce() {
+      // Repaint visible stages immediately without starting another RAF loop.
+      if (running) renderFrame(performance.now());
+    },
     setPaused(value) {
       manualPaused = value;
       syncRunning();
@@ -376,9 +381,8 @@ export function createStage(
 
   let frame = 0;
   let last = 0;
-  const tick = (now: number) => {
-    frame = requestAnimationFrame(tick);
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
+  const renderFrame = (now: number) => {
+    const dt = last ? THREE.MathUtils.clamp((now - last) / 1000, 0, 0.1) : 1 / 60;
     last = now;
     if (flight) {
       const t = Math.min(1, (now - flight.start) / flight.duration);
@@ -391,6 +395,11 @@ export function createStage(
     [...frameCallbacks].forEach((callback) => callback(now, dt));
     composer.render();
     updatePins();
+  };
+
+  const tick = (now: number) => {
+    frame = requestAnimationFrame(tick);
+    renderFrame(now);
   };
 
   let running = false;

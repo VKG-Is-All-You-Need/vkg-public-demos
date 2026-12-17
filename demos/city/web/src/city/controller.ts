@@ -2,6 +2,7 @@ import { mountEvolution, renderCapacity } from './evolutionView';
 import { ER, type PackId } from '../engine/cityEvolutionPacks';
 import { actionComparison, missingSources, sourceComparison, versionComparison, versionSnapshot, type VersionChange } from './changeComparison';
 import { mountGuide } from './pageGuide';
+import { bindCityTheme } from './theme';
 import { createInspector } from './soloLayerView';
 import {createBuilder,showSample} from './ontologyBuilder';
 import {sourceCatalog} from '../lib/city/sourceCatalog';
@@ -132,16 +133,6 @@ const PRESETS: Record<string, SourceId[]> = {
 };
 
 const REFRESH_INTERVAL = 350;
-const NIGHT_KEY = 'city-night-view';
-
-function readNightView(): boolean {
-  try {
-    return localStorage.getItem(NIGHT_KEY) === 'on';
-  } catch {
-    return false;
-  }
-}
-
 function webglAvailable(): boolean {
   try {
     const canvas = document.createElement('canvas');
@@ -319,7 +310,6 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   let wikiBackStack: Selection[] = [];
   let wikiForwardStack: Selection[] = [];
   let cardCollapsed = false;
-  let nightView = readNightView();
   let scene: CityScene | null = null;
   let engine: CityEngine | null = null;
   let activeVersion: SemanticVersionId = 'v1.0';
@@ -1783,27 +1773,12 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   );
   resetButton.addEventListener('click', () => scene?.resetView(), { signal });
 
-  const syncNightButton = () => {
-    nightButton.setAttribute('aria-pressed', String(nightView));
-    nightButton.title = nightView
-      ? tr('夜景显示：已开启', 'Night view: on')
-      : tr('夜景显示：光照跟随模拟时间', 'Night view: off, lighting follows the simulated time');
-  };
-  nightButton.addEventListener(
-    'click',
-    () => {
-      nightView = !nightView;
-      scene?.setNightView(nightView);
-      syncNightButton();
-      try {
-        localStorage.setItem(NIGHT_KEY, nightView ? 'on' : 'off');
-      } catch {
-        // Ignore storage errors
-      }
-    },
-    { signal },
+  const theme = bindCityTheme(
+    document.querySelector<HTMLButtonElement>('[data-theme-toggle]')!,
+    nightButton,
+    (night) => scene?.setNightView(night),
+    signal,
   );
-  syncNightButton();
 
   const syncViewButton = () => {
     windows.schedule();
@@ -1949,8 +1924,8 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
 
   const syncInspector = () => {
     stage.dataset.solo = String(solo ?? '');
-    scene?.setPaused(!visible() || view === 'builder' || !!solo);
     inspector.update(solo);
+    scene?.setPaused(!visible() || view === 'builder' || !!solo);
   };
   const setView = (next: PageView) => {
     if (next === view) return;
@@ -2256,9 +2231,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     endTour,
     setView,setSoloLayer,getSoloLayer:()=>solo,
     setNightView(value) {
-      nightView = value;
-      scene?.setNightView(value);
-      syncNightButton();
+      theme.set(value ? 'dark' : 'light');
     },
     setPlaying,
     setDay,
@@ -2311,7 +2284,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         t,
         day: dayOf(t),
         view,
-        nightView,
+        nightView: theme.isNight(),
         playing,
         queryId: activeQueryId,
         sources: [...activeSourcesSet],
@@ -2378,9 +2351,11 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
         viewport,
         pinLayer,
         { onSelect: select, onInfo: openInfo },
-        { view, reducedMotion: reduced, t, sources: activeSourcesSet, detail, nightView },
+        { view, reducedMotion: reduced, t, sources: activeSourcesSet, detail, nightView: theme.isNight() },
       );
       if(signal.aborted){scene.dispose();scene=null;return;}
+      // The user may have switched themes while GLB assets were loading.
+      scene.setNightView(theme.isNight());
       stage.classList.add('is-ready');
       sceneStatusKind = 'none';
       syncSceneStatus();
@@ -2422,8 +2397,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       case 'solo':setSoloLayer(command.layer); break;
       case 'view':
         if (command.view) setView(command.view);
-        if (command.theme && document.documentElement.dataset.theme !== command.theme)
-          document.querySelector<HTMLButtonElement>('[data-theme-toggle]')?.click();
+        if (command.theme) theme.set(command.theme);
         break;
       case 'focus':
         setView('city');
@@ -2539,7 +2513,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     evolution.render();
     if (view === 'builder') showBuilder();
     syncPlayButtonLabel();
-    syncNightButton();
+    theme.sync();
     syncFullscreenLabel();
     renderQueryButtonsList();
     syncPanels();

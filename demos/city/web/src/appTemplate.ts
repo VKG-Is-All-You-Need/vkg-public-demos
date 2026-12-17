@@ -152,7 +152,7 @@ export function renderCityPage(lang: Locale): string {
   const toggleMeta = cityToggle(lang);
   const portalHref = buildPortalHref(lang);
   const isDark =
-    typeof document === 'undefined' || document.documentElement?.dataset?.theme !== 'light';
+    typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
 
   const presets = ['all', 'gis', 'mobility', 'people'].map((id) => ({
     id,
@@ -272,7 +272,7 @@ export function renderCityPage(lang: Locale): string {
           </button>
           <span class="topbar-pill is-ver" data-topbar-version hidden>v1.0 · PGlite</span>
           <button type="button" class="topbar-pill" data-lang-toggle="${escapeHtml(toggleMeta.nextLocale)}" title="${escapeHtml(toggleMeta.ariaLabel)}" aria-label="${escapeHtml(toggleMeta.ariaLabel)}" aria-pressed="${String(toggleMeta.ariaPressed)}">${escapeHtml(toggleMeta.label)}</button>
-          <button type="button" class="topbar-pill" data-theme-toggle>${escapeHtml(tCity(lang, isDark ? 'common.themeDark' : 'common.themeLight'))}</button>
+          <button type="button" class="topbar-pill" data-theme-toggle aria-pressed="${isDark}">${escapeHtml(tCity(lang, isDark ? 'common.themeDark' : 'common.themeLight'))}</button>
         </div>
       </div>
     </header>
@@ -575,8 +575,9 @@ export function renderCityPage(lang: Locale): string {
                 <button type="button" class="lang-switch" data-lang-toggle="${escapeHtml(toggleMeta.nextLocale)}" title="${escapeHtml(toggleMeta.ariaLabel)}" aria-label="${escapeHtml(toggleMeta.ariaLabel)}" aria-pressed="${String(toggleMeta.ariaPressed)}">
                   ${escapeHtml(toggleMeta.label)}
                 </button>
-                <button type="button" data-city-night aria-pressed="true" data-i18n-aria="ui.night" aria-label="${escapeHtml(tCity(lang, 'ui.night'))}" title="${escapeHtml(tCity(lang, 'ui.nightOn'))}">
-                  ${renderIcon('moon', 16)}
+                <button type="button" data-city-night aria-pressed="${isDark}" aria-label="${escapeHtml(tCity(lang, 'ui.night'))}" title="${escapeHtml(tCity(lang, isDark ? 'ui.nightOn' : 'ui.nightOff'))}">
+                  ${renderIcon('moon', 16, 'when-light')}
+                  ${renderIcon('sun', 16, 'when-dark')}
                 </button>
                 <button type="button" data-city-reset data-i18n-aria="ui.reset" aria-label="${escapeHtml(tCity(lang, 'ui.reset'))}">
                   ${renderIcon('home', 16)}
@@ -706,13 +707,6 @@ export function applyPageChromeLocale(app: HTMLElement, locale: Locale): void {
     btn.setAttribute('title', toggleMeta.ariaLabel);
     btn.setAttribute('aria-label', toggleMeta.ariaLabel);
     btn.setAttribute('aria-pressed', String(toggleMeta.ariaPressed));
-  }
-
-  const themeBtn = app.querySelector<HTMLButtonElement>('[data-theme-toggle]');
-  if (themeBtn) {
-    const isDark =
-      typeof document === 'undefined' || document.documentElement?.dataset?.theme !== 'light';
-    themeBtn.textContent = tCity(locale, isDark ? 'common.themeDark' : 'common.themeLight');
   }
 
   for (const el of app.querySelectorAll<HTMLElement>('[data-i18n]')) {

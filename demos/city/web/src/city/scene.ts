@@ -1,3 +1,4 @@
+import { lightingBlend } from './theme';
 import {sourceCatalog} from '../lib/city/sourceCatalog';
 /**
  * Ported baseline from VKG-Is-All-You-Need (35eae67b) src/scripts/city/scene.ts
@@ -32,7 +33,7 @@ import { pointInPolygon, rectCenter, seededRandom, type Point } from '../lib/geo
 import { shopById, shops, type Shop } from '../lib/city/commerce';
 import { hasItinerary, itinerary, isRide, pedestriansAt, personAt, type Pedestrian } from '../lib/city/mobility';
 import { dayRoutes, entrance, lane } from '../lib/city/itineraryRoute';
-import { urbanPositions, lampSpots, brightnessAt, type UrbanSelection } from '../lib/city/urban';
+import { urbanPositions, lampSpots, type UrbanSelection } from '../lib/city/urban';
 import { platformOf } from '../lib/city/plans';
 import { companies, companyById, events, personById, personas } from '../lib/city/people';
 import { busLoad, presence } from '../lib/city/records';
@@ -49,7 +50,7 @@ import {
 } from '../lib/city/roads';
 import { SOURCES, sourceById, type DataSource, type SourceId } from '../lib/city/sources';
 import { ENV_SENSORS, STATION, readingAt, sensorById } from '../lib/city/sensors';
-import { at, dayOf, hours, formatTime } from '../lib/city/time';
+import { at, dayOf, formatTime } from '../lib/city/time';
 import { queuesAt, statesAt, tripsOf, vehicleFix, type VehicleState } from '../lib/city/traffic';
 import { vehicles, vehicleById, type Vehicle } from '../lib/city/vehicles';
 import { crosswalks } from '../lib/city/walk';
@@ -193,17 +194,6 @@ function pedHeading(p: Pedestrian): number {
   return dx * dx + dy * dy > 0.01 ? Math.atan2(dy, dx) : 0;
 }
 
-const smoothstep = (a: number, b: number, x: number) => {
-  const k = clamp01((x - a) / (b - a));
-  return k * k * (3 - 2 * k);
-};
-const nightAt = (t: number) => {
-  const s = ((t % 86400) + 86400) % 86400;
-  return Math.max(
-    1 - smoothstep(hours(5, 30), hours(7, 15), s),
-    smoothstep(hours(17, 40), hours(19, 30), s),
-  );
-};
 const wetnessAt = (t: number) => {
   let wet = 0;
   for (let k = 0; k <= 24; k++) {
@@ -300,8 +290,7 @@ export async function createCityScene(
   const color = new THREE.Color();
 
   let nightView = options.nightView;
-  const darkness = (t: number) => (nightView ? 0.92 : nightAt(t));
-  let mode: Mode = darkness(options.t) > 0.5 ? 'night' : 'day';
+  let mode: Mode = nightView ? 'night' : 'day';
   let view: View = options.view;
   let frameCount = 0;
   stage.mix = view === 'layers' ? 1 : 0;
@@ -2996,7 +2985,7 @@ export async function createCityScene(
   const updateDecor = (now: number) => {
     const gis = fade.gis;
     const gisTransparent = gis < 0.99;
-    lampMaterial.color.setRGB(0.55, 0.55, 0.52).lerp(color.setRGB(4.2, 2.7, 1.1), brightnessAt(simT) / 100);
+    lampMaterial.color.setRGB(0.55, 0.55, 0.52).lerp(color.setRGB(4.2, 2.7, 1.1), Number(nightView));
     lampMaterial.opacity = gis;
     poleMaterial.transparent = gisTransparent;
     poleMaterial.opacity = gis;
@@ -3341,7 +3330,6 @@ export async function createCityScene(
     const mix = stage.mix;
     layerRoot.visible = view==='layers' && mix > 0.01;
     layerRoot.scale.y = Math.max(mix, 0.001);
-    for (const material of planeMaterials) material.opacity = PALETTE[mode].planeOpacity * mix;
     buildingScale = 1 - (1 - FLAT) * mix;
     world.setBuildingScale(buildingScale);
 
@@ -3363,9 +3351,7 @@ export async function createCityScene(
       wet = wetness;
       world.setWetness(wet);
     }
-    const darkStudio = document.documentElement.dataset.theme === 'dark';
-    const nextBlend = view === 'layers' ? Number(darkStudio)
-      : clamp01(darkness(simT) + 0.3 * rainVisual + 0.15 * storm);
+    const nextBlend = lightingBlend(nightView, view, rainVisual, storm);
     if (Math.abs(nextBlend - blend) > 0.003) {
       blend = nextBlend;
       world.applyBlend(blend);
@@ -3375,10 +3361,11 @@ export async function createCityScene(
       lighting.hemi = stage.hemi.intensity;
       lighting.bloom = stage.bloom.strength;
       lighting.background.copy(scene.background as THREE.Color);
-      updateTargets();
-      const nextMode: Mode = blend > 0.5 ? 'night' : 'day';
+      const nextMode: Mode = nightView ? 'night' : 'day';
       if (nextMode !== mode) setPalette(nextMode);
+      updateTargets();
     }
+    for (const material of planeMaterials) material.opacity = PALETTE[mode].planeOpacity * mix;
 
     if (storm > 0.5 && !reduced && mix < 0.5 && now > lightning.next) {
       lightning.flash = 1;
@@ -3400,7 +3387,7 @@ export async function createCityScene(
       .copy(lighting.background)
       .lerp(color.set(0xa9b2b9).lerp(OVERCAST_NIGHT, blend), (0.45 * cloud + 0.6 * fog) * dim)
       .lerp(FLASH, 0.45 * flash)
-      .lerp(color.set(darkStudio ? 0x101a2a : 0xeef2f5), mix);
+      .lerp(color.set(nightView ? 0x1e242c : 0xeef2f5), mix);
     stage.fog.color.copy(background);
     const distance = camera.position.distanceTo(controls.target);
     const haze = rainVisual * dim;
@@ -3550,7 +3537,9 @@ export async function createCityScene(
       detail = value;
     },
     setNightView(value) {
+      if (nightView === value) return;
       nightView = value;
+      stage.renderOnce();
     },
     showAction,
     showRca,
@@ -3736,7 +3725,10 @@ export async function createCityScene(
     setPaused(value) {
       if (value) stage.cancelFlight();
       stage.setPaused(value);
-      if (!value) stage.resize();
+      if (!value) {
+        stage.resize();
+        stage.renderOnce();
+      }
     },
     setView(next) {
       if (next === view) return;

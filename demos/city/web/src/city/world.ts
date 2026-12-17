@@ -493,7 +493,11 @@ export function createWorld(
       parkMaterial.color.copy(color(day.park, dark.park));
       waterMaterial.color.copy(color(day.water, dark.water));
       waterMaterial.emissive.copy(color(0x000000, 0x0a3546));
-      gridMaterial.color.copy(color(day.grid, dark.grid));
+      // Keep streets and block boundaries legible under the low night sun.
+      groundMaterial.emissive.copy(color(0x000000, 0x1b2027));
+      blockMaterial.emissive.copy(color(0x000000, 0x232b35));
+      // GridHelper multiplies its vertex colours by this material tint.
+      gridMaterial.color.copy(color(day.grid, 0x617388));
       markingMaterial.color.copy(color(day.marking, dark.marking));
 
       for (const { material } of natureBatches) {

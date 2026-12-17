@@ -219,6 +219,18 @@
   width: 264px;
 }
 
+/* Stage tokens also inherit through native and pseudo fullscreen. */
+:root[data-theme='dark'] .city-stage {
+  --surface: #111821;
+  --surface-2: #192431;
+  --ink: #f2f7fc;
+  --ink-2: #d8e4ef;
+  --muted: #b2c2d1;
+  --faint: #98adbf;
+  --line: rgb(171 204 232 / 0.18);
+  --line-strong: rgb(171 204 232 / 0.35);
+}
+
 /* Day picker, clock & weather */
 .top {
   position: absolute;
@@ -253,9 +265,7 @@
   font-size: 12px;
   line-height: 1.3;
   color: var(--muted);
-  transition:
-    background-color 0.2s,
-    color 0.2s;
+  transition: background-color 0.2s;
 }
 
 .day:hover {
@@ -1012,6 +1022,8 @@ html[lang='en'] .markers .marker i {
   display: none;
 }
 
+[data-city-night][aria-pressed='true'] .when-light,
+[data-city-night][aria-pressed='false'] .when-dark,
 [data-city-fullscreen][aria-pressed='true'] .when-normal,
 [data-city-fullscreen][aria-pressed='false'] .when-full {
   display: none;

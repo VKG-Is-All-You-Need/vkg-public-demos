@@ -16,7 +16,6 @@ import './styles/floatingWindow.css';
 import type { CityEngine } from './engine/cityEngine';
 
 import {
-  getCommonString,
   getLocale,
   initLocale,
   subscribeLocale,
@@ -41,29 +40,6 @@ async function bootstrap(): Promise<void> {
 
   const controller = new AbortController();
   const { signal } = controller;
-
-  const themeButton = app.querySelector<HTMLButtonElement>('[data-theme-toggle]');
-  const syncThemeButton = () => {
-    if (!themeButton) return;
-    const isDark = document.documentElement.dataset.theme !== 'light';
-    themeButton.textContent = getCommonString(isDark ? 'themeDark' : 'themeLight', getLocale());
-  };
-  syncThemeButton();
-
-  themeButton?.addEventListener(
-    'click',
-    () => {
-      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-      document.documentElement.dataset.theme = next;
-      try {
-        localStorage.setItem('theme', next);
-      } catch {
-        // Ignore storage errors
-      }
-      syncThemeButton();
-    },
-    { signal },
-  );
 
   const langButtons = app.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]');
   for (const langButton of langButtons) {
