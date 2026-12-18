@@ -58,6 +58,10 @@ describe('PGlite root cause analysis', () => {
     expect(off.candidates[0]).toMatchObject({ id: full.candidates[0].id, role: 'degraded' });
     expect(off.candidates[0].confidence).toBeLessThan(full.candidates[0].confidence);
     expect(off.candidates[0].basisEn).toContain('offline');
+    if (source === 'hr') {
+      expect(off.candidates[0].labelZh).not.toContain('集中离场');
+      expect(off.candidates[0].labelEn).toContain('unverified');
+    }
     if (source === 'commerce')
       expect(off.candidates.find((c) => c.id === 'miscount')?.role).toBe('unverified');
     expect((await analyze(caseId)).candidates).toEqual(full.candidates);

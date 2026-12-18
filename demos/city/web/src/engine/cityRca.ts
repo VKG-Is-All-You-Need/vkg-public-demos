@@ -724,7 +724,16 @@ async function congestion(s: Snapshot): Promise<Status> {
   const lead = s.primary(confirmed, capacity, !!mitigated);
   s.candidate(
     'departure_capacity',
-    text('星河科技集中离场叠加医院路口南北绿灯偏短', 'Short green time during the Starlight departure surge'),
+    !flow
+      ? text('医院路口南北向配时与待核实的离场车流', 'North–south timing with unverified departure demand')
+      : !phase
+        ? text('星河科技离场车流与待核实的路口配时', 'Starlight departures with unverified signal timing')
+        : short && surge
+          ? text(
+              '星河科技集中离场叠加医院路口南北绿灯偏短',
+              'Short green time during the Starlight departure surge',
+            )
+          : text('星河科技离场车流与医院路口配时', 'Starlight departures and hospital signal timing'),
     lead.role,
     lead.basis,
   );
