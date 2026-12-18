@@ -78,6 +78,7 @@ async function bootstrap(): Promise<void> {
     startDbBoot,
     runtime.navigate,
     runtime.refreshGuide,
+    runtime.diagnosis,
   );
 
   const hash = location.hash.slice(1);

@@ -3575,3 +3575,51 @@ body:has([data-workbench-panel="agent"]:not([hidden])) [data-topbar-version],
 .city-stage:has(.rca:not([hidden])) .source-system { display: none; }
 .city-stage:has(.rca:not([hidden])) .source { padding-block: 7px; }
 .city-stage:has(.rca:not([hidden])) .source-switch { margin-left: auto; }
+
+/* Evidence ranking shared by the incident walkthrough and the workbench. */
+.rca-ranking, #concept-rca { --primary-cause: #bb4038; --effect: #995b0e; --control: #53687b; }
+[data-theme='dark'] :is(.rca-ranking, #concept-rca) {
+  --primary-cause: #ff9589; --effect: #ffc26b; --control: #afc2d3;
+}
+.rca-ranking ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 9px;
+}
+.rca-ranking li {
+  --rank: var(--control);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 4px 7px;
+  line-height: 1.4;
+  align-items: center;
+  color: var(--rank);
+  font-size: 13px;
+}
+.rca-ranking li[data-rank-role=root] { --rank: var(--primary-cause); }
+.rca-ranking li:is([data-rank-role=cascade],[data-rank-role=degraded]) { --rank: var(--effect); }
+.rca-ranking li strong { color: var(--ink); font-weight: 600; }
+.rca-ranking li b { font: 650 1em var(--font-mono); min-width: 3ch; text-align: right; }
+.rca-ranking li p { grid-column: 2 / -1; font-size: 12px; }
+.rank-tag {
+  font-size: 11px;
+  background: color-mix(in srgb, var(--rank) 10%, transparent);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.rank-track {
+  grid-column: 2 / -1;
+  height: 5px;
+  background: var(--line);
+  border-radius: 6px;
+}
+.rank-track div { height: 100%; border-radius: inherit; background: var(--rank); }
+.rca .rca-ranking {
+  border-block: 1px solid var(--line);
+  padding-block: 9px;
+}
+.rca .rca-ranking h3 { font-size: 13px; }
+.rca .rca-ranking li { font-size: 12px; gap: 3px 5px; }
+.rca .rca-ranking .rank-tag { font-size: 10px; padding: 1px 4px; }

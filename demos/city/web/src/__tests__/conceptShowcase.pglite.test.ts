@@ -5,6 +5,9 @@ import { Parser } from 'n3';
 import { actionSpec, candidate, readConceptModel, type Sandbox } from '../city/conceptModel';
 import { renderConcept, renderNavigation } from '../city/conceptShowcase';
 import { CITY_PLAYBOOKS } from '../engine/playbooks';
+import { diagnosisCopy } from '../city/conceptDiagnosis';
+import { setLang } from '../i18n/runtime';
+import { cases, type CaseId } from '../engine/cityRca';
 import { actions } from '../city/actionCatalog';
 
 const engine = createCityEngine();
@@ -26,6 +29,30 @@ const snapshot = async () =>
   (SELECT json_agg(t ORDER BY entity_id,metric,sim_time) FROM ops.entity_observations_ts t
    WHERE entity_id IN ('node:7','building:10','emergency:AMB-01','edge:14')) observations`)
   ).rows[0];
+
+it.each(['zh', 'en'] as const)('links the %s diagnosis to each live case', async (lang) => {
+  setLang(lang);
+  try {
+    const navigation = renderNavigation(lang);
+    expect(navigation).toMatch(/#concept-semantics.*#concept-rca.*#concept-kinetics/);
+    const copy = diagnosisCopy();
+    expect(Object.keys(copy.cases)).toEqual(Object.keys(cases));
+    for (const caseId of Object.keys(copy.cases) as CaseId[]) {
+      const result = await engine.runRootCauseAnalysis({ caseId });
+      const labels = [
+        copy.cases[caseId],
+        ...result.reasoningSteps.map((s) => s[lang]),
+        ...result.candidates.flatMap((c) =>
+          lang === 'zh' ? [c.labelZh, c.basisZh] : [c.labelEn, c.basisEn],
+        ),
+      ];
+      expect(labels.join(' ')).not.toMatch(/[?？]|为什么不|赋能|打通|核心价值|底层逻辑/);
+      if (lang === 'en') expect(labels.join(' ')).not.toMatch(/\p{Script=Han}/u);
+    }
+  } finally {
+    setLang('zh');
+  }
+});
 
 it.each([
   ['Viewer', 37, null, null],
@@ -92,7 +119,9 @@ it.each(['zh', 'en'] as const)(
         /不必全是|Not just databases|盲猜|传统系统|不必|不再是|不止|without guessing/i,
       );
       expect(text).toContain(
-        lang === 'zh' ? '地图、门禁和传感器记录保留原格式' : 'Maps, access logs and sensor data keep their original formats',
+        lang === 'zh'
+          ? '地图、门禁和传感器记录保留原格式'
+          : 'Maps, access logs and sensor data keep their original formats',
       );
       expect(text).toContain(
         lang === 'zh'

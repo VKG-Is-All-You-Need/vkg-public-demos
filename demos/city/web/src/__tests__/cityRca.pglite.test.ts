@@ -25,6 +25,43 @@ describe('PGlite root cause analysis', () => {
   };
   beforeAll(() => engine.init(), 30000);
   afterAll(() => engine.close());
+  it.each([er, flood, sensor, cafe] as const)('ranks three bilingual hypotheses for %s', async (id) => {
+    const { candidates, reasoningSteps } = await analyze(id);
+    expect(candidates).toHaveLength(3);
+    expect(new Set(candidates.map((c) => c.id)).size).toBe(3);
+    expect(candidates[0].role).toBe('root');
+    expect(candidates.some((c) => c.role === 'ruled_out')).toBe(true);
+    expect(reasoningSteps.length).toBeGreaterThanOrEqual(3);
+    expect(reasoningSteps.length).toBeLessThanOrEqual(4);
+    for (const [index, c] of candidates.entries()) {
+      expect(c.confidence).toBeGreaterThanOrEqual(0);
+      expect(c.confidence).toBeLessThanOrEqual(candidates[index - 1]?.confidence ?? 100);
+      expect(c.labelZh).toMatch(/\p{Script=Han}/u);
+      expect(c.basisZh).toMatch(/\p{Script=Han}/u);
+      expect(c.labelEn).toMatch(/[a-z]/);
+      expect(c.basisEn).toMatch(/[a-z]/);
+      expect(c.labelEn + c.basisEn).not.toMatch(/[\p{Script=Han}\u3001-\u303f\uff01-\uff60]/u);
+    }
+    for (const step of reasoningSteps) {
+      expect(step.zh).toMatch(/。$/);
+      expect(step.en).toMatch(/\.$/);
+      expect(step.en).not.toMatch(/[\p{Script=Han}\u3001-\u303f\uff01-\uff60]/u);
+    }
+  });
+  it.each([
+    [er, 'hr', 78],
+    [cafe, 'commerce', 70],
+  ] as const)('recomputes and restores %s rankings when %s changes', async (caseId, source, expected) => {
+    const full = await analyze(caseId);
+    const off = await analyze(caseId, source);
+    expect(off.confidence.score).toBe(expected);
+    expect(off.candidates[0]).toMatchObject({ id: full.candidates[0].id, role: 'degraded' });
+    expect(off.candidates[0].confidence).toBeLessThan(full.candidates[0].confidence);
+    expect(off.candidates[0].basisEn).toContain('offline');
+    if (source === 'commerce')
+      expect(off.candidates.find((c) => c.id === 'miscount')?.role).toBe('unverified');
+    expect((await analyze(caseId)).candidates).toEqual(full.candidates);
+  });
   it('uses peak data and does not query disconnected branches', async () => {
     const r = await analyze(er);
     expect(r.status).toBe('confirmed');
@@ -150,6 +187,7 @@ describe('PGlite root cause analysis', () => {
     for (const caseId of [er, flood, sensor, cafe] as const) {
       const missing = await engine.runRootCauseAnalysis({ caseId, enabledSources: new Set() });
       expect(missing.confidence.score).toBe(0);
+      expect(missing.candidates.every((c) => c.confidence === 0 && c.role !== 'root')).toBe(true);
       expect(missing.story.en).not.toMatch(/[一-鿿]/);
       expect(missing.evidence.every((e) => !e.sql)).toBe(true);
     }
@@ -250,6 +288,10 @@ describe('PGlite root cause analysis', () => {
     await engine.evolveToV11(r.simTime);
     const direct = await analyze(flood);
     expect(direct.confidence.tier).toBe('high');
+    expect(direct.candidates[0].confidence).toBeGreaterThan(r.candidates[0].confidence);
+    const dry = await analyze(flood, 'weather');
+    expect(dry.candidates[0].confidence).toBeLessThan(direct.candidates[0].confidence);
+    expect(dry.candidates.find((c) => c.id === 'false_alarm')?.role).toBe('unverified');
     expect(direct.story.zh).toContain('FS-01 直测水深 38 cm');
     expect(
       engine.listTools().find((t) => t.toolId === 'run_root_cause_analysis')?.parametersSchema.properties
@@ -259,6 +301,7 @@ describe('PGlite root cause analysis', () => {
     expect(direct.nodes.at(-1)?.metric).toContain('38');
     const off = await analyze(flood, 'iot');
     expect(off.status).toBe('source_missing');
+    expect(off.candidates[0].confidence).toBeLessThan(direct.candidates[0].confidence);
     expect(off.evidence.some((e) => e.sql.includes('hydro_ext'))).toBe(false);
     await engine.switchVersion('v1.0', r.simTime);
     expect((await analyze(flood)).confidence).toEqual(r.confidence);

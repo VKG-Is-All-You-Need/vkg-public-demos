@@ -6,6 +6,7 @@ import { CITY_PLAYBOOKS, type PlaybookId } from '../engine/playbooks';
 import { CITY_SEMANTIC_BUNDLES } from '../engine/semanticBundles';
 
 import { sourceCatalog } from '../lib/city/sourceCatalog';
+import { mountDiagnosis, type DiagnosisControls } from './conceptDiagnosis';
 import { actions } from './actionCatalog';
 import {
   actionSpec,
@@ -23,6 +24,7 @@ const translate = (lang: Locale) => (zh: string, en: string) => (lang === 'zh' ?
 const nav = [
   ['concept-overview', '概览', 'Overview'],
   ['concept-semantics', '城市建模', 'City Model'],
+  ['concept-rca', '根因诊断', 'Root Cause'],
   ['concept-kinetics', '动作与安全', 'Actions & Safety'],
   ['concept-three-graphs', '城市助手', 'Assistant'],
   ['live-runtime', '三维运行态 ↓', '3D Runtime ↓'],
@@ -31,7 +33,7 @@ export const renderNavigation = (lang: Locale) =>
   nav
     .map(
       ([id, z, e], index) =>
-        `<a href="#${id}"><span class="nav-full">${translate(lang)(z, e)}</span><span class="nav-short">${translate(lang)(['概览', '城市建模', '动作与安全', '城市助手', '三维运行态 ↓'][index], ['Overview', 'Model', 'Actions', 'Assistant', '3D ↓'][index])}</span></a>`,
+        `<a href="#${id}"><span class="nav-full">${translate(lang)(z, e)}</span><span class="nav-short">${translate(lang)(['概览', '城市建模', '根因诊断', '动作与安全', '城市助手', '三维运行态 ↓'][index], ['Overview', 'Model', 'Root Cause', 'Actions', 'Assistant', '3D ↓'][index])}</span></a>`,
     )
     .join('');
 export const wheelHint = (lang: Locale) =>
@@ -407,6 +409,7 @@ export function mountConcept(
   boot: () => Promise<CityEngine | null>,
   navigate: (view: 'city' | 'builder' | 'layers' | 'agent' | 'evolution') => void,
   notify: () => void,
+  diagnosis: DiagnosisControls,
 ) {
   const root = app.querySelector<HTMLElement>('#concept-design')!;
   const get = (q: string) => root.querySelector<HTMLElement>(q)!;
@@ -423,6 +426,7 @@ export function mountConcept(
     get('.concept-lead > div').append(link);
   }
   addEvolutionLink();
+  const rca = mountDiagnosis(root, signal, boot, diagnosis);
   const state = { ...start };
   const runtime = app.querySelector<HTMLElement>('#live-runtime')!;
   const version = app.querySelector<HTMLElement>('[data-topbar-version]')!;
@@ -577,6 +581,7 @@ export function mountConcept(
     const expanded = !!root.querySelector('.academic[open]');
     root.innerHTML = renderConcept(lang, state, model);
     addEvolutionLink();
+    rca.attach();
     compare();
     get('.academic').toggleAttribute('open', expanded);
     if (section && top !== undefined)
@@ -595,6 +600,7 @@ export function mountConcept(
   return {
     state,
     refresh: () => preview(true),
+    refreshDiagnosis: rca.refresh,
     async present(action: 'viewer' | 'short' | 'safe' | 'boundary') {
       window.clearTimeout(timer);
       state.book = 'hospital_signal_opt';

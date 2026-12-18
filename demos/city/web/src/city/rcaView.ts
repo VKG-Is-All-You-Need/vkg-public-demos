@@ -77,6 +77,51 @@ function drawer(label: string, key: string, open: Set<string>) {
   return details;
 }
 
+export function candidateRanking(r: RcaResult, compact = false) {
+  const lang = currentLang();
+  const tags = {
+    root: tr('首要根因', 'Primary'),
+    cascade: tr('级联影响', 'Cascade'),
+    ruled_out: tr('已排除', 'Ruled out'),
+    degraded: tr('缺源降级', 'Missing data'),
+    unverified: tr('待核实', 'Unverified'),
+    mitigated: tr('已缓解', 'Mitigated'),
+  };
+  const card = el('section', undefined, 'rca-ranking');
+  const heading = el(
+    'h3',
+    tr('候选根因置信度排序', compact ? 'Candidate Ranking' : 'Candidate Root-Cause Ranking'),
+  );
+  heading.title = tr(
+    '分数反映各项假设获得的证据支持程度，各项之和无需等于 100%。',
+    'Scores reflect evidence for each hypothesis and need not add up to 100%.',
+  );
+  const list = el('ol');
+  for (const [i, c] of r.candidates.entries()) {
+    const row = el('li');
+    row.dataset.candidate = c.id;
+    row.dataset.rankRole = c.role;
+    const label = lang === 'zh' ? c.labelZh : c.labelEn;
+    const basis = lang === 'zh' ? c.basisZh : c.basisEn;
+    const bar = el('div', undefined, 'rank-track');
+    const fill = el('div');
+    fill.style.width = c.confidence + '%';
+    bar.append(fill);
+    row.append(
+      el('span', '#' + (i + 1)),
+      el('strong', label),
+      el('span', tags[c.role], 'rank-tag'),
+      el('b', c.confidence + '%'),
+      bar,
+    );
+    if (compact) row.title = basis;
+    else row.append(el('p', basis));
+    list.append(row);
+  }
+  card.append(heading, list);
+  return card;
+}
+
 export function renderRca(pane: HTMLElement, id: CaseId, r: RcaResult | null, error = false) {
   const lang = currentLang();
   const open = new Set(
@@ -126,7 +171,7 @@ export function renderRca(pane: HTMLElement, id: CaseId, r: RcaResult | null, er
   head.append(badges, coverage);
   const story = el('section', undefined, 'rca-story');
   story.append(el('strong', tr('背景与来龙去脉', 'Incident story')), el('p', r.story[lang]));
-  pane.append(head, story);
+  pane.append(head, candidateRanking(r, true), story);
   const chain = el('ol', undefined, 'rca-chain');
   for (const n of r.nodes) {
     const step = el('li');

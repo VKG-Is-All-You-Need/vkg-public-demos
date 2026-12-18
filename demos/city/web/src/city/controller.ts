@@ -1125,6 +1125,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   const syncSources = () => {
     const nextSources = [...activeSourcesSet].sort().join(',');
     if (engine && sourceStamp !== nextSources) {
+      sandbox().refreshDiagnosis();
       void engine
         .refreshGraph()
         .then(() => {
@@ -2619,6 +2620,17 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   showQuery(activeQueryId);
   return {
     bootDatabase,refreshGuide,
+    diagnosis: {
+      toggleSource,
+      inspect(id: CaseId) {
+        if (copilot.visible()) copilot.open(false);
+        setView('city');
+        windows.minimize('left', false);
+        rcaCase = id;
+        switchWorkbenchTab('rca');
+        void refreshRca();
+      },
+    },
     navigate(next: PageView | 'agent' | 'evolution') {
       if (next === 'evolution' || next === 'builder') return openBuilder(next === 'evolution');
       setView(next === 'agent' ? 'city' : next);

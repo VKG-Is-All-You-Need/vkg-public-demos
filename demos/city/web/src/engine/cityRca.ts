@@ -45,7 +45,18 @@ export interface RcaEvidence {
   valueDisplay: string;
   origin: Origin;
 }
+export interface RcaCandidate {
+  id: string;
+  labelZh: string;
+  labelEn: string;
+  role: 'root' | 'cascade' | 'ruled_out' | 'degraded' | 'unverified' | 'mitigated';
+  confidence: number;
+  basisZh: string;
+  basisEn: string;
+}
 export interface RcaResult {
+  candidates: RcaCandidate[];
+  reasoningSteps: Label[];
   caseId: CaseId;
   simTime: number;
   windowStart: number;
@@ -314,6 +325,36 @@ class Snapshot {
     record(sources[0], { sampledAt: row?.sim_time ?? sample, valueDisplay: row ? display(row) : '—' });
     if (row && origin !== 'counterfactual') this.credits.set(id, origin === 'model_inference' ? 0.4 : 1);
     return row;
+  }
+  // Candidate scores measure evidence support, not calibrated probabilities.
+  // Reserve six weight units for unobserved causes. Downstream effects earn
+  // only their own slots. For an excluded alternative, the residual share
+  // shrinks as independent counterevidence accumulates.
+  candidate(id: string, label: Label, role: RcaCandidate['role'], basis: Label, slots?: string[]) {
+    const r = this.result;
+    const credits = slots ? new Map(slots.map((key) => [key, this.credits.get(key) ?? 0])) : this.credits;
+    const { earnedWeight, maxWeight } = confidenceFor(r.caseId, credits);
+    const reserve = 6;
+    const score =
+      role === 'ruled_out'
+        ? reserve / (earnedWeight + reserve)
+        : role === 'unverified' || role === 'mitigated'
+          ? 0
+          : earnedWeight / (maxWeight + reserve);
+    r.candidates.push({
+      id,
+      labelZh: label.zh,
+      labelEn: label.en,
+      role,
+      confidence: earnedWeight ? Math.round(score * 100) : 0,
+      basisZh: basis.zh,
+      basisEn: basis.en,
+    });
+  }
+  primary(confirmed: boolean | undefined, basis: Label, mitigated = false) {
+    const missing = this.disconnected.values().next().value?.[0];
+    const role = mitigated ? 'mitigated' : missing ? 'degraded' : confirmed ? 'root' : 'unverified';
+    return { role, basis: missing && !mitigated ? this.loss(missing) : basis } as const;
   }
   loss(source: SourceId) {
     return losses[this.result.caseId][source] ?? unknown;
@@ -650,6 +691,73 @@ async function congestion(s: Snapshot): Promise<Status> {
       ),
   );
   checkClosure(s, line, road);
+  // The GIS depth is a static snapshot. Check the incident bucket instead.
+  const depth = await s.read<{ depth: number; threshold: number }>(
+    'access_depth',
+    ['ops', 'gis'],
+    text('事发时段道路模拟水深', 'Modeled depth during the incident'),
+    modelSql,
+    ['edge:14', a],
+    (v) => v.depth + ' cm',
+    'model_inference',
+  );
+  const accessOpen =
+    road?.status === 'open' && depth && depth.depth < depth.threshold && rain && rain.precipitation < 3;
+  const access = accessOpen
+    ? text(
+        `路网记录显示医院西路段开放，估算水深 ${depth.depth} cm，低于预警线。`,
+        `GIS shows West Access open. Modeled depth is ${depth.depth} cm, below the alert level.`,
+      )
+    : text(
+        '现有路况与降雨记录不足以排除通道受阻。',
+        'Road and rainfall records do not rule out an obstruction.',
+      );
+  const capacity =
+    confirmed && flow && phase
+      ? text(
+          `门禁记录显示半小时内有 ${flow.exits} 次离场，南北向每轮仅放行 ${phase.green} 秒。`,
+          `Access logs show ${flow.exits} exits in 30 minutes with a ${phase.green}-second green.`,
+        )
+      : mitigated
+        ? vehicle.explanation
+        : signal.explanation;
+  const lead = s.primary(confirmed, capacity, !!mitigated);
+  s.candidate(
+    'departure_capacity',
+    text('星河科技集中离场叠加医院路口南北绿灯偏短', 'Short green time during the Starlight departure surge'),
+    lead.role,
+    lead.basis,
+  );
+  s.candidate(
+    'queue_delay',
+    text('医院西路段排队延误救护车通行', 'Queues on West Access delay ambulances'),
+    queue && delay && sole ? 'cascade' : 'unverified',
+    queue && delay && sole
+      ? text(
+          `入口平均排队 ${q.queue} 辆，影响唯一急救通道。`,
+          `An average queue of ${q.queue} vehicles slows the only ER route.`,
+        )
+      : wait.explanation,
+    ['queue', 'eta', 'road'],
+  );
+  s.candidate(
+    'obstruction',
+    text('急救通道积水或封闭', 'Flooding or closure on the ER route'),
+    accessOpen ? 'ruled_out' : 'unverified',
+    access,
+    ['road', 'rain', 'queue', 'eta'],
+  );
+  s.result.reasoningSteps = [
+    flow
+      ? text(
+          `星河科技在 ${window} 有 ${flow.exits} 次离场，两小时前同期有 ${flow.normal} 次。`,
+          `Starlight logged ${flow.exits} exits during ${window} versus ${flow.normal} two hours earlier.`,
+        )
+      : exits.explanation,
+    signal.explanation,
+    wait.explanation,
+    vehicle.explanation,
+  ];
   s.describe(
     eta &&
       text(
@@ -804,6 +912,46 @@ async function flooding(s: Snapshot): Promise<Status> {
   if (model && direct)
     water.evidenceIds.push(...s.result.evidence.filter((e) => e.branchId === 'model').map((e) => e.id));
   const confirmed = high && wet && low && healthy && !boosted && road?.status === 'open';
+  const lead = s.primary(
+    confirmed,
+    wet && low && pump && high
+      ? text(
+          `降水量达 ${rain.precipitation} mm，泵站功率为 ${pump.power_pct}%，低洼处水深仍超限。`,
+          `Depth exceeded the limit with ${rain.precipitation} mm of rain and ${pump.power_pct}% pump power.`,
+        )
+      : water.explanation,
+    !!drained,
+  );
+  s.candidate(
+    'runoff',
+    text('降雨汇入低洼涵洞，泵站排涝能力不足', 'Runoff at the low point exceeds pump capacity'),
+    lead.role,
+    lead.basis,
+  );
+  s.candidate(
+    'high_water',
+    text('医院西下穿路段积水超限，影响通行', 'High water threatens access through the underpass'),
+    high && low ? 'cascade' : 'unverified',
+    water.explanation,
+    ['depth', 'road'],
+  );
+  const corroborated = wet && healthy && model && model.depth >= model.threshold && high;
+  s.candidate(
+    'false_alarm',
+    text('无降雨时水位计单点误报', 'A false gauge alarm in dry weather'),
+    corroborated ? 'ruled_out' : 'unverified',
+    corroborated
+      ? text(
+          `气象站记录到降雨，道路模型估算水深为 ${model.depth} cm。`,
+          `WX01 recorded rain and the road model estimated ${model.depth} cm of water.`,
+        )
+      : text(
+          '降雨与水深记录尚不足以交叉核实。',
+          'Rainfall and depth records are insufficient for a cross-check.',
+        ),
+    ['rain', 'depth', 'pump'],
+  );
+  s.result.reasoningSteps = [storm.explanation, underpass.explanation, power.explanation, water.explanation];
   s.describe(
     wet && low
       ? text(
@@ -826,7 +974,10 @@ async function flooding(s: Snapshot): Promise<Status> {
       depth &&
       !s.disconnected.size &&
       (confirmed || drained) &&
-      text('结合 FS-01 的实测水深，本次诊断的置信度为高。', 'The FS-01 reading supports a high-confidence diagnosis.'),
+      text(
+        '结合 FS-01 的实测水深，本次诊断的置信度为高。',
+        'The FS-01 reading supports a high-confidence diagnosis.',
+      ),
     !confirmed &&
       !drained &&
       !s.disconnected.size &&
@@ -952,6 +1103,64 @@ async function sensor(s: Snapshot): Promise<Status> {
         `Local median ${near.temp_c} °C versus WX01 at ${station.temp_c.toFixed(1)} °C. ${drift ? 'Neighbors track the station instead of E05' : 'Several sensors track E05 together'}.`,
       ),
     );
+  const difference =
+    near && station
+      ? text(
+          `邻域中位数为 ${near.temp_c} °C，气象站同期为 ${station.temp_c.toFixed(1)} °C。`,
+          `The local median was ${near.temp_c} °C and WX01 recorded ${station.temp_c.toFixed(1)} °C.`,
+        )
+      : !near
+        ? peers.explanation
+        : ref.explanation;
+  const isolated =
+    drift && target && near
+      ? text(
+          `E05 与邻域中位数相差 ${Math.abs(target.temp_c - near.temp_c).toFixed(1)} °C，邻站与气象站读数接近。`,
+          `E05 differs by ${Math.abs(target.temp_c - near.temp_c).toFixed(1)} °C from nearby sensors, which agree with WX01.`,
+        )
+      : difference;
+  const lead = s.primary(drift || regional, regional ? difference : isolated);
+  const driftLabel = text(
+    'E05 温湿度传感器硬件零点漂移',
+    'Zero drift in the E05 temperature and humidity sensor',
+  );
+  const localLabel = text('湖滨公园周边局部升温', 'Local warming near Lakeside Park');
+  s.candidate(regional ? 'warming' : 'drift', regional ? localLabel : driftLabel, lead.role, lead.basis);
+  s.candidate(
+    regional ? 'drift' : 'warming',
+    regional ? driftLabel : localLabel,
+    drift || regional ? 'ruled_out' : 'unverified',
+    difference,
+    ['station', 'neighbors'],
+  );
+  s.candidate(
+    'gateway',
+    text('网关批量丢包或时钟错位', 'Widespread packet loss or clock skew'),
+    near && target ? 'ruled_out' : 'unverified',
+    near && target
+      ? text(
+          `E05 与周边 ${near.n} 台设备在同一时刻均有读数。`,
+          `E05 and ${near.n} nearby sensors reported at the same timestamp.`,
+        )
+      : peers.explanation,
+    ['target', 'neighbors'],
+  );
+  s.result.reasoningSteps = [
+    target
+      ? text(
+          `E05 记录的温度为 ${target.temp_c} °C，相对湿度为 ${target.humidity}%。`,
+          `E05 recorded ${target.temp_c} °C and ${target.humidity}% relative humidity.`,
+        )
+      : result.explanation,
+    ref.explanation,
+    peers.explanation,
+    drift
+      ? text(
+          '只有 E05 出现明显偏差，建议现场核查传感器校准情况。',
+          'The deviation is isolated to E05. Check its calibration on site.',
+        )
+      : green.explanation,
+  ];
   s.describe(
     target &&
       text(
@@ -1157,6 +1366,57 @@ async function footfall(s: Snapshot): Promise<Status> {
         )
       : unknown,
   );
+  const counts = entries
+    ? text(
+        `S01 近一小时记录 ${entries.recent} 人次，前一小时为 ${entries.prior} 人次。`,
+        `S01 counted ${entries.recent} entries this hour versus ${entries.prior} the hour before.`,
+      )
+    : counter.explanation;
+  const receipts = pos
+    ? text(
+        `半小时内的会员结账笔数从 ${pos.prior} 笔变为 ${pos.recent} 笔。`,
+        `Member receipts changed from ${pos.prior} to ${pos.recent} over successive half-hours.`,
+      )
+    : till.explanation;
+  const overlap =
+    arrivals && distance
+      ? text(
+          `距门店 ${distance.meters} 米的园区同期有 ${arrivals.n} 次入园记录，无法确认访客身份。`,
+          `The office ${distance.meters} m away logged ${arrivals.n} check-in${arrivals.n === 1 ? '' : 's'}. A link to the café is unproven.`,
+        )
+      : !arrivals
+        ? office.explanation
+        : s.loss('gis');
+  const lead = s.primary(
+    confirmed,
+    supported
+      ? text(
+          `S01 记录从 ${entries.prior} 增至 ${entries.recent} 人次，会员结账笔数也同步上升。`,
+          `S01 entries rose from ${entries.prior} to ${entries.recent} as member receipts increased.`,
+        )
+      : counts,
+  );
+  s.candidate(
+    'rush',
+    text('早高峰商圈客流增长', 'A genuine morning rush at the café'),
+    lead.role,
+    lead.basis,
+  );
+  s.candidate(
+    'miscount',
+    text('S01 重复计数或误触发', 'Double counts or false triggers at S01'),
+    supported ? 'ruled_out' : 'unverified',
+    receipts,
+    ['pos', 'entries'],
+  );
+  s.candidate(
+    'commuters',
+    text('周边通勤客流带动进店人数增加', 'Office commuters contribute to the rise'),
+    commuters && distance && distance.meters <= 340 && spike ? 'cascade' : 'unverified',
+    overlap,
+    ['arrivals', 'proximity'],
+  );
+  s.result.reasoningSteps = [counts, receipts, station.explanation, office.explanation];
   s.describe(
     entries &&
       text(
@@ -1242,6 +1502,8 @@ export function createRcaEngine(
         stateRevision,
         status: 'inconclusive',
         confidence: confidenceFor(caseId, new Map()),
+        candidates: [],
+        reasoningSteps: [],
         nodes: [],
         edges: [],
         counterfactuals: [],
@@ -1267,6 +1529,7 @@ export function createRcaEngine(
         sensor_anomaly: sensor,
         footfall_surge: footfall,
       }[caseId](s);
+      result.candidates.sort((a, b) => b.confidence - a.confidence);
       result.status = s.disconnected.size ? 'source_missing' : status;
       result.confidence = confidenceFor(caseId, s.credits);
       if (cache.size >= 32) cache.delete(cache.keys().next().value!);
