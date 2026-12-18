@@ -61,7 +61,8 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
       const label = demoLabel(id, current);
       if (button.textContent !== label) button.textContent = label;
       button.disabled = working || (id === 'signal' && current.busy);
-      if (id === 'coverage') button.setAttribute('aria-pressed', String(!current.hr));
+      if (id === 'drift') button.setAttribute('aria-pressed', String(current.incident === 'sensor_anomaly'));
+      if (id === 'coverage' || id === 'access') button.setAttribute('aria-pressed', String(!current.hr));
       if (id in layerActions)
         button.setAttribute(
           'aria-pressed',
@@ -80,7 +81,11 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
     }
     status.classList.toggle(
       'caution',
-      failed || (stop.id === 'rca' && !current.hr) || (stop.id === 'sandbox' && !current.sandbox?.conforms),
+      failed ||
+        (stop.id === 'diagnosis' &&
+          !!current.conceptReport?.sourceCoverage.some((s) => s.participates && !s.active)) ||
+        (stop.id === 'rca' && !current.hr) ||
+        (stop.id === 'sandbox' && !current.sandbox?.conforms),
     );
   }
   actions.addEventListener(
@@ -305,16 +310,11 @@ export function mountGuide({ enter, state, run, windows }: Presenter, signal: Ab
       },
       opts,
     );
-    const anchor =
-      stop.id === 'overview'
-        ? '#concept-overview'
-        : stop.id === 'sandbox'
-          ? mobile.matches
-            ? '.sandbox'
-            : '#concept-kinetics'
-          : mobile.matches && (stop.id === 'agent' || stop.id === 'rca')
-            ? '.panel-queries'
-            : '#live-runtime';
+    let anchor = '#live-runtime';
+    if (stop.id === 'overview') anchor = '#concept-overview';
+    else if (stop.id === 'diagnosis') anchor = mobile.matches ? '#concept-rca .action-pills' : '#concept-rca';
+    else if (stop.id === 'sandbox') anchor = mobile.matches ? '.sandbox' : '#concept-kinetics';
+    else if (mobile.matches && (stop.id === 'agent' || stop.id === 'rca')) anchor = '.panel-queries';
     document.querySelector(anchor)?.scrollIntoView({ block: 'start', behavior: behavior() });
     schedule();
   }

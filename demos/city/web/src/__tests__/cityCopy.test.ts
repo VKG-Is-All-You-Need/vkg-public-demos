@@ -68,7 +68,10 @@ it.each(['zh', 'en'] as const)('checks the %s page, tour and all four evolution 
         expect(text.match(/.{0,24}[\p{Script=Han}\u3001-\u303f\uff01-\uff60].{0,24}/gu)).toBeNull();
     }
     expect(packs[RED][lang].impactMetrics).toMatch(/15 → 20 .*22 → 15 cm/);
-    expect(stops.map((s) => s[lang].metrics.length)).toEqual([0, 0, 0, 1, 3, 0, 0]);
+    expect(CITY_DICT[lang]['ui.startGuide']).toBe(lang === 'zh' ? '开始 8 步导览 →' : 'Start 8-step tour →');
+    expect(stops[1][lang].metrics[0]).toContain('94% → 74%');
+    expect(stops[4][lang].chapter).toMatch(/三维|3D/);
+    expect(stops.map((s) => s[lang].metrics.length)).toEqual([0, 1, 0, 0, 1, 3, 0, 0]);
   } finally {
     setLang('zh');
   }

@@ -426,7 +426,7 @@ export function mountConcept(
     get('.concept-lead > div').append(link);
   }
   addEvolutionLink();
-  const rca = mountDiagnosis(root, signal, boot, diagnosis);
+  const rca = mountDiagnosis(root, signal, boot, diagnosis, notify);
   const state = { ...start };
   const runtime = app.querySelector<HTMLElement>('#live-runtime')!;
   const version = app.querySelector<HTMLElement>('[data-topbar-version]')!;
@@ -600,7 +600,7 @@ export function mountConcept(
   return {
     state,
     refresh: () => preview(true),
-    refreshDiagnosis: rca.refresh,
+    rca,
     async present(action: 'viewer' | 'short' | 'safe' | 'boundary') {
       window.clearTimeout(timer);
       state.book = 'hospital_signal_opt';

@@ -1,6 +1,7 @@
 import { tr } from '../i18n/runtime';
 import type { ActionExecutionResult, ActionPreview } from '../engine/cityActions';
-import type { RcaResult } from '../engine/cityRca';
+import { cases, type CaseId, type RcaResult } from '../engine/cityRca';
+import { sourceById } from '../lib/city/sources';
 import type { SoloLayer } from './layerFocus';
 
 interface Copy {
@@ -32,6 +33,23 @@ export const stops = [
       title: 'A virtual knowledge graph for city operations',
       body: 'Maps, signal plans and ambulance journeys use different identifiers. R2RML mappings resolve them to shared entities so dispatchers can follow the route from City Hospital and inspect traffic conditions at the same time.',
       metrics: [],
+    },
+  },
+  {
+    id: 'diagnosis',
+    targets: ['[data-concept-rca]'],
+    actions: ['drift', 'access'],
+    zh: {
+      chapter: '根因诊断',
+      title: '基于跨源证据链的根因定位与置信度量化',
+      body: '系统沿实体关系横向核对多源观测记录，将首要根因、下游级联影响与对照组已排除假设区分开来，并按可用证据权重排序。切换至 E05 案例可查看传感器硬件漂移的反证排除，断开「企业与门禁」则可观察缺源虚线与置信度同步降级。',
+      metrics: ['首要候选 94% → 74%'],
+    },
+    en: {
+      chapter: 'Root cause diagnosis',
+      title: 'Cross-source root-cause localization and confidence scoring',
+      body: 'The system traverses typed entity links across sources to separate primary root causes, downstream cascading impacts, and ruled-out hypotheses, ranking candidates by evidence weight. Switch to E05 to inspect counter-evidence against environmental heating, or disconnect HR & access to observe dashed missing links and live confidence recalculation.',
+      metrics: ['Top candidate 94% → 74%'],
     },
   },
   {
@@ -73,15 +91,15 @@ export const stops = [
     targets: ['.panel-queries', '[data-source-row="hr"]'],
     actions: ['coverage'],
     zh: {
-      chapter: '跨源根因追溯',
-      title: '多源证据链联合诊断与数据源缺失下的置信度量化',
-      body: '周一 18:15，救护车预计到院耗时为 6.9 分钟，超过 5 分钟目标。诊断将星河科技门禁流水与路口配时、排队记录按时段核对。断开「企业与门禁」后，虚线标出缺失的离场证据，系统据此下调置信度。',
+      chapter: '三维根因追踪',
+      title: '沿三维路网追踪急救车延误的传播路径',
+      body: '三维场景按空间关联标出星河科技 → 医院路口 → 医院西路段 → 市立医院 → 急救车。断开右侧「企业与门禁」后，离场记录缺失，左侧工作台的首要候选得分从 94% 降至 74%。',
       metrics: ['置信度 100% → 78%'],
     },
     en: {
-      chapter: 'Root cause analysis',
-      title: 'How missing evidence affects diagnostic confidence',
-      body: 'At 18:15 on Monday, the ambulance ETA reaches 6.9 minutes against a five-minute target. The diagnosis compares Starlight Tech exits with signal timing and queues. Disconnecting HR and access logs marks the missing evidence with a dashed link and reduces confidence.',
+      chapter: '3D cause tracing',
+      title: 'Trace the ambulance delay through the 3D road network',
+      body: 'Follow the route from Starlight Tech through Junction 7 and West Access to City Hospital and the ambulance. Disconnect HR & access on the right. Without exit records, the top score on the left drops from 94% to 74%.',
       metrics: ['Confidence 100% → 78%'],
     },
   },
@@ -140,6 +158,8 @@ export const stops = [
 
 export type StopId = (typeof stops)[number]['id'];
 export type Demo =
+  | 'drift'
+  | 'access'
   | 'viewer'
   | 'short'
   | 'safe'
@@ -155,6 +175,8 @@ export interface LiveState {
   sandbox?: ActionPreview;
   green: number;
   hr: boolean;
+  incident: CaseId;
+  conceptReport?: RcaResult;
   diagnosis: RcaResult | null;
   execution: ActionExecutionResult | null;
   layer: SoloLayer;
@@ -163,6 +185,15 @@ export interface LiveState {
 }
 export function demoLabel(action: Demo, state: LiveState) {
   return {
+    drift:
+      state.incident === 'sensor_anomaly'
+        ? tr('切回急救通道延误', 'Back to ER delay')
+        : tr('切换 E05 漂移案例', 'Switch to E05 drift'),
+    access: state.hr
+      ? tr('模拟断开「企业与门禁」', 'Disconnect HR & access')
+      : state.conceptReport?.sourceCoverage.some((s) => !s.active && s.sourceId !== 'hr')
+        ? tr('恢复「企业与门禁」', 'Restore HR & access')
+        : tr('恢复全源接入', 'Restore all sources'),
     viewer: tr('切换至普通访客', 'Use viewer role'),
     short: tr('校验 5 秒绿灯', 'Try 5 s green'),
     safe: tr('恢复 37 秒', 'Restore 37 s'),
@@ -184,6 +215,29 @@ export const layerActions = { ontology: 3, sources: 1, all: null } as const;
 export function liveResult(id: StopId, state: LiveState) {
   const { sandbox, green, diagnosis, execution } = state;
   switch (id) {
+    case 'diagnosis': {
+      const report = state.conceptReport;
+      if (!report) return '';
+      const { caseId, confidence, candidates, sourceCoverage } = report;
+      const name =
+        caseId === 'er_congestion'
+          ? tr('急救通道延误', 'ER delay')
+          : (caseId === 'sensor_anomaly' ? 'E05 ' : '') + tr(cases[caseId].short.zh, cases[caseId].short.en);
+      const top = candidates[0];
+      const label = top.id === 'drift' ? tr('硬件漂移', 'Hardware drift') : tr('首要候选', 'Top candidate');
+      const missing = sourceCoverage
+        .filter((s) => s.participates && !s.active)
+        .map((s) =>
+          s.sourceId === 'hr' ? tr('企业与门禁', 'HR & access') : sourceById.get(s.sourceId)!.name,
+        )
+        .join(tr('、', ', '));
+      return (
+        tr(
+          `当前案例：${name} · 综合置信度 ${confidence.score}% · ${label} ${top.confidence}%`,
+          `Case: ${name} · Overall confidence ${confidence.score}% · ${label} ${top.confidence}%`,
+        ) + (missing ? tr(`（缺少${missing}）`, ` (missing ${missing})`) : '')
+      );
+    }
     case 'sandbox':
       if (!sandbox) return '';
       if (!sandbox.authorized)
@@ -213,7 +267,11 @@ export function liveResult(id: StopId, state: LiveState) {
         : !state.hr
           ? tr('缺少企业与门禁记录', 'HR & access records missing')
           : tr('部分证据缺失', 'some records missing');
-      return tr(`当前置信度：${score}%（${note}）`, `Current confidence: ${score}% (${note})`);
+      const top = diagnosis.candidates[0].confidence;
+      return tr(
+        `当前置信度：${score}% · 首要候选 ${top}%（${note}）`,
+        `Current confidence: ${score}% · Top candidate ${top}% (${note})`,
+      );
     }
     case 'agent': {
       if (!execution) return '';

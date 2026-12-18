@@ -2053,9 +2053,28 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
     await click('.city-topbar [data-guide-start]');
     await wait('[data-tour]:visible');
     await drag('[data-tour]', '.tour-drag-grip');
-    for (let step = 1; step <= 7; step++) {
+    check((await page.locator('[data-tour-bar] i').count()) === 8, 'guide segment count');
+    const checkDiagnosis = async (incident, score, top) => {
+      const section = page.locator('#concept-rca');
+      await section.locator('[data-incident="' + incident + '"][aria-pressed="true"]').waitFor();
+      await section.locator('[data-score="' + score + '"]').waitFor();
+      await page.waitForFunction(([confidence, candidate]) => {
+        const text = document.querySelector('[data-guide-status]').textContent;
+        return text.includes(confidence + '%') && text.includes(candidate + '%');
+      }, [score, top]);
+      const sensor = incident === 'sensor_anomaly';
+      const status = await page.locator('[data-guide-status]').innerText();
+      check(status.includes(sensor ? 'E05' : '急救通道延误'), 'guide incident');
+      check((await section.locator('svg rect').count()) === (sensor ? 4 : 5), 'guide graph');
+      check((await section.locator('.rca-ranking li b').first().innerText()) === top + '%', 'guide rank');
+      const dashed = await section.locator('svg [data-tone=missing] path').evaluateAll(
+        paths => paths.some(path => getComputedStyle(path).strokeDasharray !== 'none'),
+      );
+      check(dashed === (score === 78) && dashed === status.includes('缺少企业与门禁'), 'guide source coverage');
+    };
+    for (let step = 1; step <= 8; step++) {
       if (step > 1) await page.keyboard.press('ArrowRight');
-      await page.waitForFunction((n) => document.querySelector('[data-tour-step]').textContent === '0' + n + ' / 07', step);
+      await page.waitForFunction((n) => document.querySelector('[data-tour-step]').textContent === '0' + n + ' / 08', step);
       await page.waitForFunction(() => {
         const rings = [...document.querySelectorAll('[data-spotlight]')];
         return rings.length && rings.every(ring => {
@@ -2064,6 +2083,16 @@ async function verifyCityShowcase(browser, baseUrl, screenshotsDir) {
           return target?.width && ['x', 'y', 'width', 'height'].every(k => Math.abs(target[k] - box[k]) <= 2);
         });
       });
+      if (step === 2) {
+        await wait('[data-spotlight="[data-concept-rca]"]');
+        await checkDiagnosis('er_congestion', 100, 94);
+        await click('[data-demo=drift]');
+        await checkDiagnosis('sensor_anomaly', 100, 94);
+        await click('[data-demo=access]');
+        await checkDiagnosis('er_congestion', 78, 74);
+        await click('[data-demo=access]');
+        await checkDiagnosis('er_congestion', 100, 94);
+      }
       await bounds('[data-tour]');
       check(
         await page.locator('.brief-scroll').evaluate((body) => body.scrollHeight <= body.clientHeight + 1),
@@ -2250,7 +2279,7 @@ async function verifyCityDemo(browser, baseUrl, screenshotsDir) {
       minimized: document.querySelector('[data-tour]')?.getAttribute('data-minimized') || '',
       step: document.querySelector('[data-tour-step]')?.textContent?.trim() || '',
     }));
-    if (cityTourInit.mode !== 'manual' || cityTourInit.minimized !== 'false' || cityTourInit.step !== '01 / 07') {
+    if (cityTourInit.mode !== 'manual' || cityTourInit.minimized !== 'false' || cityTourInit.step !== '01 / 08') {
       throw new Error(`city: tour card did not initialize in manual expanded mode: ${JSON.stringify(cityTourInit)}`);
     }
     const tourStageBox = await page.locator('[data-guide-layer]').boundingBox();

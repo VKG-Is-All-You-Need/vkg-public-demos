@@ -1125,7 +1125,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
   const syncSources = () => {
     const nextSources = [...activeSourcesSet].sort().join(',');
     if (engine && sourceStamp !== nextSources) {
-      sandbox().refreshDiagnosis();
+      sandbox().rca.refresh();
       void engine
         .refreshGraph()
         .then(() => {
@@ -2026,7 +2026,7 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
     enter(id) {
       if (nativeFullscreen() || pseudoFullscreen) void toggleFullscreen();
       dismissHint();
-      if (id === 'overview' || id === 'sandbox') return;
+      if (id === 'overview' || id === 'sandbox' || id === 'diagnosis') return;
       if (copilot.visible()) copilot.open(false);
       infoTarget = null;
       select(null);
@@ -2044,13 +2044,27 @@ export function initCity(root: HTMLElement, signal: AbortSignal, initial: PageVi
       }
       switchWorkbenchTab(id);
     },
-    state(){
-      const {state}=sandbox();
-      return { sandbox:state.book==='hospital_signal_opt'?state.preview:undefined,green:state.green,hr:activeSourcesSet.has('hr'),
-        diagnosis:rcaResult,execution:signalReceipt(),layer:solo,hospital:!card.hidden && card.dataset.activeEntityKey==='building:10',
-        busy:agentBusy || !!demo };
+    state() {
+      const { state, rca } = sandbox();
+      return {
+        sandbox: state.book === 'hospital_signal_opt' ? state.preview : undefined,
+        green: state.green,
+        hr: activeSourcesSet.has('hr'),
+        incident: rca.selected,
+        conceptReport: rca.report,
+        diagnosis: rcaResult,
+        execution: signalReceipt(),
+        layer: solo,
+        hospital: !card.hidden && card.dataset.activeEntityKey === 'building:10',
+        busy: agentBusy || !!demo,
+      };
     },
     async run(action,ticket){
+      if (action === 'drift') {
+        const { rca } = sandbox();
+        return rca.select(rca.selected === 'sensor_anomaly' ? 'er_congestion' : 'sensor_anomaly');
+      }
+      if (action === 'access') return sandbox().rca.select('er_congestion', 'hr');
       if(action==='viewer'||action==='short'||action==='safe')return sandbox().present(action);
       if (action === 'evolution') return openBuilder(true);
       if(action==='assistant')return copilot.open(true);

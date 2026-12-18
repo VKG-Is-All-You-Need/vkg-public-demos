@@ -278,7 +278,7 @@ export function renderCityPage(lang: Locale): string {
     </header>
 
     <div class="guide-layer" data-guide-layer hidden>
-      <section class="tour" data-tour hidden data-mode="manual" data-minimized="false" aria-live="polite">
+      <section class="tour" aria-labelledby="city-tour-title" data-tour hidden data-mode="manual" data-minimized="false" aria-live="polite">
         <div class="tour-progress" data-tour-progress data-mode="manual" aria-hidden="true"><span data-tour-bar></span></div>
         <div class="tour-expanded" data-tour-expanded>
           <div class="tour-head" data-tour-drag-handle="" data-i18n-title="ui.cardDragHint" title="${escapeHtml(tCity(lang, 'ui.cardDragHint'))}">
@@ -305,7 +305,7 @@ export function renderCityPage(lang: Locale): string {
               >${escapeHtml(tCity(lang, 'ui.tourMinimize'))}</button>
             </div>
           </div>
-          <h3 class="tour-title" data-tour-title></h3>
+          <h3 class="tour-title" id="city-tour-title" data-tour-title></h3>
           <p class="brief-explanation" data-tour-text></p>
           <button type="button" data-tour-jump hidden></button>
           <div class="tour-actions">

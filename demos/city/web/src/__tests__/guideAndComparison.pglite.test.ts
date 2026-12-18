@@ -23,6 +23,7 @@ afterAll(() => engine.close());
 const initial: LiveState = {
   hr: true,
   green: 37,
+  incident: 'er_congestion',
   diagnosis: null,
   execution: null,
   layer: null,
@@ -48,9 +49,19 @@ function bilingual(render: () => HTMLElement | undefined, verify: (card: TestEle
   }
 }
 
-it('opens only on request and steps through seven bilingual, addressable stops', () => {
+it('opens only on request and steps through eight bilingual, addressable stops', () => {
   let index = guideIndex(-1, 'open');
-  expect(stops).toHaveLength(7);
+  expect(stops.map(({ id }) => id)).toEqual([
+    'overview',
+    'diagnosis',
+    'sandbox',
+    'queries',
+    'rca',
+    'agent',
+    'layers',
+    'builder',
+  ]);
+  expect(stops[1].actions).toEqual(['drift', 'access']);
   expect(guideIndex(index, 'prev')).toBe(0);
   for (const [i, step] of stops.entries()) {
     expect(index).toBe(i);
@@ -58,13 +69,15 @@ it('opens only on request and steps through seven bilingual, addressable stops',
       const html = renderCityPage(lang);
       expect(html).toContain('data-guide-layer hidden');
       const { chapter, title, body, metrics } = step[lang];
-      expect(metrics).toHaveLength(step.id === 'rca' ? 1 : step.id === 'agent' ? 3 : 0);
+      expect(metrics).toHaveLength(
+        step.id === 'rca' || step.id === 'diagnosis' ? 1 : step.id === 'agent' ? 3 : 0,
+      );
       for (const value of metrics) expect(value).toMatch(/\d%? → \d/);
       expect(step.actions.length > 0).toBe(i > 0);
       setLang(lang);
       const labels = step.actions.flatMap((action) => [
         demoLabel(action, initial),
-        demoLabel(action, { ...initial, hr: false }),
+        demoLabel(action, { ...initial, incident: 'sensor_anomaly', hr: false }),
       ]);
       for (const copy of [chapter, title, body, ...metrics, ...labels]) {
         expect(copy.trim().length).toBeGreaterThanOrEqual(2);
@@ -72,6 +85,12 @@ it('opens only on request and steps through seven bilingual, addressable stops',
         if (lang === 'en') expect(copy).not.toMatch(/\p{Script=Han}/u);
       }
       for (const selector of step.targets) {
+        // The diagnosis grid mounts with the live engine after the initial page renders.
+        if (step.id === 'diagnosis') {
+          expect(selector).toBe('[data-concept-rca]');
+          expect(html).toContain('href="#concept-rca"');
+          continue;
+        }
         for (const token of selector.split(' ')) {
           const needle = token.startsWith('#')
             ? 'id="' + token.slice(1) + '"'
@@ -249,11 +268,9 @@ it('shows live catalog counts and diagnostic evidence in both version directions
 }, 30000);
 
 it('grounds the briefing counts and tracks real loss and recovery of access records', async () => {
-  const { rows } = await engine
-    .getPgRuntime()
-    .query<{
-      n: number;
-    }>(`SELECT count(distinct key)::int AS n FROM (${wikiInventory} UNION ALL SELECT key,zh,en,cls FROM gis.urban_index) inventory`, [[], false]);
+  const { rows } = await engine.getPgRuntime().query<{
+    n: number;
+  }>(`SELECT count(distinct key)::int AS n FROM (${wikiInventory} UNION ALL SELECT key,zh,en,cls FROM gis.urban_index) inventory`, [[], false]);
   expect(rows[0].n).toBeGreaterThanOrEqual(500);
   expect(ALL_SOURCES).toHaveLength(9);
   for (const hr of [true, false, true]) {
@@ -265,13 +282,53 @@ it('grounds the briefing counts and tracks real loss and recovery of access reco
     for (const lang of ['zh', 'en'] as const) {
       setLang(lang);
       const live = liveResult('rca', { ...initial, hr, diagnosis });
-      expect(live).toContain(hr ? '100%' : '78%');
-      expect(live).not.toMatch(banned);
-      if (lang === 'en') expect(live).not.toMatch(/\p{Script=Han}/u);
+      const state = { ...initial, hr, conceptReport: diagnosis };
+      const readout = liveResult('diagnosis', state);
+      expect(demoLabel('access', state)).toBe(
+        lang === 'zh'
+          ? hr
+            ? '模拟断开「企业与门禁」'
+            : '恢复全源接入'
+          : hr
+            ? 'Disconnect HR & access'
+            : 'Restore all sources',
+      );
+      for (const text of [live, readout]) {
+        expect(text).toContain(hr ? '100%' : '78%');
+        expect(text).toContain(hr ? '94%' : '74%');
+        expect(text).not.toMatch(banned);
+        if (lang === 'en') expect(text).not.toMatch(/\p{Script=Han}/u);
+      }
+      expect(readout).toContain(lang === 'zh' ? '急救通道延误' : 'ER delay');
+      if (!hr) expect(readout).toMatch(/缺少企业与门禁|missing HR & access/i);
     }
   }
   setLang('zh');
 });
+it('reads the E05 candidate from the concept case independently of the 3D workbench', async () => {
+  const conceptReport = await engine.runRootCauseAnalysis({ caseId: 'sensor_anomaly' });
+  const diagnosis = await engine.runRootCauseAnalysis({
+    caseId: 'er_congestion',
+    enabledSources: new Set(ALL_SOURCES.filter((id) => id !== 'hr')),
+  });
+  const state = { ...initial, incident: conceptReport.caseId, conceptReport, diagnosis, hr: false };
+  expect(conceptReport.candidates[0]).toMatchObject({ id: 'drift', confidence: 94 });
+  try {
+    for (const lang of ['zh', 'en'] as const) {
+      setLang(lang);
+      expect(demoLabel('drift', initial)).toBe(lang === 'zh' ? '切换 E05 漂移案例' : 'Switch to E05 drift');
+      expect(demoLabel('drift', state)).toBe(lang === 'zh' ? '切回急救通道延误' : 'Back to ER delay');
+      const readout = liveResult('diagnosis', state);
+      expect(readout).toMatch(/E05 .*100%.*94%/);
+      expect(readout).toContain(lang === 'zh' ? '硬件漂移' : 'Hardware drift');
+      if (lang === 'en') expect(readout).not.toMatch(/\p{Script=Han}/u);
+      expect(liveResult('rca', state)).toMatch(/78%.*74%/);
+    }
+  } finally {
+    setLang('zh');
+  }
+});
+
 it('changes the live presenter action and timing from the exact applied and restored receipts', async () => {
   const { proposal } = await engine.runPlaybook('hospital_signal_opt', {
     simTime: CITY_PLAYBOOKS[0].recommendedSimTime,

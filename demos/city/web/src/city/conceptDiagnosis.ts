@@ -166,11 +166,13 @@ export function mountDiagnosis(
   signal: AbortSignal,
   boot: () => Promise<CityEngine | null>,
   controls: DiagnosisControls,
+  notify: () => void,
 ) {
   const section = el('section');
   section.id = 'concept-rca';
   const choices = el('div', undefined, 'action-pills');
   const body = el('div', undefined, 'diagnosis-grid');
+  body.dataset.conceptRca = '';
   body.setAttribute('aria-live', 'polite');
   const toggle = el('button');
   choices.addEventListener(
@@ -180,10 +182,7 @@ export function mountDiagnosis(
       if (target === toggle) {
         controls.toggleSource(source!);
       } else if (target?.dataset.incident) {
-        selected = target.dataset.incident as CaseId;
-        report = undefined;
-        render();
-        void refresh();
+        void select(target.dataset.incident as CaseId);
       }
     },
     { signal },
@@ -192,7 +191,16 @@ export function mountDiagnosis(
   let source: SourceId | undefined;
   let report: RcaResult | undefined;
   let seq = 0;
+  function select(id: CaseId, sourceToToggle?: SourceId) {
+    selected = id;
+    report = undefined;
+    // Source changes refresh any current report. Clear it first so only the new case runs.
+    if (sourceToToggle) controls.toggleSource(sourceToToggle);
+    render();
+    return refresh();
+  }
   function render() {
+    notify();
     for (const option of choices.querySelectorAll('[data-incident]'))
       option.setAttribute('aria-pressed', String(option.getAttribute('data-incident') === selected));
     source = selected === 'er_congestion' ? 'hr' : selected === 'footfall_surge' ? 'commerce' : undefined;
@@ -233,6 +241,7 @@ export function mountDiagnosis(
     } catch {
       if (request !== seq || signal.aborted) return;
       report = undefined;
+      notify();
       toggle.disabled = true;
       body.replaceChildren(
         el(
@@ -269,6 +278,9 @@ export function mountDiagnosis(
   attach();
   return {
     attach,
+    select,
+    get selected() { return selected; },
+    get report() { return report; },
     refresh: () => {
       if (report) void refresh();
     },

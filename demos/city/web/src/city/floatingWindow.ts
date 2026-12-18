@@ -126,7 +126,7 @@ export function mountWindows(root: HTMLElement, signal: AbortSignal) {
       return base;
     }
     // The first chapters live over the essay. Runtime chapters track the visible stage.
-    if (['overview', 'sandbox'].includes(layer.dataset.stop ?? '') || !time.height) return base;
+    if (['overview', 'diagnosis', 'sandbox'].includes(layer.dataset.stop ?? '') || !time.height) return base;
     const city = stage.getBoundingClientRect();
     const top = Math.max(0, city.top - frame.top);
     const bottom = Math.min(frame.height, time.top - frame.top);
